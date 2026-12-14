@@ -184,7 +184,7 @@ static void Chord(const XPad& p) {   // Back + Start together opens / closes the
     if ((p.b & both) == both && (prev & both) != both) OverlayToggle();
     prev = p.b;
 }
-extern "C" DWORD WINAPI XInputGetState(DWORD i, XState* s) {
+static DWORD WINAPI GameGetState(DWORD i, XState* s) {
     DWORD e; Sys();
     if (FromMod(__builtin_return_address(0))) return o_Get ? o_Get(i, s) : ERROR_DEVICE_NOT_CONNECTED;   // the controller library itself (old Windows without xinput1_4)
     if (i < 4) InterlockedIncrement(&s_gameCalls[i]);
@@ -201,6 +201,28 @@ extern "C" DWORD WINAPI XInputGetState(DWORD i, XState* s) {
     s_wasBlocked = block;
     return e;
 }
+extern "C" DWORD WINAPI XInputGetState(DWORD i, XState* s) { return GameGetState(i, s); }
+// The Steam overlay (GameOverlayRenderer64.dll) patches the start of this DLL's XInputGetState and from then on answers
+// the game itself: nothing the mod does with controllers (the controller library, deadzone, Back + Start, input mode)
+// reached the game. So the game's own import of XInputGetState is pointed straight at the mod, past the overlay.
+void PadsTakeGameCalls() {
+    static bool done = false; if (done || !g_exe) return;
+    auto* b = (uint8_t*)g_exe; auto* nt = (IMAGE_NT_HEADERS*)(b + ((IMAGE_DOS_HEADER*)b)->e_lfanew);
+    const IMAGE_DATA_DIRECTORY& dd = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT]; if (!dd.VirtualAddress) return;
+    for (auto* d = (IMAGE_IMPORT_DESCRIPTOR*)(b + dd.VirtualAddress); d->Name; d++) {
+        if (_stricmp((const char*)(b + d->Name), "xinput9_1_0.dll")) continue;
+        for (auto* t = (IMAGE_THUNK_DATA*)(b + d->FirstThunk); t->u1.Function; t++) {
+            if ((void*)t->u1.Function != (void*)XInputGetState && (void*)t->u1.Function != (void*)GameGetState) continue;
+            done = true; if ((void*)t->u1.Function == (void*)GameGetState) return;
+            uint8_t first = *(uint8_t*)XInputGetState; DWORD old;
+            if (VirtualProtect(&t->u1.Function, sizeof(void*), PAGE_READWRITE, &old)) {
+                t->u1.Function = (ULONGLONG)(void*)GameGetState; VirtualProtect(&t->u1.Function, sizeof(void*), old, &old);
+                Log("Controllers: the game's controller reads go straight to the mod%s", first == 0xE9 || first == 0xFF ? " (past the Steam overlay's hook)" : "");
+            }
+            return;
+        }
+    }
+}
 extern "C" DWORD WINAPI XInputSetState(DWORD i, XVib* v) {
     Sys();
     if (!Sdl()) return o_Set ? o_Set(i, v) : ERROR_DEVICE_NOT_CONNECTED;
@@ -210,8 +232,12 @@ extern "C" DWORD WINAPI XInputSetState(DWORD i, XVib* v) {
 }
 extern "C" DWORD WINAPI XInputGetCapabilities(DWORD i, DWORD fl, XCaps* c) {
     Sys();
-    if (!Sdl()) return o_Cap ? o_Cap(i, fl, c) : ERROR_DEVICE_NOT_CONNECTED;
-    if (i != 0 || !c || !s_any) return ERROR_DEVICE_NOT_CONNECTED;
+    bool virt = false;
+#ifdef SOR_DEV
+    virt = i == 0 && c && s_vconnected;          // the developer build's virtual controller
+#endif
+    if (!Sdl() && !virt) return o_Cap ? o_Cap(i, fl, c) : ERROR_DEVICE_NOT_CONNECTED;
+    if (i != 0 || !c || !(s_any || virt)) return ERROR_DEVICE_NOT_CONNECTED;
     memset(c, 0, sizeof *c); c->type = 1; c->sub = 1; c->pad.b = 0xF3FF; c->pad.lt = c->pad.rt = 255; c->pad.lx = c->pad.ly = c->pad.rx = c->pad.ry = 0x7FFF; c->vib.low = c->vib.high = 0xFFFF; return ERROR_SUCCESS;
 }
 extern "C" DWORD WINAPI XInputGetDSoundAudioDeviceGuids(DWORD, GUID* a, GUID* b) { if (a) memset(a, 0, sizeof *a); if (b) memset(b, 0, sizeof *b); return ERROR_DEVICE_NOT_CONNECTED; }

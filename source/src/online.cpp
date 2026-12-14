@@ -135,6 +135,7 @@ void OnlineTick() {
     uint8_t* sess = *(uint8_t**)(gs + 8); bool online = sess && gs[0x3d];
     bool host = online && st == 9 && ((bool (*)(void*))At<void*>(kIsHost))(gs);
     if (s_hosting && !online && !s_hostWait && st != 1) s_hosting = false;   // the session it hosted is gone
+    extern void CoopTick(bool guest); CoopTick(online && st == 9 && !host && !s_hosting);
     if (host || s_hosting || s_hostWait) { if (SavesGuest()) SavesSetGuest(false); return; }
     bool joining = (css >= 4 && css <= 7) || (online && st >= 1 && st <= 9);
     if (joining) SavesSetGuest(true);

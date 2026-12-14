@@ -120,7 +120,7 @@ static int* RowSetting(const char* key, bool* numeric) {
         { "fpscap", &cfg.fpsCap, true }, { "sharpen", &cfg.sharpen, true }, { "vignette", &cfg.vignette, false },
         { "lensdirt", &cfg.lensDirt, false }, { "lensflare", &cfg.lensFlare, false }, { "grading", &cfg.colorGrading, false },
         { "outlines", &cfg.outlines, false }, { "ultrawide", &cfg.ultrawide, false }, { "showfps", &cfg.showFps, false },
-        { "vulkan", &cfg.vulkan, false }, { "input", &cfg.inputMode, false },
+        { "vulkan", &cfg.vulkan, false }, { "drawdist", &cfg.drawDistance, false }, { "detail", &cfg.lodDetail, false }, { "prompts", &cfg.buttonPrompts, false }, { "input", &cfg.inputMode, false },
         { "deadzone", &cfg.deadzone, true }, { "runbg", &cfg.runInBackground, false }, { "mutebg", &cfg.muteInBackground, false },
         { "skipintro", &cfg.skipIntro, false }, { "renderscale", &cfg.renderScale, true }, { "windowmode", &cfg.windowMode, false },
     };
@@ -183,6 +183,7 @@ static void RowSet(int row, int choice) {
     else if (!strcmp(k, "vulkan")) OverlayNotify(cfg.vulkan ? "Vulkan: from the next start  -  F10 to restart now" : "DirectX 11: from the next start  -  F10 to restart now");
     else if (!strcmp(k, "skipintro")) {}
     else if (!strcmp(k, "renderscale") || !strcmp(k, "windowmode")) s_resizePending = true;
+    else if (!strcmp(k, "drawdist") || !strcmp(k, "detail")) { extern void ApplyDrawDistance(); ApplyDrawDistance(); }
     SaveSettings();
 }
 

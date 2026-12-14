@@ -68,6 +68,11 @@ static void KeybindSelfTestJob(void*) {
 }
 
 #ifdef SOR_DEV
+// Developer: the scene view the player's camera is copied into each frame (0x188b830 copies a view into it).
+void* volatile g_sceneView = nullptr;
+typedef void (*ViewCopy_t)(void* dst, void* src);
+static ViewCopy_t o_ViewCopy;
+static void Hook_ViewCopy(void* dst, void* src) { extern void* volatile g_mainView; if (src && src == g_mainView) g_sceneView = dst; o_ViewCopy(dst, src); }
 // Developer: log each weapon cycle the game makes (the value the input gives the action, and the slot it lands on).
 typedef int (*Cycle_t)(void* self, float v, void* p, int cur);
 static Cycle_t o_Cycle;
@@ -148,6 +153,7 @@ static void InstallAnimSetFix() {
     Log("Multiplayer crash fix (animations): active");
 }
 void InstallFixes() {
+    { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); }
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
 #ifdef SOR_DEV   // the apply check and the weapon-cycle logs: developer builds only
     if (Matches(kApply, "40534883ec20486381a8220000488bd94c69c00801000048") && Matches(kLookup, "4889742410574881ece00000008bf90f29b424d000000048")) {
@@ -157,6 +163,7 @@ void InstallFixes() {
     if (Matches(0x1974890, "48895c24104889742418574883ec2048") && Matches(0x1973070, "4881ecb8000000488b014c8d442430c6") &&
         MH_CreateHook(Base() + 0x1974890, (void*)Hook_ActFind, (void**)&o_ActFind) == MH_OK && MH_CreateHook(Base() + 0x1973070, (void*)Hook_ActValue, (void**)&o_ActValue) == MH_OK) {
         MH_EnableHook(Base() + 0x1974890); MH_EnableHook(Base() + 0x1973070); }
+    if (Matches(0x188b830, "40534883ec20488bd9") && MH_CreateHook(Base() + 0x188b830, (void*)Hook_ViewCopy, (void**)&o_ViewCopy) == MH_OK) MH_EnableHook(Base() + 0x188b830);
     if (Matches(0x536c60, "48895c2408") && MH_CreateHook(Base() + 0x536c60, (void*)Hook_Cycle, (void**)&o_Cycle) == MH_OK) MH_EnableHook(Base() + 0x536c60);
 #endif
     if (Matches(kGameplayUpdate, "40534883ec40f20f10050a08fc03660f5ac0e889d22a00e8") &&

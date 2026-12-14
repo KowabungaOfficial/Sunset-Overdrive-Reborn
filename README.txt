@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 1.2
+Sunset Overdrive Reborn 1.3
 ===========================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -15,6 +15,9 @@ Uninstall
 What it does
   - The mod's settings in the game's own Options menu, with a resolution picker (any resolution
     your monitor offers), render scale and window mode on the Video page
+  - PlayStation and Nintendo button pictures that follow the controller you use (Options > Gameplay)
+  - Draw Distance and Level of Detail settings the engine really uses (Options > Video > Advanced)
+  - Controllers work with the Steam overlay on
   - Fixes the weapon-switch keybind mix-up (the Keybinds screen showed the mouse wheel the wrong way)
   - Vulkan through DXVK by default (DirectX 11 one click away on the Display page)
   - Field of view slider up to 120 and an ultrawide fix (Hor+)
@@ -32,7 +35,9 @@ Playing together (experimental)
   One player hosts, friends join their world: free roam and the host's story together. The host
   keeps every cutscene and their own progress; while you are a guest, the game's saves go to
   SunsetOverdriveReborn\GuestSaves, so a friend's world never overwrites your story.
-  Everyone needs this mod (1.2) and the same Steam version of the game.
+  A friend who falls more than 75 m behind the host is brought next to them ("Follow the host",
+  and "Go to the host" on the Multiplayer page).
+  Everyone needs this mod (1.3) and the same Steam version of the game.
 
   Host:  main menu, F10, Multiplayer page, "Host a game", then Continue or Load Game as usual.
          The page shows an invite code.

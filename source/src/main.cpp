@@ -40,8 +40,9 @@ static const Field kFields[] = {
     I("General", "SkipIntroVideos", skipIntro, 0, 1), I("General", "MuteInBackground", muteInBackground, 0, 1), I("General", "KeepRunningInBackground", runInBackground, 0, 1),
     I("General", "HighPriority", highPriority, 0, 1), I("General", "ScreenshotKey", screenshotKey, 0, 254),
     I("Controls", "MorePads", morePads, 0, 1), I("Controls", "InputMode", inputMode, 0, 3), I("Controls", "ExtraDeadzone", deadzone, 0, 50),
-    I("Controls", "MenuKey", menuKey, 1, 254),
-    S("Multiplayer", "TestLaunchOptions", mpArgs),
+    I("Graphics", "DrawDistance", drawDistance, 0, 3), I("Graphics", "LevelOfDetail", lodDetail, 0, 3),
+    I("Controls", "MenuKey", menuKey, 1, 254), I("Controls", "ButtonPrompts", buttonPrompts, 0, 3),
+    I("Multiplayer", "FollowHost", coopFollow, 0, 1), S("Multiplayer", "TestLaunchOptions", mpArgs),
     S("Advanced", "LaunchOptions", extraArgs), I("Advanced", "VerboseLog", verbose, 0, 1),
 };
 #undef I

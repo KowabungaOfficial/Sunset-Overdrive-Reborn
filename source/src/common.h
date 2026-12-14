@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "1.2"
+#define SOR_VERSION "1.3"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
@@ -37,6 +37,9 @@ struct Settings {
     // Controls
     int   morePads = 1;          // every controller through SDL, shown to the game as an Xbox pad
     int   inputMode = 1;         // 0 both at once (the game's way), 1 last device used wins, 2 controller only, 3 keyboard and mouse only
+    int   drawDistance = 0;      // 0 the game's own .. 3 the farthest
+    int   lodDetail = 0;         // 0 the game's own .. 3 the most detail (textures at a distance)
+    int   buttonPrompts = 0;     // 0 automatic (the controller in use), 1 Xbox, 2 PlayStation, 3 Nintendo
     int   deadzone = 0;          // extra stick deadzone in percent (0 = the game's own)
     int   menuKey = VK_F10;
     // Multiplayer (Chaos Squad over the engine's LAN network layer)
@@ -44,6 +47,7 @@ struct Settings {
     char  mpJoin[128] = "";      // host address (IP or name) when joining
     char  mpPeers[256] = "";     // extra addresses that get the LAN game search, comma separated (internet play without a VPN)
     int   upnp = 1;              // open the host's ports on the router automatically
+    int   coopFollow = 1;        // a friend in the host's game is brought along when they fall far behind
     char  mpArgs[256] = "";      // extra engine options for the multiplayer launch
     // Advanced
     char  extraArgs[512] = "";   // extra engine launch options, every launch

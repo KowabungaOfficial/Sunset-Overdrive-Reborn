@@ -229,6 +229,7 @@ static void PageGeneral() {
     Toggle("Full speed", &cfg.highPriority, "Above-normal priority, and Windows 11 is told never to put the game on power-saving cores. Helps with the stutter some people get while moving through the city.", true);
     Section("Background");
     Toggle("Mute when in the background", &cfg.muteInBackground, "Silence when you switch to another window; sound comes back when you return.");
+    Toggle("Follow the host", &cfg.coopFollow, "When you have joined a friend's game and are more than 75 m behind the host for a few seconds (a cutscene, a mission start or fast travel moved them), you are brought next to them.");
     Toggle("Keep running in the background", &cfg.runInBackground, "The game does not pause when you switch to another window. Useful when hosting for friends.");
     if (!cfg.muteInBackground) MuteProcess(false);
     Section("Screenshots");
@@ -272,6 +273,11 @@ static void PageMultiplayer() {
             ImGui::TextColored(kDim, "This PC: %s", NetLocalIp());
             Note("Friends on the same network can also press \"Find games on this network\". Over the internet, play through a VPN "
                  "such as Tailscale, ZeroTier or Radmin VPN and give friends the code (or the VPN address) shown in their VPN app.");
+        }
+        if (o.phase == 4) {
+            extern void CoopGotoHost();
+            if (ImGui::Button("Go to the host", ImVec2(260 * s_scale, 0))) CoopGotoHost();
+            ImGui::SameLine(); Note("Puts you next to the host's character.");
         }
         if (ImGui::Button(o.phase == 1 ? "Stop hosting" : "Leave", ImVec2(260 * s_scale, 0))) OnlineLeave();
         ImGui::SameLine(); Note("Goes back to the main menu.");

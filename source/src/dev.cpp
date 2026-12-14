@@ -41,6 +41,73 @@ static void Front() {
 static void Key(int vk, int ms) { Front(); PressKey(vk, ms > 0 ? ms : 120); }
 // Where every thread of the game is right now (to find what a hang waits on). Threads are suspended only while their
 // registers and return addresses are read; everything that can take a lock (naming modules, the log) happens after.
+// Data breakpoints: which code reads or writes an address, for a while. The debug registers of every thread of the game
+// are set; a vectored handler counts the instruction addresses (each hit stops just after the instruction).
+struct HitStat { uintptr_t rip; LONG n; };
+static HitStat s_hits[512]; static volatile LONG s_hitN = 0, s_hitTotal = 0;
+static volatile DWORD s_hwbpUntil = 0;      // a hit can arrive just after the registers were cleared: still ours
+static LONG CALLBACK HwbpHandler(EXCEPTION_POINTERS* e) {
+    if (e->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP) return EXCEPTION_CONTINUE_SEARCH;
+    if (!(e->ContextRecord->Dr6 & 0xF)) {
+        if ((LONG)(s_hwbpUntil - GetTickCount()) > 0) { e->ContextRecord->Dr6 = 0; return EXCEPTION_CONTINUE_EXECUTION; }
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    uintptr_t rip = (uintptr_t)e->ExceptionRecord->ExceptionAddress; InterlockedIncrement(&s_hitTotal);
+    LONG n = s_hitN; int i = 0;
+    for (; i < n && i < 512; i++) if (s_hits[i].rip == rip) { InterlockedIncrement(&s_hits[i].n); break; }
+    if (i >= n) { LONG k = InterlockedIncrement(&s_hitN) - 1; if (k < 512) { s_hits[k].rip = rip; s_hits[k].n = 1; } }
+    e->ContextRecord->Dr6 = 0; return EXCEPTION_CONTINUE_EXECUTION;
+}
+static void SetDebugRegs(const uintptr_t* addr, int n, int rw, int len) {
+    DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0); if (snap == INVALID_HANDLE_VALUE) return;
+    THREADENTRY32 te = { sizeof te }; int done = 0;
+    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
+        if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue;
+        HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, FALSE, te.th32ThreadID); if (!t) continue;
+        if (SuspendThread(t) != (DWORD)-1) {
+            CONTEXT c = {}; c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+            if (GetThreadContext(t, &c)) {
+                DWORD64 dr7 = 0; DWORD64* drs[4] = { &c.Dr0, &c.Dr1, &c.Dr2, &c.Dr3 };
+                for (int i = 0; i < 4; i++) { *drs[i] = i < n ? addr[i] : 0; if (i < n) dr7 |= (1ull << (i * 2)) | ((DWORD64)(rw & 3) << (16 + i * 4)) | ((DWORD64)(len & 3) << (18 + i * 4)); }
+                c.Dr7 = dr7; c.Dr6 = 0; if (SetThreadContext(t, &c)) done++;
+            }
+            ResumeThread(t);
+        }
+        CloseHandle(t);
+    }
+    CloseHandle(snap); Log("dev: debug registers %s on %d threads", n ? "set" : "cleared", done);
+}
+// hwbp <address|campos|view+off> <ms> [w]: count the code that touches a 4-byte value (reads and writes, or writes only)
+static void Hwbp(const char* what, const char* ms, const char* mode) {
+    extern void* volatile g_mainView; extern float g_mainNear, g_mainFar;
+    uintptr_t a = 0;
+    if (!_stricmp(what, "campos")) a = g_mainView ? (uintptr_t)g_mainView + 0x30 : 0;
+    else if (!_strnicmp(what, "view+", 5)) a = g_mainView ? (uintptr_t)g_mainView + strtoull(what + 5, nullptr, 16) : 0;
+    else if (!_strnicmp(what, "sview+", 6)) { extern void* volatile g_sceneView; a = g_sceneView ? (uintptr_t)g_sceneView + strtoull(what + 6, nullptr, 16) : 0; }
+    else if (!_strnicmp(what, "xform+", 6)) { extern void* volatile g_mainXform; a = g_mainXform ? (uintptr_t)g_mainXform + strtoull(what + 6, nullptr, 16) : 0; }
+    else { a = strtoull(what, nullptr, 16); if (a < 0x10000000) a += (uintptr_t)g_exe; }
+    Log("dev: main view %p (near %.3f far %.1f), watching %p", g_mainView, g_mainNear, g_mainFar, (void*)a);
+    if (!a) return;
+    static PVOID veh = nullptr; if (!veh) veh = AddVectoredExceptionHandler(1, HwbpHandler);
+    s_hitN = 0; s_hitTotal = 0;
+    s_hwbpUntil = GetTickCount() + 600000;
+    SetDebugRegs(&a, 1, mode && toupper(*mode) == 'W' ? 1 : 3, 3);
+    Sleep(ms ? atoi(ms) : 2000);
+    SetDebugRegs(nullptr, 0, 0, 0);
+    s_hwbpUntil = GetTickCount() + 3000;
+    LONG n = s_hitN < 512 ? s_hitN : 512; Log("dev: %ld hits at %ld places", s_hitTotal, n);
+    for (int k = 0; k < n; k++) {
+        int best = -1; for (int i = 0; i < n; i++) if (s_hits[i].n > 0 && (best < 0 || s_hits[i].n > s_hits[best].n)) best = i;
+        if (best < 0) break;
+        uintptr_t r = s_hits[best].rip; DWORD64 ib = 0; PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(r, &ib, nullptr);
+        uintptr_t base = (uintptr_t)g_exe;
+        if (r >= base && r < base + 0x6000000) Log("dev:   +0x%llx  %ld  (function +0x%llx)", (unsigned long long)(r - base), s_hits[best].n, f ? (unsigned long long)(ib + f->BeginAddress - base) : 0ull);
+        else Log("dev:   %p  %ld", (void*)r, s_hits[best].n);
+        s_hits[best].n = -s_hits[best].n;
+        if (k >= 60) break;
+    }
+}
 static void DumpStacks() {
     DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0); if (snap == INVALID_HANDLE_VALUE) return;
@@ -87,8 +154,17 @@ static void Run(char* line) {
     else if (IEquals(cmd, "menu")) { OverlayToggle(); Sleep(300); }
     else if (IEquals(cmd, "page") && a1) OverlaySetPage(atoi(a1));
     else if (IEquals(cmd, "stacks")) DumpStacks();
+    else if (IEquals(cmd, "hwbp") && a1) Hwbp(a1, a2, a3);
+    else if (IEquals(cmd, "peek") && a1) {     // peek <rva or address> [qwords]: log memory, with module offsets for pointers
+        uintptr_t a = strtoull(a1, nullptr, 16); if (a < 0x10000000) a += (uintptr_t)g_exe; int n = a2 ? atoi(a2) : 4;
+        for (int i = 0; i < n && i < 64; i++) { uintptr_t v = 0; if (!ReadProcessMemory(GetCurrentProcess(), (void*)(a + i * 8), &v, 8, nullptr)) { Log("dev: %p unreadable", (void*)(a + i * 8)); break; }
+            HMODULE m = nullptr; char nm[MAX_PATH] = "";
+            if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)v, &m) && m) { GetModuleFileNameA(m, nm, sizeof nm); }
+            const char* b = strrchr(nm, '\\'); Log("dev:   %p: %016llx %s%s+0x%llx", (void*)(a + i * 8), (unsigned long long)v, m ? "" : "", m ? (b ? b + 1 : nm) : "-", m ? (unsigned long long)(v - (uintptr_t)m) : 0ull); }
+    }
     else if (IEquals(cmd, "kbtest")) KeybindSelfTest();
     else if (IEquals(cmd, "net") && a1) { extern void NetDev(const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1, a2 ? a2 : ""); NetDev(w); Sleep(300); }
+    else if (IEquals(cmd, "coop")) { extern void CoopDev(const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1 ? a1 : "", a2 ? a2 : ""); CoopDev(w); Sleep(300); }
     else if (IEquals(cmd, "uitex")) { extern void RequestUiTextureCapture(const char*); RequestUiTextureCapture(a1); Sleep(2500); }
     else if (IEquals(cmd, "fovinfo")) { extern void LogFovCallers(); LogFovCallers(); }
     else if (IEquals(cmd, "info")) { extern volatile long g_noAnimSet; Log("dev: characters without animations so far: %ld", g_noAnimSet); NetStatus n; NetGetStatus(&n); Log("dev: xinput calls %d %d %d %d, game ticks %ld", PadCalls(0), PadCalls(1), PadCalls(2), PadCalls(3), GameTicks()); Log("dev: fps %.0f, window %p, menu %d, fov hits %d (%.1f deg @ %.2f), tcp %d udp %d search %s:%d upnp %d players %d",
