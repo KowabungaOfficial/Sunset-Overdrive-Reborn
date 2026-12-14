@@ -77,3 +77,5 @@ void InstallInput() {
     HookExport("user32.dll", "GetAsyncKeyState", (void*)Hook_GAKS, (void**)&o_GAKS);
     HookExport("user32.dll", "GetKeyState", (void*)Hook_GKS, (void**)&o_GKS);
 }
+
+// Button prompts (Options > Gameplay): which controller's art the game shows.

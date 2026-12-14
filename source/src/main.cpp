@@ -29,12 +29,14 @@ struct Field { const char* sec; const char* key; int* i; char* s; int len; int l
 #define I(sec, key, f, lo, hi) { sec, key, &cfg.f, nullptr, 0, lo, hi }
 #define S(sec, key, f) { sec, key, nullptr, cfg.f, (int)sizeof cfg.f, 0, 0 }
 static const Field kFields[] = {
-    I("Display", "WindowMode", windowMode, 0, 2), I("Display", "Monitor", monitor, 0, 16), I("Display", "FrameRateCap", fpsCap, 0, 500),
+    I("Display", "WindowMode", windowMode, 0, 2), I("Display", "Width", resWidth, 0, 16384), I("Display", "Height", resHeight, 0, 16384),
+    I("Display", "RenderScale", renderScale, 25, 200), I("Display", "Monitor", monitor, 0, 16), I("Display", "FrameRateCap", fpsCap, 0, 500),
     I("Display", "ShowFrameRate", showFps, 0, 2), I("Display", "KeepCursorInWindow", clipCursor, 0, 1),
     I("Display", "FieldOfView", fov, -10, 120), I("Display", "Vulkan", vulkan, 0, 1), I("General", "FixKeybinds", fixKeybinds, 0, 1), I("Display", "UltrawideFix", ultrawide, 0, 1),
     I("Graphics", "Vignette", vignette, 0, 1), I("Graphics", "LensDirt", lensDirt, 0, 1), I("Graphics", "LensFlare", lensFlare, 0, 1),
     I("Graphics", "ColorGrading", colorGrading, 0, 1), I("Graphics", "EnemyOutlines", outlines, 0, 1), I("Graphics", "FilmGrain", filmGrain, 0, 1),
     I("Graphics", "MotionBlurOffEverywhere", noMotionBlur, 0, 1), I("Graphics", "Sharpening", sharpen, 0, 100),
+
     I("General", "SkipIntroVideos", skipIntro, 0, 1), I("General", "MuteInBackground", muteInBackground, 0, 1), I("General", "KeepRunningInBackground", runInBackground, 0, 1),
     I("General", "HighPriority", highPriority, 0, 1), I("General", "ScreenshotKey", screenshotKey, 0, 254),
     I("Controls", "MorePads", morePads, 0, 1), I("Controls", "InputMode", inputMode, 0, 3), I("Controls", "ExtraDeadzone", deadzone, 0, 50),

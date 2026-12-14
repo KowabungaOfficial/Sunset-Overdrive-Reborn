@@ -1,11 +1,12 @@
 // Fixes inside the game's own code (2018 Steam build only; each site is checked byte for byte first).
 //
 // Keybinds. The Controls > Keybinds screen keeps 27 rows; each row is an input action (by its hash) and, for the two-way
-// ones, a direction. "Apply Changes" (0x288190) copies the 27 keys into the profile and rebinds the input system. On PC
-// two things go wrong (PCGamingWiki): Next Weapon and Previous Weapon (one action, 0x633b7eab, +1 and -1) come out
-// swapped every time you apply, and other changes sometimes only stick on the second apply. After every apply the mod
-// reads back what each row is really bound to (the same lookup the screen uses, 0x379ed0) and corrects it: a swapped
-// pair is applied the other way round, anything else that did not stick is applied once more.
+// ones, a direction. "Apply Changes" (0x288190) copies the 27 keys into the profile and rebinds the input system.
+// PCGamingWiki reports Next Weapon and Previous Weapon (one action, 0x633b7eab, +1 and -1) as swapped. Tested in the
+// game: the binding itself is right (Next Weapon is the wheel rolled down, and rolling it down gives +1, the next
+// weapon), and applying does not swap anything. What is wrong is the picture: the game's mouse_wheel_down picture
+// shows the wheel rolled up and the other way round, so the screen said "Next Weapon: wheel up". The fix is in the
+// Options menu patch (tools/menupatch.py swaps the two pictures). The apply check below stays in developer builds.
 #include "common.h"
 #include "MinHook.h"
 
@@ -65,6 +66,25 @@ static void KeybindSelfTestJob(void*) {
     Hook_Apply(Base() + kProfile, keys); Differences(keys, after);
     Log("dev: fixed apply -> next %d prev %d", after[kNext], after[kPrev]);
 }
+
+#ifdef SOR_DEV
+// Developer: log each weapon cycle the game makes (the value the input gives the action, and the slot it lands on).
+typedef int (*Cycle_t)(void* self, float v, void* p, int cur);
+static Cycle_t o_Cycle;
+static int Hook_Cycle(void* self, float v, void* p, int cur) {
+    int r = o_Cycle(self, v, p, cur); Log("dev: weapon cycle value %.2f -> %d", v, r); return r;
+}
+
+// Developer: the value the input system gives the weapon-cycle action (0x633b7eab) whenever it is not 0.
+typedef void* (*ActFind_t)(void* ctx, void* key); typedef float (*ActValue_t)(void* ctx, void* entry);
+static ActFind_t o_ActFind; static ActValue_t o_ActValue; static void* volatile s_cycleEntry;
+static void* Hook_ActFind(void* ctx, void* key) {
+    void* e = o_ActFind(ctx, key); if (e && key && *(uint32_t*)((uint8_t*)key + 0x14) == 0x633b7eab) s_cycleEntry = e; return e;
+}
+static float Hook_ActValue(void* ctx, void* entry) {
+    float v = o_ActValue(ctx, entry); if (entry && entry == s_cycleEntry && v != 0) Log("dev: weapon-cycle action value %.2f", v); return v;
+}
+#endif
 
 // ------------------------------------------------------------ the game's own thread
 // ModeGameplay::Update (vtable 0x24bf988, slot 5) runs once a frame on the game thread while you play. Work that touches
@@ -129,11 +149,15 @@ static void InstallAnimSetFix() {
 }
 void InstallFixes() {
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
-#ifdef SOR_DEV   // the swapped weapon-switch keybinds are not in this function (see KeybindSelfTest): developer builds only
+#ifdef SOR_DEV   // the apply check and the weapon-cycle logs: developer builds only
     if (Matches(kApply, "40534883ec20486381a8220000488bd94c69c00801000048") && Matches(kLookup, "4889742410574881ece00000008bf90f29b424d000000048")) {
         s_lookup = (Lookup_t)(Base() + kLookup);
         if (MH_CreateHook(Base() + kApply, (void*)Hook_Apply, (void**)&o_Apply) == MH_OK && MH_EnableHook(Base() + kApply) == MH_OK) { s_kbOk = true; Log("Keybind fix: active"); }
     } else Log("Keybind fix: code not as expected, left alone");
+    if (Matches(0x1974890, "48895c24104889742418574883ec2048") && Matches(0x1973070, "4881ecb8000000488b014c8d442430c6") &&
+        MH_CreateHook(Base() + 0x1974890, (void*)Hook_ActFind, (void**)&o_ActFind) == MH_OK && MH_CreateHook(Base() + 0x1973070, (void*)Hook_ActValue, (void**)&o_ActValue) == MH_OK) {
+        MH_EnableHook(Base() + 0x1974890); MH_EnableHook(Base() + 0x1973070); }
+    if (Matches(0x536c60, "48895c2408") && MH_CreateHook(Base() + 0x536c60, (void*)Hook_Cycle, (void**)&o_Cycle) == MH_OK) MH_EnableHook(Base() + 0x536c60);
 #endif
     if (Matches(kGameplayUpdate, "40534883ec40f20f10050a08fc03660f5ac0e889d22a00e8") &&
         MH_CreateHook(Base() + kGameplayUpdate, (void*)Hook_Update, (void**)&o_Update) == MH_OK && MH_EnableHook(Base() + kGameplayUpdate) == MH_OK) Log("Game thread: hooked");
@@ -143,4 +167,6 @@ void InstallFixes() {
     else o_NetUpdate = nullptr;
     InstallAnimSetFix();
     extern void InstallOnline(); InstallOnline();
+    InstallMenu();
+    InstallResolution();
 }

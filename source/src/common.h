@@ -12,12 +12,14 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "1.1"
+#define SOR_VERSION "1.2"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
     // Display
     int   windowMode = 1;        // 0 the game decides, 1 borderless fullscreen, 2 window with a frame
+    int   resWidth = 0, resHeight = 0;   // the resolution picked in the mod's Resolution row (0: the game's own Display Resolution)
+    int   renderScale = 100;     // percent of that resolution the game renders at (50..200), shown scaled to the window
     int   monitor = 0;           // 0 the one the game opens on, 1.. a numbered monitor
     int   fpsCap = 0;            // 0 off (the game's own 30 / 60 / unlimited), else frames per second
     int   showFps = 0;
@@ -80,7 +82,12 @@ extern volatile LONG g_shaderCount, g_shaderReflected;
 struct EffectStat { const char* name; int shaders; int hits; };
 int EffectStats(EffectStat* out, int max);
 
+// menu.cpp: the mod's rows in the game's own Options menu
+void InstallMenu();
+int  MenuPatchedCount();
+
 // overlay.cpp
+void OverlayNotify(const char* text);       // a short message at the bottom of the screen
 void OverlayInit(HWND hwnd, void* device, void* context);
 void OverlayFrame(void* rtv, unsigned w, unsigned h);
 void OverlayShutdown();
@@ -95,6 +102,10 @@ HWND GameWindow();
 void DisplayOnSwapChain(HWND hwnd, unsigned w, unsigned h, bool windowed);
 bool DisplayForceWindowed();
 void DisplayApply();
+void InstallResolution();                   // the game's resolution goes through the mod (any shape, render scale)
+void ApplyResolution();                     // set the game's resolution again after a change in the mod's rows
+bool WindowedBufferSize(UINT reqW, UINT reqH, UINT* w, UINT* h);   // the picture's size in a window (resolution row, render scale)
+int  ResolutionList(int (*out)[2], int max); // the monitor's resolutions, largest first
 void DisplayPump();
 void MuteProcess(bool mute);
 

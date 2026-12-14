@@ -454,6 +454,12 @@ static HRESULT STDMETHODCALLTYPE Hook_Present1(IDXGISwapChain1* sw, UINT sync, U
 }
 static HRESULT STDMETHODCALLTYPE Hook_Resize(IDXGISwapChain* sw, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl) {
     ReleaseTargets(); OverlayShutdown();
+#ifdef SOR_DEV
+    Log("dev: ResizeBuffers asked for %ux%u", w, h);
+#endif
+    { DXGI_SWAP_CHAIN_DESC d0; UINT nw, nh; if (SUCCEEDED(sw->GetDesc(&d0)) && d0.Windowed) {
+        UINT rw = w, rh = h; if (!rw || !rh) { RECT cr; GetClientRect(d0.OutputWindow, &cr); rw = cr.right - cr.left; rh = cr.bottom - cr.top; }
+        if (WindowedBufferSize(rw, rh, &nw, &nh)) { w = nw; h = nh; } } }
     HRESULT r = o_Resize(sw, n, w, h, f, fl);
     DXGI_SWAP_CHAIN_DESC d; if (SUCCEEDED(sw->GetDesc(&d))) { Log("Resolution %ux%u (%s)", d.BufferDesc.Width, d.BufferDesc.Height, d.Windowed ? "windowed" : "fullscreen");
         DisplayOnSwapChain(d.OutputWindow, d.BufferDesc.Width, d.BufferDesc.Height, d.Windowed != 0); }
@@ -474,6 +480,7 @@ static void FixDesc(DXGI_SWAP_CHAIN_DESC* d) {
     Log("Swap chain asked for: %ux%u format %d, %u buffers, %s, swap effect %d, flags %x, window %p", d->BufferDesc.Width, d->BufferDesc.Height, (int)d->BufferDesc.Format, d->BufferCount,
         d->Windowed ? "windowed" : "fullscreen", (int)d->SwapEffect, d->Flags, (void*)d->OutputWindow);
     if (!d->Windowed && DisplayForceWindowed()) { d->Windowed = TRUE; Log("  made windowed (borderless)"); }
+    { UINT nw, nh; if (d->Windowed && WindowedBufferSize(d->BufferDesc.Width, d->BufferDesc.Height, &nw, &nh)) { d->BufferDesc.Width = nw; d->BufferDesc.Height = nh; Log("  picture size %ux%u (resolution / render scale)", nw, nh); } }
     DisplayOnSwapChain(d->OutputWindow, d->BufferDesc.Width, d->BufferDesc.Height, d->Windowed != 0);
 }
 // Factories come in two kinds while Vulkan is on: DXVK's, and Windows' (the Steam overlay makes its own). Each kind's

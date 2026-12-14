@@ -1,0 +1,560 @@
+#!/usr/bin/env python3
+"""menupatch.py - build the in-game Options menu patch.
+
+Reads the game's own Options menu files (ui/export/pause/options.gfx and
+ui/export/lobby/options.gfx, taken from assets_archive/g05s000 with
+extractui.py) and writes source/src/menu_patch_data.h: a list of small edits
+(offset, bytes removed, bytes inserted) for each file. The mod applies the
+edits in memory when the game loads the menu, after checking the file is
+exactly the one the edits were made for. No game file is copied into the mod
+and nothing on disk is changed.
+
+The edits add rows to the menu's Gameplay and Advanced Video pages. Each row
+is an ordinary arrow selector of the game's own (OptionsArrowSelectionWidget).
+A row reads its value with ExternalInterface.call('localize', 'SOR_GET_<id>')
+and reports a change with ExternalInterface.call('localize', 'SOR_SET_<id>_<n>');
+the mod answers both in its hook of the game's text lookup (menu.cpp).
+
+Usage: menupatch.py pause_options.gfx lobby_options.gfx out.h
+"""
+import struct, sys, zlib, os
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import abcdump
+
+# ------------------------------------------------------------------ the rows
+# (key, title, [value labels]). The key names the setting in menu.cpp.
+# Row ids are 100 + position in ROWS, the same in both files.
+def pct(a, b, s): return ['Off'] + ['%d%%' % v for v in range(a, b + 1, s)]
+FOV = ['Game Default (69)'] + [str(v) for v in range(60, 121, 5)]
+FPS = ['Off', '30', '40', '45', '50', '60', '72', '75', '90', '100', '120', '144', '165', '180', '240']
+ROWS_VIDEO = [
+    ('fov',        'Field of View',            FOV),
+    ('fpscap',     'Frame Rate Limit',         FPS),
+    ('sharpen',    'Sharpening',               ['Off'] + [str(v) for v in range(10, 101, 10)]),
+    ('vignette',   'Vignette',                 ['Off', 'On']),
+    ('lensdirt',   'Lens Dirt',                ['Off', 'On']),
+    ('lensflare',  'Lens Flare',               ['Off', 'On']),
+    ('grading',    'Color Grading',            ['Off', 'On']),
+    ('outlines',   'Enemy Outlines',           ['Off', 'On']),
+    ('ultrawide',  'Ultrawide: Full Picture',  ['Off', 'On']),
+    ('showfps',    'Frame Rate Counter',       ['Off', 'On', 'With Frame Time']),
+    ('vulkan',     'Graphics API (Restart)',   ['DirectX 11', 'Vulkan']),
+]
+ROWS_GAMEPLAY = [
+    ('input',      'Input Device',             ['Both at Once', 'Last Used', 'Controller Only', 'Keyboard and Mouse Only']),
+    ('deadzone',   'Extra Stick Deadzone',     pct(5, 40, 5)),
+    ('runbg',      'Keep Running in Background', ['Off', 'On']),
+    ('mutebg',     'Mute in Background',       ['Off', 'On']),
+    ('skipintro',  'Skip Intro Videos',        ['Off', 'On']),
+]
+# Video page (after Brightness). A row whose values are None asks the mod for its list when the menu opens
+# (SOR_LIST_<id>_<n>, one label at a time, "" after the last): the resolutions of the monitor in use.
+ROWS_DISPLAY = [
+    ('resolution', 'Resolution',               None),
+    ('renderscale', 'Render Scale',            ['50%', '67%', '75%', '85%', '100%', '125%', '150%', '200%']),
+    ('windowmode', 'Window Mode',              ['Use Display Mode', 'Borderless Fullscreen', 'Window']),
+]
+ROWS = [('video',) + r for r in ROWS_VIDEO] + [('gameplay',) + r for r in ROWS_GAMEPLAY] + [('display',) + r for r in ROWS_DISPLAY]
+ROWS = [(g, k, t.upper(), [v.upper() for v in vals] if vals else None) for g, k, t, vals in ROWS]   # the game's own rows are in capitals
+ROW_ID0 = 100
+
+# ------------------------------------------------------------------ reading
+class R(abcdump.R):
+    pass
+
+def u30b(v):
+    out = bytearray()
+    while True:
+        c = v & 0x7f; v >>= 7
+        if v: out.append(c | 0x80)
+        else: out.append(c); return bytes(out)
+
+def s24b(v): return struct.pack('<i', v)[:3]
+
+class Pos:
+    """Offsets of everything the patch touches, relative to the ABC data."""
+
+def parse_traits(r, a, rec=None):
+    start = r.p
+    n = r.u30(); out = []
+    for _ in range(n):
+        nm = r.u30(); k = r.u8(); t = k & 0xf
+        if t in (0, 6):
+            r.u30(); r.u30(); vi = r.u30()
+            if vi: r.u8()
+        elif t in (1, 2, 3):
+            r.u30(); m = r.u30(); out.append((t, nm, m))
+        elif t in (4, 5):
+            r.u30(); r.u30()
+        if k >> 4 & 4:
+            [r.u30() for _ in range(r.u30())]
+    return start, r.p, n, out
+
+def parse(abc):
+    """Walk the ABC block and note the offsets the patch needs."""
+    P = Pos(); r = R(abc); r.u16(); r.u16()
+    a = abcdump.ABC(abc)          # names
+    P.abc = a
+    def pool(read):
+        off = r.p; n = r.u30()
+        for _ in range(max(n - 1, 0)): read()
+        return off, n, r.p
+    P.ints = pool(r.s32); P.uints = pool(r.u30); P.dbls = pool(r.d64)
+    P.strs = pool(lambda: r.raw(r.u30()))
+    P.nss = pool(lambda: (r.u8(), r.u30()))
+    P.nssets = pool(lambda: [r.u30() for _ in range(r.u30())])
+    def mn():
+        k = r.u8()
+        if k in (0x07, 0x0D): r.u30(); r.u30()
+        elif k in (0x0F, 0x10): r.u30()
+        elif k in (0x11, 0x12): pass
+        elif k in (0x09, 0x0E): r.u30(); r.u30()
+        elif k in (0x1B, 0x1C): r.u30()
+        elif k == 0x1D: r.u30(); [r.u30() for _ in range(r.u30())]
+    P.mns = pool(mn)
+    off = r.p; n = r.u30()
+    for _ in range(n):
+        pc = r.u30(); r.u30(); [r.u30() for _ in range(pc)]; r.u30(); fl = r.u8()
+        if fl & 0x08:
+            for _ in range(r.u30()): r.u30(); r.u8()
+        if fl & 0x80: [r.u30() for _ in range(pc)]
+    P.methods = (off, n, r.p)
+    for _ in range(r.u30()):
+        r.u30(); [r.u30() for _ in range(2 * r.u30())]
+    nc = r.u30(); P.inst = []
+    for i in range(nc):
+        nm = r.u30(); sup = r.u30(); fl = r.u8()
+        if fl & 0x08: r.u30()
+        [r.u30() for _ in range(r.u30())]
+        ii = r.u30()
+        tr = parse_traits(r, a)
+        P.inst.append(dict(name=nm, sup=sup, iinit=ii, traits=tr))
+    for i in range(nc):
+        r.u30(); parse_traits(r, a)
+    for _ in range(r.u30()):
+        r.u30(); parse_traits(r, a)
+    off = r.p; n = r.u30(); P.bodies = {}
+    for _ in range(n):
+        st = r.p; m = r.u30(); hdr = r.p
+        ms = r.u30(); lc = r.u30(); isd = r.u30(); msd = r.u30()
+        clo = r.p; cl = r.u30(); co = r.p; r.p += cl
+        exo = r.p; ex = [[r.u30() for _ in range(5)] for _ in range(r.u30())]
+        parse_traits(r, a)
+        P.bodies[m] = dict(start=st, hdr=hdr, max_stack=ms, locals=lc, isd=isd, msd=msd,
+                           clen_off=clo, code_off=co, code_len=cl, ex_off=exo, ex=ex, end=r.p)
+    P.bodies_hdr = (off, n, r.p)
+    assert r.p == len(abc), 'ABC not fully read'
+    return P
+
+# ------------------------------------------------------------------ code
+def instrs(a, code):
+    """(offset, opcode, [operands], length) for each instruction."""
+    r = R(code); out = []
+    while r.p < len(code):
+        at = r.p; c = r.u8()
+        if c == 0x1b:
+            d = r.s24(); n = r.u30(); cs = [r.s24() for _ in range(n + 1)]
+            out.append((at, c, [d, n] + cs, r.p - at)); continue
+        name, args = abcdump.O[c]; ops = []
+        for t in args:
+            if t in ('mn', 'u', 'str', 'int', 'uint', 'dbl', 'm'): ops.append(r.u30())
+            elif t == 'b': ops.append(r.u8())
+            elif t == 'j': ops.append(r.s24())
+        out.append((at, c, ops, r.p - at))
+    return out
+
+class Asm:
+    """A tiny assembler: ops by name, labels for branches."""
+    def __init__(s): s.parts = []; s.labels = {}; s.fix = []
+    def op(s, name, *args):
+        code = next(c for c, (n, _) in abcdump.O.items() if n == name)
+        kinds = abcdump.O[code][1]; b = bytearray([code])
+        for k, v in zip(kinds, args):
+            if k == 'j':
+                s.fix.append((len(s.bytes()) + len(b), v)); b += b'\0\0\0'
+            elif k == 'b': b.append(v & 0xff)
+            else: b += u30b(v)
+        s.parts.append(bytes(b))
+    def label(s, name): s.labels[name] = len(s.bytes())
+    def bytes(s): return b''.join(s.parts)
+    def build(s):
+        b = bytearray(s.bytes())
+        for at, lab in s.fix:
+            b[at:at + 3] = s24b(s.labels[lab] - (at + 3))
+        return bytes(b)
+
+# ------------------------------------------------------------------ the patch
+class Patch:
+    def __init__(s, data):
+        s.data = data
+        # SWF/GFX header and tags (uncompressed GFX)
+        assert data[:3] in (b'GFX', b'FWS')
+        nbits = data[8] >> 3
+        p = 8 + (5 + 4 * nbits + 7) // 8 + 4
+        while True:
+            code, = struct.unpack_from('<H', data, p); hp = p; p += 2
+            t, n = code >> 6, code & 0x3f
+            long_len = n == 0x3f
+            if long_len: n, = struct.unpack_from('<I', data, p); p += 4
+            if t == 82:
+                s.tag_len_off = hp + 2; assert long_len
+                s.tag_len = n
+                e = data.index(b'\0', p + 4)
+                s.abc0 = e + 1; s.abc = data[s.abc0:p + n]
+                break
+            p += n
+        s.P = parse(s.abc); s.a = s.P.abc
+        s.edits = []        # (abc offset, removed length, inserted bytes)
+        s.new_strs = []; s.new_mns = []; s.new_methods = []; s.new_bodies = []
+
+    # constant pool additions (indices continue after the existing ones)
+    def string(s, text):
+        base = max(s.P.strs[1], 1)
+        b = text.encode('utf8')
+        for i, (t, _) in enumerate(s.new_strs):
+            if t == b: return base + i
+        s.new_strs.append((b, u30b(len(b)) + b)); return base + len(s.new_strs) - 1
+    def qname(s, text):
+        base = max(s.P.mns[1], 1)
+        key = ('q', text)
+        for i, (k, _) in enumerate(s.new_mns):
+            if k == key: return base + i
+        s.new_mns.append((key, bytes([0x07]) + u30b(s.pubns) + u30b(s.string(text))))
+        return base + len(s.new_mns) - 1
+
+    def find_class(s, name, sup):
+        for i, ins in enumerate(s.P.inst):
+            if s.a.mn(ins['name']) == name and s.a.mn(ins['sup']) == sup: return i
+        raise SystemExit('class %s not found' % name)
+
+    def method_of(s, ci, name):
+        for t, nm, m in s.P.inst[ci]['traits'][3]:
+            if s.a.mn(nm) == name: return m
+        raise SystemExit('method %s not found' % name)
+
+    def code(s, m):
+        b = s.P.bodies[m]; return s.abc[b['code_off']:b['code_off'] + b['code_len']]
+
+    def harvest(s, ms, opname, name):
+        """The multiname index the game's own code uses for opname <name>."""
+        want = next(c for c, (n, _) in abcdump.O.items() if n == opname)
+        for m in (ms if isinstance(ms, (list, tuple)) else [ms]):
+            for at, c, ops, ln in instrs(s.a, s.code(m)):
+                if c == want and s.a.mn(ops[0]) == name: return ops[0]
+        raise SystemExit('%s %s not found' % (opname, name))
+
+    def harvest_any(s, opname, name):
+        want = next(c for c, (n, _) in abcdump.O.items() if n == opname)
+        for m in s.P.bodies:
+            for at, c, ops, ln in instrs(s.a, s.code(m)):
+                if c == want and s.a.mn(ops[0]) == name: return ops[0]
+        raise SystemExit('%s %s not found anywhere' % (opname, name))
+
+    def build(s, wheel_only=False):
+        a = s.a
+        if wheel_only:          # the root movie (UIManagerAS3.swf): its KeybindRepository is the one every menu uses
+            s.class_traits = {}; s.swap_wheel_icons(); return s
+        # the public namespace, for the names this patch adds
+        s.pubns = next(i for i, ns in enumerate(a.nss) if ns and ns[0] == 0x16 and a.s(ns[1]) == '')
+        s.class_traits = {}
+        # Both files hold both Options menus: lobby.menus.OptionsMenu (title screen) and pause.menus.OptionsMenu (in a game).
+        done = 0
+        for ci, ins in enumerate(s.P.inst):
+            if a.mn(ins['name']) == 'OptionsMenu' and any(a.mn(n) == 'AddProperty' for t, n, m in ins['traits'][3]):
+                s.build_class(ci); done += 1
+        assert done == 2, 'expected two Options menus, found %d' % done
+        s.swap_wheel_icons()
+        return s
+
+    def swap_wheel_icons(s):
+        """The game's two mouse wheel pictures are the wrong way round: mouse_wheel_down.texture shows the wheel rolled
+        up and mouse_wheel_up.texture shows it rolled down. So the Keybinds screen showed Next Weapon (the wheel rolled
+        down) as the wheel rolled up. Each place that names one picture is pointed at the other."""
+        a = s.a; pre = '\\ui\\textures\\buttons\\pc\\mouse_wheel_'
+        idx = {}
+        for i in range(1, s.P.strs[1]):
+            t = a.s(i)
+            if t in (pre + 'down.texture', pre + 'up.texture'): idx[t[len(pre):]] = i
+        assert len(idx) == 2, 'wheel pictures: %r' % idx
+        other = {idx['down.texture']: idx['up.texture'], idx['up.texture']: idx['down.texture']}
+        n = 0
+        for m, b in s.P.bodies.items():
+            for at, c, ops, ln in instrs(a, s.code(m)):
+                if c == 0x2c and ops[0] in other:
+                    old, new = u30b(ops[0]), u30b(other[ops[0]]); assert len(old) == len(new)
+                    s.edits.append((b['code_off'] + at + 1, len(old), new)); n += 1
+        assert n >= 2, 'wheel pictures used %d times' % n
+        s.wheel_swaps = n
+
+    def build_class(s, ci):
+        a = s.a
+        s.ci = ci; s.class_traits[ci] = []
+        ctor = s.P.inst[ci]['iinit']
+        m_thr = s.method_of(ci, 'SetFramerateThrottle')
+        m_opt = s.method_of(ci, 'SetOptionsInfo')
+        H = {}
+        for op_, nm in [('getproperty', 'videoAdvancedPropertyList'), ('getproperty', 'Widgets'),
+                        ('getlex', 'OptionsArrowSelectionWidget'), ('getlex', 'ExternalInterface'),
+                        ('callproperty', 'GetCurrentSelectionIndex'), ('callpropvoid', 'call'),
+                        ('coerce', 'OptionsArrowSelectionWidget')]:
+            H[nm if op_ != 'coerce' else 'coerce'] = s.harvest(m_thr, op_, nm)
+        thr = instrs(a, s.code(m_thr))
+        H['rt'] = next(ops[0] for at, c, ops, ln in thr if c == 0x66 and a.mn(ops[0]) == '[runtime]')
+        for op_, nm in [('getproperty', 'optionsData'), ('getproperty', 'categoryData'),
+                        ('getproperty', 'propertiesData'), ('getproperty', 'gameplayPropertyList'),
+                        ('callpropvoid', 'AddProperty'), ('setproperty', 'valuesData')]:
+            try:
+                H[nm] = s.harvest([ctor, s.method_of(ci, 'AddProperty'), m_opt], op_, nm)
+            except SystemExit:
+                raise
+        H['length'] = s.harvest(m_opt, 'getproperty', 'length')
+        H['push'] = s.harvest_any('callpropvoid', 'push')
+        H['videoPropertyList'] = s.harvest([s.method_of(ci, 'SetVsync'), ctor], 'getproperty', 'videoPropertyList')
+        H['valueIndex'] = s.harvest(m_opt, 'setproperty', 'valueIndex')
+        cur = s.harvest(s.method_of(ci, 'AddProperty'), 'getproperty', 'currentDataCategoryIndex')
+        H['currentDataCategoryIndex'] = cur
+        s.H = H
+        tb = s.P.bodies[m_thr]
+        s.cb_scope = (tb['isd'], tb['msd'])
+
+        groups = {'video': ('videoAdvancedPropertyList', 'sorBaseVideo'),
+                  'gameplay': ('gameplayPropertyList', 'sorBaseGameplay'),
+                  'display': ('videoPropertyList', 'sorBaseDisplay')}
+        s.ctor_locals = s.P.bodies[ctor]['locals']     # three new registers for the list loop
+        inserts = {}
+        for g in ('video', 'gameplay', 'display'):
+            rows = [(ROW_ID0 + i, r) for i, r in enumerate(ROWS) if r[0] == g]
+            inserts[g] = s.ctor_code(g, groups[g], rows)
+        # where: before AddCategory('Controls_') for Gameplay, before AddCategory('MainMenu_') for video
+        code = s.code(ctor); ins = instrs(a, code)
+        def before_category(tag):
+            sid = [i for i, st in enumerate(a.strs) if st == tag]
+            k = next(j for j, (at, c, ops, ln) in enumerate(ins) if c == 0x2c and ops[0] in sid)
+            assert ins[k - 1][1] == 0xd0, 'expected getlocal0 before the category name'
+            return ins[k - 1][0]
+        def after_row(tag):        # just after the AddProperty call of the row titled <tag>
+            sid = [i for i, st in enumerate(a.strs) if st == tag]
+            k = next(j for j, (at, c, ops, ln) in enumerate(ins) if c == 0x2c and ops[0] in sid)
+            k = next(j for j in range(k, len(ins)) if ins[j][1] == 0x4f and ops_name(ins[j]) == 'AddProperty')
+            return ins[k][0] + ins[k][3]
+        def ops_name(i): return a.mn(i[2][0])
+        # the Gameplay rows go before the Controller page starts; the video rows after Fog, the last Advanced Video row
+        points = sorted([(before_category('Controls_'), inserts['gameplay']),
+                         (after_row('SETTINGS_BRIGHTNESS'), inserts['display']),
+                         (after_row('SETTINGS_FOG'), inserts['video'])])
+        s.patch_body(ctor, points, extra_stack=max(len(r[3] or []) for r in ROWS) + 8, extra_locals=3)
+        # CleanUp(), when the menu has closed: ExternalInterface.call('localize', 'SOR_CLOSED'). Changes that resize the
+        # picture (resolution, render scale, window mode) are made then, not while the menu is open.
+        mc = s.method_of(ci, 'CleanUp'); cins = instrs(a, s.code(mc))
+        ps = next(i for i in cins if i[1] == 0x30)          # after the method's pushscope
+        A = Asm(); A.op('getlex', H['ExternalInterface']); A.op('pushstring', s.string('localize'))
+        A.op('pushstring', s.string('SOR_CLOSED')); A.op('callpropvoid', H['call'], 2)
+        s.patch_body(mc, [(ps[0] + ps[3], A.build())], extra_stack=3)
+
+    # ---- code for one group of rows, run in the constructor
+    def ctor_code(s, g, grp, rows):
+        H = s.H; A = Asm(); listvar, basevar = grp
+        base = s.qname(basevar)
+        # optionsData[basevar] = optionsData.categoryData[currentDataCategoryIndex].propertiesData.length
+        A.op('getlocal0'); A.op('getproperty', H['optionsData'])
+        s.row_list(A); A.op('getproperty', H['length'])
+        A.op('setproperty', base)
+        for k, (rid, (_, key, title, values)) in enumerate(rows):
+            cb = s.callback(listvar, basevar, k, rid)
+            # AddProperty(title, base + k, this.SorRowN, OptionsArrowSelectionWidget)
+            A.op('getlocal0'); A.op('pushstring', s.string(title))
+            s.row_index(A, base, k)
+            A.op('getlocal0'); A.op('getproperty', cb)
+            A.op('getlex', H['OptionsArrowSelectionWidget'])
+            A.op('callpropvoid', H['AddProperty'], 4)
+            # propertiesData[base + k].valuesData = [{label: ...}, ...]   (the widgets show .label)
+            s.row_list(A); s.row_index(A, base, k); A.op('getproperty', H['rt'])
+            if values is not None:
+                for label in values:
+                    A.op('pushstring', s.string('label')); A.op('pushstring', s.string(label)); A.op('newobject', 1)
+                A.op('newarray', len(values))
+            else:
+                # var a = []; for (var n = 0; n < 64; n++) { var t:String = call('localize', 'SOR_LIST_<id>_' + n); if (t == '') break; a.push({label: t}) }
+                Ra, Rn, Rs = s.ctor_locals, s.ctor_locals + 1, s.ctor_locals + 2
+                loop, done = 'loop%d' % rid, 'done%d' % rid
+                A.op('newarray', 0); A.op('setlocal', Ra)
+                A.op('pushbyte', 0); A.op('setlocal', Rn)
+                A.label(loop); A.op('label')
+                A.op('getlocal', Rn); A.op('pushbyte', 64); A.op('ifge', done)
+                A.op('getlex', H['ExternalInterface']); A.op('pushstring', s.string('localize'))
+                A.op('pushstring', s.string('SOR_LIST_%d_' % rid)); A.op('getlocal', Rn); A.op('add')
+                A.op('callproperty', H['call'], 2); A.op('coerce_s'); A.op('setlocal', Rs)
+                A.op('getlocal', Rs); A.op('pushstring', s.string('')); A.op('ifstricteq', done)
+                A.op('getlocal', Ra); A.op('pushstring', s.string('label')); A.op('getlocal', Rs); A.op('newobject', 1)
+                A.op('callpropvoid', H['push'], 1)
+                A.op('inclocal_i', Rn); A.op('jump', loop)
+                A.label(done); A.op('getlocal', Ra)
+            A.op('setproperty', H['valuesData'])
+            # propertiesData[base + k].valueIndex = int(ExternalInterface.call('localize', 'SOR_GET_<id>'))
+            s.row_list(A); s.row_index(A, base, k); A.op('getproperty', H['rt'])
+            A.op('getlex', H['ExternalInterface']); A.op('pushstring', s.string('localize'))
+            A.op('pushstring', s.string('SOR_GET_%d' % rid))
+            A.op('callproperty', H['call'], 2)
+            A.op('convert_i')
+            A.op('setproperty', H['valueIndex'])
+        return A.build()
+
+    def row_list(s, A):
+        """push optionsData.categoryData[currentDataCategoryIndex].propertiesData"""
+        H = s.H
+        A.op('getlocal0'); A.op('getproperty', H['optionsData']); A.op('getproperty', H['categoryData'])
+        A.op('getlocal0'); A.op('getproperty', H['currentDataCategoryIndex']); A.op('getproperty', H['rt'])
+        A.op('getproperty', H['propertiesData'])
+
+    def row_index(s, A, base, k):
+        A.op('getlocal0'); A.op('getproperty', s.H['optionsData']); A.op('getproperty', base)
+        A.op('pushbyte', k); A.op('add')
+
+    # ---- one change callback: a new method on OptionsMenu
+    def callback(s, listvar, basevar, k, rid):
+        H = s.H; A = Asm(); base = s.qname(basevar)
+        A.op('getlocal0'); A.op('pushscope')
+        # var w = this.<list>.Widgets[base + k] as OptionsArrowSelectionWidget
+        A.op('getlocal0'); A.op('getproperty', H[listvar])
+        A.op('getproperty', H['Widgets'])
+        s.row_index(A, base, k); A.op('getproperty', H['rt'])
+        A.op('getlex', H['OptionsArrowSelectionWidget']); A.op('astypelate')
+        A.op('coerce', H['coerce']); A.op('setlocal1')
+        A.op('getlocal1'); A.op('pushnull'); A.op('ifstricteq', 'end')
+        # var v:int = w.GetCurrentSelectionIndex()
+        A.op('getlocal1'); A.op('callproperty', H['GetCurrentSelectionIndex'], 0); A.op('convert_i'); A.op('setlocal2')
+        # ExternalInterface.call('localize', 'SOR_SET_<id>_' + v)
+        A.op('getlex', H['ExternalInterface']); A.op('pushstring', s.string('localize'))
+        A.op('pushstring', s.string('SOR_SET_%d_' % rid)); A.op('getlocal2'); A.op('add')
+        A.op('callpropvoid', H['call'], 2)
+        A.label('end'); A.op('returnvoid')
+        code = A.build()
+        name = 'SorRow%d' % rid
+        mi = s.P.methods[1] + len(s.new_methods)
+        s.new_methods.append(u30b(0) + u30b(0) + u30b(s.string(name)) + bytes([0]))
+        s.new_bodies.append(u30b(mi) + u30b(6) + u30b(3) + u30b(s.cb_scope[0]) + u30b(s.cb_scope[1])
+                            + u30b(len(code)) + code + u30b(0) + u30b(0))
+        tname = s.qname(name)
+        s.class_traits[s.ci].append(u30b(tname) + bytes([0x01]) + u30b(0) + u30b(mi))
+        return tname
+
+    # ---- insert code into a method body, fixing branches that cross the insertion
+    def patch_body(s, m, points, extra_stack, extra_locals=0):
+        """Insert code at the given offsets. Only the inserted code and the branch
+        operands that change are written: the rest of the method stays as it is."""
+        b = s.P.bodies[m]; code = s.code(m); ins = instrs(s.a, code)
+        if b['ex']:
+            raise SystemExit('method has exception handlers')
+        def moved(x):          # a branch to x: code inserted at x runs first
+            return x + sum(len(c) for p, c in points if p < x)
+        def new_at(x):         # an instruction at x moves after code inserted at x
+            return x + sum(len(c) for p, c in points if p <= x)
+        co = b['code_off']
+        for at, c, ops, ln in ins:
+            if 0x0c <= c <= 0x1a:
+                tgt = at + ln + ops[0]
+                d = moved(tgt) - (new_at(at) + ln)
+                if d != ops[0]: s.edits.append((co + at + 1, 3, s24b(d)))
+            elif c == 0x1b:
+                pos = at + 1
+                for j, off in enumerate([ops[0]] + ops[2:]):
+                    d = moved(at + off) - new_at(at)
+                    if d != off: s.edits.append((co + pos, 3, s24b(d)))
+                    pos += 3
+                    if j == 0: pos += len(u30b(ops[1]))
+        for p, c in points:
+            s.edits.append((co + p, 0, c))
+        new_len = b['code_len'] + sum(len(c) for p, c in points)
+        s.edits.append((b['hdr'], b['code_off'] - b['hdr'],
+                        u30b(b['max_stack'] + extra_stack) + u30b(b['locals'] + extra_locals) + u30b(b['isd'])
+                        + u30b(b['msd']) + u30b(new_len)))
+
+    def finish(s):
+        P = s.P; E = s.edits
+        def grow(pool, items):
+            off, n, end = pool
+            old = u30b(n); new = u30b(max(n, 1) + len(items))
+            E.append((off, len(old), new))
+            E.append((end, 0, b''.join(items)))
+        # methods and bodies first take their indices (callbacks were built in build())
+        for ci, traits in s.class_traits.items():
+            tr0, tr1, tn, _ = P.inst[ci]['traits']
+            E.append((tr0, len(u30b(tn)), u30b(tn + len(traits))))
+            E.append((tr1, 0, b''.join(traits)))
+        grow(P.methods, s.new_methods)
+        grow(P.bodies_hdr, s.new_bodies)
+        grow(P.mns, [b for _, b in s.new_mns])
+        grow(P.strs, [b for _, b in s.new_strs])
+        E.sort(key=lambda e: (e[0], e[1]))
+        for (o1, l1, _), (o2, l2, _) in zip(E, E[1:]):
+            assert o1 + l1 <= o2 and (o1, l1) != (o2, l2), 'overlapping edits'
+        # to file offsets, plus the tag length and the file length
+        delta = sum(len(n) - l for _, l, n in E)
+        F = [(s.abc0 + o, l, n) for o, l, n in E]
+        F.append((s.tag_len_off, 4, struct.pack('<I', s.tag_len + delta)))
+        F.append((4, 4, struct.pack('<I', len(s.data) + delta)))
+        F.sort(key=lambda e: e[0])
+        s.file_edits = F
+        return F
+
+def apply(data, edits):
+    out = bytearray(); cur = 0
+    for o, l, n in sorted(edits, key=lambda e: e[0]):
+        out += data[cur:o] + n; cur = o + l
+    out += data[cur:]
+    return bytes(out)
+
+def make(path, wheel_only=False):
+    data = open(path, 'rb').read()
+    p = Patch(data).build(wheel_only)
+    edits = p.finish()
+    new = apply(data, edits)
+    # check: the result parses and the new code disassembles cleanly
+    for t, body in abcdump.swf_tags(new):
+        if t == 82:
+            e = body.index(b'\0', 4); a = abcdump.ABC(body[e + 1:])
+            for mi in range(len(a.methods) - len(p.new_methods), len(a.methods)):
+                lines = abcdump.disasm(a, a.methods[mi]['body'])
+                assert not any('???' in l for l in lines)
+    assert struct.unpack_from('<I', new, 4)[0] == len(new)
+    return data, edits, new
+
+def cbytes(b):
+    return ', '.join('0x%02x' % x for x in b)
+
+def main():
+    pause, lobby, out = sys.argv[1:4]
+    root = sys.argv[4] if len(sys.argv) > 4 else None      # ui/export/uimanageras3.swf
+    lines = ['// Generated by source/tools/menupatch.py from the game\'s own Options menu files. Do not edit.',
+             '// Each entry: the file it fits (size, CRC-32) and the edits (offset, bytes removed, bytes inserted).',
+             '#pragma once', '#include <stdint.h>', '',
+             'struct MenuEdit { uint32_t offset, removed, inserted; const uint8_t* bytes; };',
+             'struct MenuPatch { const char* name; uint32_t size, crc, newSize; int edits; const MenuEdit* list; };',
+             'struct MenuRow { const char* group; const char* key; const char* title; int values; const char* const* labels; };', '']
+    patches = []
+    for name, path in (('pause', pause), ('lobby', lobby)) + ((('root', root),) if root else ()):
+        data, edits, new = make(path, name == 'root')
+        for i, (o, l, n) in enumerate(edits):
+            lines.append('static const uint8_t k_%s_%d[] = { %s };' % (name, i, cbytes(n) or '0'))
+        lines.append('static const MenuEdit k_%s_edits[] = {' % name)
+        for i, (o, l, n) in enumerate(edits):
+            lines.append('    { %d, %d, %d, k_%s_%d },' % (o, l, len(n), name, i))
+        lines.append('};')
+        patches.append('    { "%s", %d, 0x%08x, %d, %d, k_%s_edits },' % (
+            name, len(data), zlib.crc32(data), len(new), len(edits), name))
+        if os.environ.get('MENUPATCH_KEEP'):
+            open(os.environ['MENUPATCH_KEEP'] + '/%s_options.gfx' % name, 'wb').write(new)
+    lines.append('static const MenuPatch k_menuPatches[] = {'); lines += patches; lines.append('};')
+    lines.append('constexpr int kMenuRowId0 = %d;' % ROW_ID0)
+    for i, (g, key, title, values) in enumerate(ROWS):
+        if values: lines.append('static const char* const k_row%d[] = { %s };' % (i, ', '.join('"%s"' % v for v in values)))
+    lines.append('static const MenuRow k_menuRows[] = {')
+    for i, (g, key, title, values) in enumerate(ROWS):
+        lines.append('    { "%s", "%s", "%s", %d, %s },' % (g, key, title, len(values) if values else 0, 'k_row%d' % i if values else 'nullptr'))
+    lines.append('};')
+    lines.append('constexpr int kMenuRows = %d;' % len(ROWS))
+    open(out, 'w').write('\n'.join(lines) + '\n')
+    print('wrote', out)
+
+if __name__ == '__main__':
+    main()

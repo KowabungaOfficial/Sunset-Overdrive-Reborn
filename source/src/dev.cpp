@@ -36,6 +36,7 @@ static void Front() {
     ShowWindow(w, SW_RESTORE); SetForegroundWindow(w); BringWindowToTop(w);
     if (ft && ft != me) AttachThreadInput(me, ft, FALSE);
     Sleep(400); Log("dev: game window %s", GetForegroundWindow() == w ? "brought to the front" : "could not be brought to the front");
+    PostMessageA(w, WM_MOUSEMOVE, 0, MAKELPARAM(1, 1)); Sleep(100);   // the menus follow the pointer: point at nothing
 }
 static void Key(int vk, int ms) { Front(); PressKey(vk, ms > 0 ? ms : 120); }
 // Where every thread of the game is right now (to find what a hang waits on). Threads are suspended only while their
@@ -77,6 +78,12 @@ static void Run(char* line) {
     else if (IEquals(cmd, "key") && a1) Key(Vk(a1), a2 ? atoi(a2) : 120);
     else if ((IEquals(cmd, "shot") || IEquals(cmd, "shotui")) && a1) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dev_%s.jpg", ModDir(), a1); RequestScreenshotTo(p, IEquals(cmd, "shotui")); Sleep(1500); }
     else if (IEquals(cmd, "set") && a1 && a2) { if (SetSettingByName(a1, a2)) { D3DSettingsChanged(); UpdateGameHooks(); DisplayApply(); } else Log("dev: no setting %s", a1); }
+    else if (IEquals(cmd, "wheel") && a1) { HWND w = GameWindow(); RECT r; GetWindowRect(w, &r); Front();
+        PostMessageA(w, WM_MOUSEWHEEL, MAKEWPARAM(0, (short)(atoi(a1) * WHEEL_DELTA)), MAKELPARAM((r.left + r.right) / 2, (r.top + r.bottom) / 2)); Sleep(200); }
+    else if (IEquals(cmd, "click") && a1 && a2) {   // click at a fraction of the window (0..1, 0..1)
+        HWND w = GameWindow(); RECT r; GetClientRect(w, &r); Front();
+        LPARAM l = MAKELPARAM((int)(atof(a1) * r.right), (int)(atof(a2) * r.bottom));
+        PostMessageA(w, WM_MOUSEMOVE, 0, l); Sleep(150); PostMessageA(w, WM_LBUTTONDOWN, MK_LBUTTON, l); Sleep(80); PostMessageA(w, WM_LBUTTONUP, 0, l); Sleep(300); }
     else if (IEquals(cmd, "menu")) { OverlayToggle(); Sleep(300); }
     else if (IEquals(cmd, "page") && a1) OverlaySetPage(atoi(a1));
     else if (IEquals(cmd, "stacks")) DumpStacks();
