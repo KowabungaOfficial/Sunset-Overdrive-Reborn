@@ -1,0 +1,11 @@
+# build output and downloaded dependencies
+source/obj/
+source/out/
+source/deps/
+# developer-build files: never commit these (the image dump is the game's own code)
+*_image.bin
+*_image.txt
+SunsetOverdriveReborn_cmd*.txt
+dev_*.jpg
+dev_tex_*.bin
+__pycache__/

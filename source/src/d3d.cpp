@@ -1,0 +1,630 @@
+// Direct3D 11: the overlay, frame limiter, frame counter, screenshots, sharpening, and the post-processing switches.
+//
+// Post-processing: the game's shaders keep their resource names (g_BloomMap, g_FilmGrainNoise, PSToneMapCB...), so every
+// pixel shader the game creates is looked at with Direct3D's own reflection, and sorted by what it reads:
+//   - the tone-map pass comes in variants (PS_ToneMap + Bloom / ColorCorrection / FilmGrain / Vignette). Turning vignette
+//     or color grading off swaps the variant in use for the one without that part, so nothing else in the image changes.
+//   - lens dirt and lens flare are textures the tone-map pass adds on top of bloom: a black texture takes their place.
+//   - enemy outlines are separate draws, skipped when off.
+// Everything found is written to SunsetOverdriveReborn_shaders.txt, so a game update that renames things shows up there.
+#include "common.h"
+void VulkanFirstFrame();
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <d3d11shader.h>
+#include <d3dcompiler.h>
+#include <wincodec.h>
+#include <math.h>
+#include <unordered_map>
+#include <vector>
+#include <string>
+
+float g_fps = 0, g_frameMs = 0;
+volatile LONG g_shaderCount = 0, g_shaderReflected = 0;
+static ID3D11Device* s_dev; static ID3D11DeviceContext* s_ctx; static IDXGISwapChain* s_swap;
+static bool s_ready = false;
+bool D3DReady() { return s_ready; }
+
+// ------------------------------------------------------------ shader catalogue
+enum Fx { kFxBloom = 1, kFxColor = 2, kFxGrain = 4, kFxVignette = 8 };
+enum Kind { kOther = 0, kToneMap, kOutline, kLensFlareGen };
+struct ShaderInfo {
+    void* self = nullptr; uint64_t hash; int kind; int fx;              // tone-map variant bits
+    int dirtSlot = -1, flareSlot = -1;            // texture slots to blank
+    ID3D11PixelShader* noVignette = nullptr;      // filled in when the matching variant exists
+    ID3D11PixelShader* noColor = nullptr;
+    ID3D11PixelShader* neither = nullptr;
+};
+static SRWLOCK s_lock = SRWLOCK_INIT;
+static std::unordered_map<void*, ShaderInfo*> s_ps;
+static ShaderInfo* s_toneVariant[16];             // first tone-map shader seen for each combination of the four parts
+static int s_toneVariants = 0;
+static FILE* s_cat; static int s_catLines = 0;
+static HRESULT (WINAPI *p_Reflect)(const void*, SIZE_T, REFIID, void**);
+static HRESULT (WINAPI *p_Compile)(const void*, SIZE_T, const char*, const D3D_SHADER_MACRO*, ID3DInclude*, const char*, const char*, UINT, UINT, ID3DBlob**, ID3DBlob**);
+// The menu's renderer (Dear ImGui) compiles its two small shaders with D3DCompile. It is looked up in d3dcompiler_47.dll
+// when needed instead of being linked, so a PC without that file still starts the game (the menu is then unavailable).
+extern "C" HRESULT WINAPI D3DCompile(const void* src, SIZE_T n, const char* name, const D3D_SHADER_MACRO* def, ID3DInclude* inc, const char* entry, const char* target, UINT f1, UINT f2, ID3DBlob** code, ID3DBlob** err) {
+    if (!p_Compile) if (HMODULE m = LoadLibraryA("d3dcompiler_47.dll")) p_Compile = (decltype(p_Compile))GetProcAddress(m, "D3DCompile");
+    return p_Compile ? p_Compile(src, n, name, def, inc, entry, target, f1, f2, code, err) : E_NOTIMPL;
+}
+static const GUID kIIDReflect = { 0x8d536ca1, 0x0cca, 0x4956, { 0xa8, 0x37, 0x78, 0x69, 0x63, 0x75, 0x55, 0x84 } };
+static int s_found[8], s_hits[8];
+static const char* kFxNames[] = { "Tone map (vignette / grading variants)", "Lens dirt texture", "Lens flare texture", "Enemy outlines", "Film grain" };
+
+static uint64_t Fnv64(const void* p, size_t n) { uint64_t h = 1469598103934665603ull; auto* b = (const uint8_t*)p; while (n--) h = (h ^ *b++) * 1099511628211ull; return h; }
+static bool Has(const char* s, const char* sub) { return IFind(s, sub) != nullptr; }
+
+static void Catalog(const char* stage, uint64_t hash, size_t size, ID3D11ShaderReflection* r, const ShaderInfo* si) {
+#ifndef SOR_DEV
+    if (!cfg.verbose) return;        // the full list is for development (or VerboseLog=1)
+#endif
+    if (g_instance != 1) return;
+    if (!s_cat) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\SunsetOverdriveReborn_shaders.txt", ModDir()); s_cat = fopen(p, "w");
+        if (s_cat) fprintf(s_cat, "# Every shader Sunset Overdrive created this run, with the names Direct3D reflection reports.\n"); }
+    if (!s_cat || s_catLines > 20000) return;
+    s_catLines++;
+    fprintf(s_cat, "%s %016llx %6zu bytes", stage, (unsigned long long)hash, size);
+    if (si && si->kind == kToneMap) fprintf(s_cat, "  [tone map%s%s%s%s]", si->fx & kFxBloom ? " +bloom" : "", si->fx & kFxColor ? " +grading" : "", si->fx & kFxGrain ? " +grain" : "", si->fx & kFxVignette ? " +vignette" : "");
+    if (si && si->kind == kOutline) fprintf(s_cat, "  [outline]");
+    if (!r) { fprintf(s_cat, "  (no reflection data)\n"); return; }
+    D3D11_SHADER_DESC d; r->GetDesc(&d);
+    fprintf(s_cat, "  instr %u\n", d.InstructionCount);
+    for (UINT i = 0; i < d.BoundResources; i++) { D3D11_SHADER_INPUT_BIND_DESC b; if (SUCCEEDED(r->GetResourceBindingDesc(i, &b)))
+        fprintf(s_cat, "    res %-34s type %d dim %d slot %u\n", b.Name, (int)b.Type, (int)b.Dimension, b.BindPoint); }
+    for (UINT c = 0; c < d.ConstantBuffers; c++) {
+        auto* cb = r->GetConstantBufferByIndex(c); D3D11_SHADER_BUFFER_DESC bd; if (FAILED(cb->GetDesc(&bd))) continue;
+        fprintf(s_cat, "    cb  %s (%u bytes)\n", bd.Name, bd.Size);
+        for (UINT v = 0; v < bd.Variables; v++) { auto* var = cb->GetVariableByIndex(v); D3D11_SHADER_VARIABLE_DESC vd;
+            if (SUCCEEDED(var->GetDesc(&vd))) fprintf(s_cat, "        %-36s @%-4u %3u bytes%s\n", vd.Name, vd.StartOffset, vd.Size, (vd.uFlags & D3D_SVF_USED) ? "  used" : ""); }
+    }
+    if ((s_catLines & 63) == 0) fflush(s_cat);
+}
+
+// Sorts one pixel shader by the names in its reflection data.
+static ShaderInfo* Classify(const void* code, size_t size, const char* stage) {
+    auto* si = new ShaderInfo(); si->hash = Fnv64(code, size); si->kind = kOther; si->fx = 0;
+    InterlockedIncrement(&g_shaderCount);
+    ID3D11ShaderReflection* r = nullptr;
+    if (p_Reflect && SUCCEEDED(p_Reflect(code, size, kIIDReflect, (void**)&r)) && r) {
+        D3D11_SHADER_DESC d; r->GetDesc(&d); bool tone = false, outline = false, flareGen = false;
+        if (d.BoundResources || d.ConstantBuffers) InterlockedIncrement(&g_shaderReflected);
+        for (UINT i = 0; i < d.BoundResources; i++) {
+            D3D11_SHADER_INPUT_BIND_DESC b; if (FAILED(r->GetResourceBindingDesc(i, &b))) continue;
+            const char* n = b.Name; bool tex2d = b.Type == D3D_SIT_TEXTURE && b.Dimension == D3D_SRV_DIMENSION_TEXTURE2D;
+            if (Has(n, "ToneMap")) tone = true;
+            if (Has(n, "FilmGrain")) si->fx |= kFxGrain;
+            if (Has(n, "Dirtiness") || Has(n, "LensDirt")) { if (tex2d) si->dirtSlot = (int)b.BindPoint; }
+            else if (Has(n, "LensFlare")) { if (tex2d) si->flareSlot = (int)b.BindPoint; }
+            else if (Has(n, "Bloom")) si->fx |= kFxBloom;
+            if (Has(n, "ColorCorrect") || Has(n, "ColorGrad") || Has(n, "ColourCorrect")) si->fx |= kFxColor;
+            if (Has(n, "Outline")) outline = true;
+            if (Has(n, "LensFlareCB") || Has(n, "PSLensFlare")) flareGen = true;
+        }
+        for (UINT c = 0; c < d.ConstantBuffers; c++) {
+            auto* cb = r->GetConstantBufferByIndex(c); D3D11_SHADER_BUFFER_DESC bd; if (FAILED(cb->GetDesc(&bd))) continue;
+            if (Has(bd.Name, "ToneMap")) tone = true;
+            if (Has(bd.Name, "Outline")) outline = true;
+            for (UINT v = 0; v < bd.Variables; v++) { D3D11_SHADER_VARIABLE_DESC vd; if (FAILED(cb->GetVariableByIndex(v)->GetDesc(&vd)) || !(vd.uFlags & D3D_SVF_USED)) continue;
+                if (Has(vd.Name, "Vignet")) si->fx |= kFxVignette;
+                if (Has(vd.Name, "FilmGrain") || Has(vd.Name, "Grain")) si->fx |= kFxGrain;
+                if (Has(vd.Name, "ColorCorrect") || Has(vd.Name, "ColorGrad")) si->fx |= kFxColor; }
+        }
+        if (tone) si->kind = kToneMap; else if (outline) si->kind = kOutline; else if (flareGen) si->kind = kLensFlareGen;
+        if (si->kind != kToneMap) { si->fx = 0; }
+        Catalog(stage, si->hash, size, r, si);
+        r->Release();
+    } else Catalog(stage, si->hash, size, nullptr, si);
+    return si;
+}
+static std::vector<ShaderInfo*> s_tones;
+static void LinkVariants() {   // for every tone-map variant, the variant without vignette and/or without grading
+    for (ShaderInfo* si : s_tones) {
+        auto pick = [&](int fx) -> ID3D11PixelShader* { ShaderInfo* o = s_toneVariant[fx & 15]; return o ? (ID3D11PixelShader*)o->self : nullptr; };
+        si->noVignette = (si->fx & kFxVignette) ? pick(si->fx & ~kFxVignette) : nullptr;
+        si->noColor = (si->fx & kFxColor) ? pick(si->fx & ~kFxColor) : nullptr;
+        si->neither = (si->fx & (kFxVignette | kFxColor)) ? pick(si->fx & ~(kFxVignette | kFxColor)) : nullptr; }
+}
+
+// ------------------------------------------------------------ device and context hooks
+typedef HRESULT (STDMETHODCALLTYPE *CreatePS_t)(ID3D11Device*, const void*, SIZE_T, ID3D11ClassLinkage*, ID3D11PixelShader**);
+typedef HRESULT (STDMETHODCALLTYPE *CreateCS_t)(ID3D11Device*, const void*, SIZE_T, ID3D11ClassLinkage*, ID3D11ComputeShader**);
+typedef HRESULT (STDMETHODCALLTYPE *CreateDeferred_t)(ID3D11Device*, UINT, ID3D11DeviceContext**);
+typedef void (STDMETHODCALLTYPE *PSSetShader_t)(ID3D11DeviceContext*, ID3D11PixelShader*, ID3D11ClassInstance* const*, UINT);
+typedef void (STDMETHODCALLTYPE *Draw_t)(ID3D11DeviceContext*, UINT, UINT);
+typedef void (STDMETHODCALLTYPE *DrawIndexed_t)(ID3D11DeviceContext*, UINT, UINT, INT);
+typedef void (STDMETHODCALLTYPE *DrawInst_t)(ID3D11DeviceContext*, UINT, UINT, UINT, UINT);
+typedef void (STDMETHODCALLTYPE *DrawIdxInst_t)(ID3D11DeviceContext*, UINT, UINT, UINT, INT, UINT);
+static CreatePS_t o_CreatePS; static CreateCS_t o_CreateCS; static CreateDeferred_t o_CreateDeferred;
+static PSSetShader_t o_PSSetShader; static Draw_t o_Draw; static DrawIndexed_t o_DrawIndexed; static DrawInst_t o_DrawInst; static DrawIdxInst_t o_DrawIdxInst;
+static ID3D11ShaderResourceView* s_black;
+static thread_local ShaderInfo* t_curPS;           // the shader the game set (before any swap)
+static volatile LONG s_effectsOn = 0;              // something to do at all (fast path otherwise)
+
+static HRESULT STDMETHODCALLTYPE Hook_CreatePS(ID3D11Device* d, const void* code, SIZE_T n, ID3D11ClassLinkage* l, ID3D11PixelShader** out) {
+    HRESULT h = o_CreatePS(d, code, n, l, out);
+    if (SUCCEEDED(h) && out && *out && code) {
+        ShaderInfo* si = Classify(code, n, "PS");
+        AcquireSRWLockExclusive(&s_lock);
+        si->self = *out; s_ps[*out] = si;
+        if (si->kind == kToneMap) { s_tones.push_back(si); if (!s_toneVariant[si->fx & 15]) { s_toneVariant[si->fx & 15] = si; s_toneVariants++; } s_found[0]++; LinkVariants(); }
+        if (si->dirtSlot >= 0) s_found[1]++; if (si->flareSlot >= 0) s_found[2]++; if (si->kind == kOutline) s_found[3]++; if (si->fx & kFxGrain) s_found[4]++;
+        ReleaseSRWLockExclusive(&s_lock);
+    }
+    return h;
+}
+static HRESULT STDMETHODCALLTYPE Hook_CreateCS(ID3D11Device* d, const void* code, SIZE_T n, ID3D11ClassLinkage* l, ID3D11ComputeShader** out) {
+    HRESULT h = o_CreateCS(d, code, n, l, out);
+    if (SUCCEEDED(h) && out && *out && code) { ShaderInfo* si = Classify(code, n, "CS"); delete si; }
+    return h;
+}
+static HRESULT STDMETHODCALLTYPE Hook_CreateDeferred(ID3D11Device* d, UINT f, ID3D11DeviceContext** out) {
+    HRESULT h = o_CreateDeferred(d, f, out); static int n = 0; if (SUCCEEDED(h) && n++ < 8) Log("The game made a deferred context (multi-threaded rendering)"); return h;
+}
+static ShaderInfo* Lookup(void* ps) {
+    if (!ps) return nullptr; ShaderInfo* r = nullptr;
+    AcquireSRWLockShared(&s_lock); auto it = s_ps.find(ps); if (it != s_ps.end()) r = it->second; ReleaseSRWLockShared(&s_lock);
+    return r;
+}
+static void STDMETHODCALLTYPE Hook_PSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT n) {
+    if (!s_effectsOn) { t_curPS = nullptr; o_PSSetShader(c, ps, ci, n); return; }
+    ShaderInfo* si = Lookup(ps); t_curPS = si;
+    if (si && si->kind == kToneMap) {
+        bool v = !cfg.vignette && (si->fx & kFxVignette), g = !cfg.colorGrading && (si->fx & kFxColor);
+        ID3D11PixelShader* swap = v && g ? si->neither : v ? si->noVignette : g ? si->noColor : nullptr;
+        if (!swap && v && g) swap = si->noVignette ? si->noVignette : si->noColor;   // closest we have
+        if (swap) { ps = swap; s_hits[0]++; }
+    }
+    o_PSSetShader(c, ps, ci, n);
+}
+#ifdef SOR_DEV
+// Developer tool: every texture the UI draws with in one frame (draws after the tone map), written to dev_ui_textures.bin
+// as  [u32 w, h, format, rowPitch][rows of mip 0]  per texture, to find the button prompt art.
+static volatile LONG s_capState = 0;      // 1 armed (waits for the frame to start), 2 capturing, 0 idle
+static bool s_capAfterTone = false;
+static ID3D11Texture2D* s_capTex[512]; static int s_capN = 0;
+static char s_capName[64] = "ui";
+void RequestUiTextureCapture(const char* name) { snprintf(s_capName, sizeof s_capName, "%s", name && *name ? name : "ui"); InterlockedExchange(&s_capState, 1); }
+static void CaptureDraw(ID3D11DeviceContext* c) {
+    if (s_capState != 2 || !s_capAfterTone) return;
+    ID3D11ShaderResourceView* v[4] = {}; c->PSGetShaderResources(0, 4, v);
+    for (auto* sv : v) { if (!sv) continue; ID3D11Resource* r = nullptr; sv->GetResource(&r); ID3D11Texture2D* t = nullptr;
+        if (r && SUCCEEDED(r->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&t)) && t) { bool have = false; for (int i = 0; i < s_capN; i++) if (s_capTex[i] == t) have = true;
+            if (!have && s_capN < 512) s_capTex[s_capN++] = t; else t->Release(); }
+        if (r) r->Release(); sv->Release(); }
+}
+static void CaptureFrameBoundary() {
+    if (s_capState == 1) { s_capState = 2; s_capAfterTone = false; return; }
+    if (s_capState != 2) { s_capAfterTone = false; return; }
+    s_capState = 0; char path[MAX_PATH]; snprintf(path, sizeof path, "%s\\dev_tex_%s.bin", ModDir(), s_capName);
+    FILE* f = fopen(path, "wb"); int wrote = 0;
+    for (int i = 0; i < s_capN; i++) { ID3D11Texture2D* t = s_capTex[i]; D3D11_TEXTURE2D_DESC d; t->GetDesc(&d);
+        D3D11_TEXTURE2D_DESC sd = d; sd.MipLevels = 1; sd.ArraySize = 1; sd.Usage = D3D11_USAGE_STAGING; sd.BindFlags = 0; sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ; sd.MiscFlags = 0; sd.SampleDesc.Count = 1; sd.SampleDesc.Quality = 0;
+        ID3D11Texture2D* st = nullptr;
+        if (f && d.SampleDesc.Count == 1 && SUCCEEDED(s_dev->CreateTexture2D(&sd, nullptr, &st)) && st) {
+            s_ctx->CopySubresourceRegion(st, 0, 0, 0, 0, t, 0, nullptr); D3D11_MAPPED_SUBRESOURCE m;
+            if (SUCCEEDED(s_ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
+                UINT rows = d.Height; DXGI_FORMAT fm = d.Format; if ((fm >= 70 && fm <= 84) || (fm >= 94 && fm <= 99)) rows = (d.Height + 3) / 4;   // block formats
+                uint32_t hdr[4] = { d.Width, d.Height, (uint32_t)d.Format, m.RowPitch }; fwrite(hdr, 4, 4, f); fwrite(m.pData, m.RowPitch, rows, f); wrote++;
+                s_ctx->Unmap(st, 0); }
+            st->Release(); }
+        t->Release(); }
+    s_capN = 0; if (f) fclose(f); Log("dev: wrote %d UI textures to %s", wrote, path);
+}
+#else
+static void CaptureDraw(ID3D11DeviceContext*) {}
+static void CaptureFrameBoundary() {}
+void RequestUiTextureCapture(const char*) {}
+#endif
+// Returns false to skip the draw; blanks the lens textures around it.
+struct Blank { int slot[2]; ID3D11ShaderResourceView* was[2]; int n; };
+static bool BeforeDraw(ID3D11DeviceContext* c, Blank& b) {
+    b.n = 0; ShaderInfo* si = t_curPS; if (!si) return true;
+#ifdef SOR_DEV
+    if (si->kind == kToneMap) s_capAfterTone = true;
+#endif
+    if (si->kind == kOutline && !cfg.outlines) { s_hits[3]++; return false; }
+    if (s_black) {
+        if (si->dirtSlot >= 0 && !cfg.lensDirt) { b.slot[b.n] = si->dirtSlot; c->PSGetShaderResources(si->dirtSlot, 1, &b.was[b.n]); c->PSSetShaderResources(si->dirtSlot, 1, &s_black); b.n++; s_hits[1]++; }
+        if (si->flareSlot >= 0 && !cfg.lensFlare) { b.slot[b.n] = si->flareSlot; c->PSGetShaderResources(si->flareSlot, 1, &b.was[b.n]); c->PSSetShaderResources(si->flareSlot, 1, &s_black); b.n++; s_hits[2]++; }
+    }
+    return true;
+}
+static void AfterDraw(ID3D11DeviceContext* c, Blank& b) { for (int i = 0; i < b.n; i++) { c->PSSetShaderResources(b.slot[i], 1, &b.was[i]); if (b.was[i]) b.was[i]->Release(); } }
+static void STDMETHODCALLTYPE Hook_Draw(ID3D11DeviceContext* c, UINT a, UINT s) { CaptureDraw(c); Blank b; if (!t_curPS) { o_Draw(c, a, s); return; } if (BeforeDraw(c, b)) { o_Draw(c, a, s); AfterDraw(c, b); } }
+static void STDMETHODCALLTYPE Hook_DrawIndexed(ID3D11DeviceContext* c, UINT a, UINT s, INT v) { CaptureDraw(c); Blank b; if (!t_curPS) { o_DrawIndexed(c, a, s, v); return; } if (BeforeDraw(c, b)) { o_DrawIndexed(c, a, s, v); AfterDraw(c, b); } }
+static void STDMETHODCALLTYPE Hook_DrawInst(ID3D11DeviceContext* c, UINT a, UINT i, UINT s, UINT si) { CaptureDraw(c); Blank b; if (!t_curPS) { o_DrawInst(c, a, i, s, si); return; } if (BeforeDraw(c, b)) { o_DrawInst(c, a, i, s, si); AfterDraw(c, b); } }
+static void STDMETHODCALLTYPE Hook_DrawIdxInst(ID3D11DeviceContext* c, UINT a, UINT i, UINT s, INT v, UINT si) { CaptureDraw(c); Blank b; if (!t_curPS) { o_DrawIdxInst(c, a, i, s, v, si); return; } if (BeforeDraw(c, b)) { o_DrawIdxInst(c, a, i, s, v, si); AfterDraw(c, b); } }
+
+int EffectStats(EffectStat* out, int max) {
+    int n = 0; for (int i = 0; i < 5 && n < max; i++) { out[n].name = kFxNames[i]; out[n].shaders = s_found[i]; out[n].hits = s_hits[i]; n++; }
+    return n;
+}
+void D3DSettingsChanged() {
+    bool any = !cfg.vignette || !cfg.colorGrading || !cfg.lensDirt || !cfg.lensFlare || !cfg.outlines;
+    InterlockedExchange(&s_effectsOn, any ? 1 : 0);
+}
+
+static void* VT(void* obj, int i) { return (*(void***)obj)[i]; }
+static void HookDevice(ID3D11Device* d, ID3D11DeviceContext* c) {
+    static bool done = false; if (done) return; done = true;
+    if (HMODULE m = LoadLibraryA("d3dcompiler_47.dll")) { p_Reflect = (decltype(p_Reflect))GetProcAddress(m, "D3DReflect"); p_Compile = (decltype(p_Compile))GetProcAddress(m, "D3DCompile"); }
+    if (!p_Reflect) Log("d3dcompiler_47.dll is missing: the extra post-processing switches are unavailable");
+    Hook(VT(d, 15), (void*)Hook_CreatePS, (void**)&o_CreatePS, "CreatePixelShader");
+    Hook(VT(d, 18), (void*)Hook_CreateCS, (void**)&o_CreateCS, "CreateComputeShader");
+    Hook(VT(d, 27), (void*)Hook_CreateDeferred, (void**)&o_CreateDeferred, "CreateDeferredContext");
+    Hook(VT(c, 9), (void*)Hook_PSSetShader, (void**)&o_PSSetShader, "PSSetShader");
+    Hook(VT(c, 12), (void*)Hook_DrawIndexed, (void**)&o_DrawIndexed, "DrawIndexed");
+    Hook(VT(c, 13), (void*)Hook_Draw, (void**)&o_Draw, "Draw");
+    Hook(VT(c, 20), (void*)Hook_DrawIdxInst, (void**)&o_DrawIdxInst, "DrawIndexedInstanced");
+    Hook(VT(c, 21), (void*)Hook_DrawInst, (void**)&o_DrawInst, "DrawInstanced");
+    // a black texture for the lens dirt / flare slots
+    uint32_t px = 0; D3D11_TEXTURE2D_DESC td = { 1, 1, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+    D3D11_SUBRESOURCE_DATA sd = { &px, 4, 4 }; ID3D11Texture2D* t = nullptr;
+    if (SUCCEEDED(d->CreateTexture2D(&td, &sd, &t))) { d->CreateShaderResourceView(t, nullptr, &s_black); t->Release(); }
+    D3DSettingsChanged();
+}
+
+// ------------------------------------------------------------ swap chain
+typedef HRESULT (STDMETHODCALLTYPE *Present_t)(IDXGISwapChain*, UINT, UINT);
+typedef HRESULT (STDMETHODCALLTYPE *Present1_t)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
+typedef HRESULT (STDMETHODCALLTYPE *ResizeBuffers_t)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
+typedef HRESULT (STDMETHODCALLTYPE *SetFullscreen_t)(IDXGISwapChain*, BOOL, IDXGIOutput*);
+typedef HRESULT (STDMETHODCALLTYPE *CreateSwapChain_t)(IDXGIFactory*, IUnknown*, DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**);
+typedef HRESULT (STDMETHODCALLTYPE *CreateSwapChainHwnd_t)(IDXGIFactory2*, IUnknown*, HWND, const DXGI_SWAP_CHAIN_DESC1*, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC*, IDXGIOutput*, IDXGISwapChain1**);
+static Present_t o_Present; static Present1_t o_Present1; static ResizeBuffers_t o_Resize; static SetFullscreen_t o_SetFullscreen;
+
+static ID3D11RenderTargetView* s_rtv; static UINT s_bbW, s_bbH; static DXGI_FORMAT s_bbFmt;
+static volatile LONG s_shotRequest = 0;
+void RequestScreenshot() { InterlockedExchange(&s_shotRequest, 1); }
+
+static void ReleaseTargets();
+static void Limit() {
+    static LARGE_INTEGER freq, next; static HANDLE timer; if (!freq.QuadPart) { QueryPerformanceFrequency(&freq);
+        timer = CreateWaitableTimerExW(nullptr, nullptr, 2 /* high resolution */, TIMER_ALL_ACCESS); if (!timer) timer = CreateWaitableTimerW(nullptr, TRUE, nullptr); }
+    LARGE_INTEGER now; QueryPerformanceCounter(&now);
+    if (cfg.fpsCap <= 0) { next = now; return; }
+    LONGLONG period = freq.QuadPart / cfg.fpsCap;
+    if (next.QuadPart == 0 || now.QuadPart - next.QuadPart > period * 4) next = now;   // fell far behind: start again
+    LONGLONG left = next.QuadPart - now.QuadPart;
+    if (left > 0) {
+        LONGLONG us = left * 1000000 / freq.QuadPart;
+        if (us > 1500 && timer) { LARGE_INTEGER due; due.QuadPart = -(LONGLONG)(us - 1000) * 10; SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE); WaitForSingleObject(timer, 100); }
+        do { YieldProcessor(); QueryPerformanceCounter(&now); } while (now.QuadPart < next.QuadPart);
+    }
+    next.QuadPart += period;
+}
+static void Measure() {
+    static LARGE_INTEGER freq, last; if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    LARGE_INTEGER now; QueryPerformanceCounter(&now);
+    if (last.QuadPart) { float ms = (float)((now.QuadPart - last.QuadPart) * 1000.0 / freq.QuadPart); g_frameMs = g_frameMs ? g_frameMs * 0.9f + ms * 0.1f : ms; g_fps = g_frameMs > 0 ? 1000.0f / g_frameMs : 0; }
+    last = now;
+}
+
+// ---- sharpening (contrast adaptive, after AMD FidelityFX CAS, MIT)
+static const char* kSharpenHlsl =
+"Texture2D t0:register(t0); cbuffer C:register(b0){float k; float3 pad;};\n"
+"struct V{float4 p:SV_Position;};\n"
+"V vs(uint id:SV_VertexID){V o; float2 uv=float2((id<<1)&2,id&2); o.p=float4(uv*float2(2,-2)+float2(-1,1),0,1); return o;}\n"
+"float3 L(int2 p,int2 o){uint w,h; t0.GetDimensions(w,h); return t0.Load(int3(clamp(p+o,int2(0,0),int2(w-1,h-1)),0)).rgb;}\n"
+"float4 ps(V i):SV_Target{int2 p=int2(i.p.xy);\n"
+" float3 a=L(p,int2(-1,-1)),b=L(p,int2(0,-1)),c=L(p,int2(1,-1)),d=L(p,int2(-1,0)),e=L(p,int2(0,0)),f=L(p,int2(1,0)),g=L(p,int2(-1,1)),h=L(p,int2(0,1)),j=L(p,int2(1,1));\n"
+" float3 mn=min(min(min(d,e),min(f,b)),h); mn+=min(mn,min(min(a,c),min(g,j)));\n"
+" float3 mx=max(max(max(d,e),max(f,b)),h); mx+=max(mx,max(max(a,c),max(g,j)));\n"
+" float3 amp=sqrt(saturate(min(mn,2.0-mx)/max(mx,1e-5))); float3 w=amp*(-1.0/lerp(8.0,5.0,k));\n"
+" return float4(saturate((b*w+d*w+f*w+h*w+e)/(1.0+4.0*w)),1);}\n";
+static ID3D11VertexShader* s_shVS; static ID3D11PixelShader* s_shPS; static ID3D11Buffer* s_shCB;
+static ID3D11Texture2D* s_copy; static ID3D11ShaderResourceView* s_copySRV; static bool s_sharpenBroken = false;
+static bool SharpenInit() {
+    if (s_shPS) return true; if (s_sharpenBroken || !p_Compile) return false;
+    ID3DBlob *v = nullptr, *p = nullptr, *e = nullptr;
+    bool ok = SUCCEEDED(p_Compile(kSharpenHlsl, strlen(kSharpenHlsl), "sharpen", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &v, &e)) &&
+              SUCCEEDED(p_Compile(kSharpenHlsl, strlen(kSharpenHlsl), "sharpen", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &p, &e));
+    if (ok) ok = SUCCEEDED(o_CreatePS ? s_dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &s_shVS) : E_FAIL) &&
+                 SUCCEEDED(o_CreatePS(s_dev, p->GetBufferPointer(), p->GetBufferSize(), nullptr, &s_shPS));
+    D3D11_BUFFER_DESC bd = { 16, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 };
+    if (ok) ok = SUCCEEDED(s_dev->CreateBuffer(&bd, nullptr, &s_shCB));
+    if (e) { Log("Sharpening shader: %s", (const char*)e->GetBufferPointer()); e->Release(); }
+    if (v) v->Release(); if (p) p->Release();
+    if (!ok) { s_sharpenBroken = true; Log("Sharpening unavailable"); }
+    return ok;
+}
+static void Sharpen(ID3D11Texture2D* bb) {
+    if (cfg.sharpen <= 0 || !s_rtv || !SharpenInit()) return;
+    D3D11_TEXTURE2D_DESC d; bb->GetDesc(&d);
+    if (d.SampleDesc.Count > 1) return;
+    if (!s_copy) { D3D11_TEXTURE2D_DESC c = d; c.BindFlags = D3D11_BIND_SHADER_RESOURCE; c.Usage = D3D11_USAGE_DEFAULT; c.CPUAccessFlags = 0; c.MiscFlags = 0; c.MipLevels = 1; c.ArraySize = 1;
+        if (FAILED(s_dev->CreateTexture2D(&c, nullptr, &s_copy)) || FAILED(s_dev->CreateShaderResourceView(s_copy, nullptr, &s_copySRV))) { s_sharpenBroken = true; Log("Sharpening: no copy of format %d", (int)d.Format); return; } }
+    ID3D11DeviceContext* c = s_ctx; c->CopyResource(s_copy, bb);
+    // keep what the game had bound
+    ID3D11RenderTargetView* rt[8] = {}; ID3D11DepthStencilView* ds = nullptr; c->OMGetRenderTargets(8, rt, &ds);
+    ID3D11BlendState* bs = nullptr; float bf[4]; UINT sm; c->OMGetBlendState(&bs, bf, &sm);
+    ID3D11DepthStencilState* dss = nullptr; UINT sref; c->OMGetDepthStencilState(&dss, &sref);
+    ID3D11RasterizerState* rs = nullptr; c->RSGetState(&rs);
+    UINT nv = 16; D3D11_VIEWPORT vp[16]; c->RSGetViewports(&nv, vp);
+    ID3D11VertexShader* vs = nullptr; c->VSGetShader(&vs, nullptr, nullptr); ID3D11PixelShader* ps = nullptr; c->PSGetShader(&ps, nullptr, nullptr);
+    ID3D11GeometryShader* gs = nullptr; c->GSGetShader(&gs, nullptr, nullptr);
+    ID3D11ShaderResourceView* srv0 = nullptr; c->PSGetShaderResources(0, 1, &srv0); ID3D11Buffer* cb0 = nullptr; c->PSGetConstantBuffers(0, 1, &cb0);
+    D3D11_PRIMITIVE_TOPOLOGY topo; c->IAGetPrimitiveTopology(&topo); ID3D11InputLayout* il = nullptr; c->IAGetInputLayout(&il);
+    D3D11_MAPPED_SUBRESOURCE m; if (SUCCEEDED(c->Map(s_shCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { float k[4] = { cfg.sharpen / 100.0f, 0, 0, 0 }; memcpy(m.pData, k, 16); c->Unmap(s_shCB, 0); }
+    D3D11_VIEWPORT v = { 0, 0, (float)d.Width, (float)d.Height, 0, 1 };
+    c->OMSetRenderTargets(1, &s_rtv, nullptr); c->OMSetBlendState(nullptr, nullptr, 0xffffffff); c->OMSetDepthStencilState(nullptr, 0); c->RSSetState(nullptr); c->RSSetViewports(1, &v);
+    c->IASetInputLayout(nullptr); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); c->VSSetShader(s_shVS, nullptr, 0); c->GSSetShader(nullptr, nullptr, 0);
+    o_PSSetShader(c, s_shPS, nullptr, 0); c->PSSetShaderResources(0, 1, &s_copySRV); c->PSSetConstantBuffers(0, 1, &s_shCB);
+    o_Draw(c, 3, 0);
+    ID3D11ShaderResourceView* none = nullptr; c->PSSetShaderResources(0, 1, &none);
+    c->OMSetRenderTargets(8, rt, ds); c->OMSetBlendState(bs, bf, sm); c->OMSetDepthStencilState(dss, sref); c->RSSetState(rs); c->RSSetViewports(nv, vp);
+    c->VSSetShader(vs, nullptr, 0); o_PSSetShader(c, ps, nullptr, 0); c->GSSetShader(gs, nullptr, 0); c->PSSetShaderResources(0, 1, &srv0); c->PSSetConstantBuffers(0, 1, &cb0);
+    c->IASetPrimitiveTopology(topo); c->IASetInputLayout(il);
+    for (auto* r : rt) if (r) r->Release(); if (ds) ds->Release(); if (bs) bs->Release(); if (dss) dss->Release(); if (rs) rs->Release();
+    if (vs) vs->Release(); if (ps) ps->Release(); if (gs) gs->Release(); if (srv0) srv0->Release(); if (cb0) cb0->Release(); if (il) il->Release();
+}
+
+// ---- screenshots: PNG in "Screenshots" next to the game
+struct Shot { std::vector<uint8_t> px; UINT w, h; char path[MAX_PATH]; bool jpeg; };
+static char s_shotPath[MAX_PATH]; static volatile LONG s_shotUi = 0;
+static DWORD WINAPI SaveShot(void* p) {
+    Shot* s = (Shot*)p; CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    wchar_t path[MAX_PATH];
+    if (*s->path) MultiByteToWideChar(CP_UTF8, 0, s->path, -1, path, MAX_PATH);
+    else { char dir[MAX_PATH]; snprintf(dir, sizeof dir, "%s\\Screenshots", GameDir()); CreateDirectoryA(dir, nullptr);
+        SYSTEMTIME t; GetLocalTime(&t); _snwprintf(path, MAX_PATH, L"%hs\\Sunset Overdrive %04d-%02d-%02d %02d-%02d-%02d.png", dir, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond); }
+    IWICImagingFactory* f = nullptr; IWICBitmapEncoder* e = nullptr; IWICStream* st = nullptr; IWICBitmapFrameEncode* fr = nullptr; bool ok = false;
+    std::vector<uint8_t> rgb;
+    if (s->jpeg) { rgb.resize((size_t)s->w * s->h * 3); for (size_t i = 0, n = (size_t)s->w * s->h; i < n; i++) { rgb[i*3] = s->px[i*4]; rgb[i*3+1] = s->px[i*4+1]; rgb[i*3+2] = s->px[i*4+2]; } }
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) && SUCCEEDED(f->CreateStream(&st)) &&
+        SUCCEEDED(st->InitializeFromFilename(path, GENERIC_WRITE)) && SUCCEEDED(f->CreateEncoder(s->jpeg ? GUID_ContainerFormatJpeg : GUID_ContainerFormatPng, nullptr, &e)) &&
+        SUCCEEDED(e->Initialize(st, WICBitmapEncoderNoCache)) && SUCCEEDED(e->CreateNewFrame(&fr, nullptr)) && SUCCEEDED(fr->Initialize(nullptr)) &&
+        SUCCEEDED(fr->SetSize(s->w, s->h))) {
+        WICPixelFormatGUID pf = s->jpeg ? GUID_WICPixelFormat24bppBGR : GUID_WICPixelFormat32bppBGRA; fr->SetPixelFormat(&pf);
+        if (s->jpeg) ok = SUCCEEDED(fr->WritePixels(s->h, s->w * 3, (UINT)rgb.size(), rgb.data()));
+        else ok = SUCCEEDED(fr->WritePixels(s->h, s->w * 4, (UINT)s->px.size(), s->px.data()));
+        ok = ok && SUCCEEDED(fr->Commit()) && SUCCEEDED(e->Commit());
+    }
+    if (fr) fr->Release(); if (e) e->Release(); if (st) st->Release(); if (f) f->Release();
+    Log(ok ? "Screenshot saved: %ls" : "Screenshot failed: %ls", path); delete s; CoUninitialize(); return 0;
+}
+// Developer test hook: a half-size JPEG at the given path; ui = after the menu is drawn.
+void RequestScreenshotTo(const char* path, bool ui) { strncpy(s_shotPath, path, MAX_PATH - 1); InterlockedExchange(&s_shotUi, ui ? 1 : 0); InterlockedExchange(&s_shotRequest, 1); }
+static float Half(uint16_t h) { uint32_t s = (h >> 15) & 1, e = (h >> 10) & 31, m = h & 1023; float v = e == 0 ? m / 1024.0f / 16384.0f : e == 31 ? 65504.f : ldexpf(1.0f + m / 1024.0f, (int)e - 15); return s ? -v : v; }
+static void TakeShot(ID3D11Texture2D* bb) {
+    D3D11_TEXTURE2D_DESC d; bb->GetDesc(&d); ID3D11Texture2D* src = bb; ID3D11Texture2D* res = nullptr;
+    if (d.SampleDesc.Count > 1) { D3D11_TEXTURE2D_DESC r = d; r.SampleDesc = { 1, 0 }; r.BindFlags = 0; if (FAILED(s_dev->CreateTexture2D(&r, nullptr, &res))) return; s_ctx->ResolveSubresource(res, 0, bb, 0, d.Format); src = res; }
+    D3D11_TEXTURE2D_DESC sd = d; sd.SampleDesc = { 1, 0 }; sd.Usage = D3D11_USAGE_STAGING; sd.BindFlags = 0; sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ; sd.MiscFlags = 0; sd.MipLevels = 1; sd.ArraySize = 1;
+    ID3D11Texture2D* stg = nullptr; if (FAILED(s_dev->CreateTexture2D(&sd, nullptr, &stg))) { if (res) res->Release(); return; }
+    s_ctx->CopyResource(stg, src); D3D11_MAPPED_SUBRESOURCE m;
+    if (SUCCEEDED(s_ctx->Map(stg, 0, D3D11_MAP_READ, 0, &m))) {
+        Shot* s = new Shot(); s->w = d.Width; s->h = d.Height; s->px.resize((size_t)d.Width * d.Height * 4); strcpy(s->path, s_shotPath); s->jpeg = *s_shotPath != 0; *s_shotPath = 0;
+        for (UINT y = 0; y < d.Height; y++) { const uint8_t* row = (const uint8_t*)m.pData + (size_t)y * m.RowPitch; uint8_t* o = &s->px[(size_t)y * d.Width * 4];
+            for (UINT x = 0; x < d.Width; x++, o += 4) {
+                switch (d.Format) {
+                case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB: case DXGI_FORMAT_B8G8R8X8_UNORM: o[0] = row[x*4]; o[1] = row[x*4+1]; o[2] = row[x*4+2]; break;
+                case DXGI_FORMAT_R10G10B10A2_UNORM: { uint32_t v = ((const uint32_t*)row)[x]; o[2] = (uint8_t)((v & 1023) >> 2); o[1] = (uint8_t)(((v >> 10) & 1023) >> 2); o[0] = (uint8_t)(((v >> 20) & 1023) >> 2); break; }
+                case DXGI_FORMAT_R16G16B16A16_FLOAT: { const uint16_t* h = (const uint16_t*)row + x * 4; for (int k = 0; k < 3; k++) { float f = Half(h[k]); f = f < 0 ? 0 : f > 1 ? 1 : f; o[2 - k] = (uint8_t)(powf(f, 1 / 2.2f) * 255 + .5f); } break; }
+                default: o[2] = row[x*4]; o[1] = row[x*4+1]; o[0] = row[x*4+2]; break;   // RGBA8
+                }
+                o[3] = 255;
+            } }
+        s_ctx->Unmap(stg, 0);
+        if (s->jpeg && s->w >= 1280) {   // half size for test pictures
+            UINT w2 = s->w / 2, h2 = s->h / 2; std::vector<uint8_t> o((size_t)w2 * h2 * 4);
+            for (UINT y = 0; y < h2; y++) for (UINT x = 0; x < w2; x++) for (int c = 0; c < 4; c++) { size_t a = ((size_t)(y*2) * s->w + x*2) * 4 + c, b = a + (size_t)s->w * 4;
+                o[((size_t)y * w2 + x) * 4 + c] = (uint8_t)((s->px[a] + s->px[a+4] + s->px[b] + s->px[b+4] + 2) / 4); }
+            s->px.swap(o); s->w = w2; s->h = h2; }
+        CloseHandle(CreateThread(nullptr, 0, SaveShot, s, 0, nullptr));
+    }
+    stg->Release(); if (res) res->Release();
+}
+
+static void ReleaseTargets() {
+    if (s_rtv) { s_rtv->Release(); s_rtv = nullptr; }
+    if (s_copySRV) { s_copySRV->Release(); s_copySRV = nullptr; } if (s_copy) { s_copy->Release(); s_copy = nullptr; }
+}
+static void OnPresent(IDXGISwapChain* sw) {
+    if (!s_ready) {
+        DXGI_SWAP_CHAIN_DESC d; if (FAILED(sw->GetDesc(&d))) return;
+        ID3D11Device* dev = nullptr; if (FAILED(sw->GetDevice(__uuidof(ID3D11Device), (void**)&dev)) || !dev) return;
+        if (!s_dev) { s_dev = dev; dev->GetImmediateContext(&s_ctx); HookDevice(s_dev, s_ctx); } else dev->Release();
+        s_swap = sw; OverlayInit(d.OutputWindow, s_dev, s_ctx); s_ready = true; CheckGameBuild(); UpdateGameHooks(); InstallFixes();
+        Log("First frame: %ux%u, format %d, %u buffers, %s, swap effect %d", d.BufferDesc.Width, d.BufferDesc.Height, (int)d.BufferDesc.Format, d.BufferCount, d.Windowed ? "windowed" : "exclusive fullscreen", (int)d.SwapEffect);
+        VulkanFirstFrame();
+    }
+    CaptureFrameBoundary();
+    ID3D11Texture2D* bb = nullptr; if (FAILED(sw->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb)) || !bb) return;
+    D3D11_TEXTURE2D_DESC bd; bb->GetDesc(&bd);
+    if (!s_rtv || bd.Width != s_bbW || bd.Height != s_bbH || bd.Format != s_bbFmt) { ReleaseTargets(); s_bbW = bd.Width; s_bbH = bd.Height; s_bbFmt = bd.Format; s_dev->CreateRenderTargetView(bb, nullptr, &s_rtv); }
+    Sharpen(bb);
+    if (!s_shotUi && InterlockedExchange(&s_shotRequest, 0)) TakeShot(bb);
+    if (s_rtv) OverlayFrame(s_rtv, bd.Width, bd.Height);
+    if (s_shotUi && InterlockedExchange(&s_shotRequest, 0)) { InterlockedExchange(&s_shotUi, 0); TakeShot(bb); }
+    bb->Release();
+}
+static void Summary() {
+    static DWORD first = 0; static bool done = false; if (done) return; if (!first) first = GetTickCount(); if (GetTickCount() - first < 30000) return; done = true;
+    Log("Shaders: %ld seen, %ld with names; tone-map variants %d/16, lens dirt %d, lens flare %d, outlines %d", (long)g_shaderCount, (long)g_shaderReflected, s_toneVariants, s_found[1], s_found[2], s_found[3]);
+}
+static HRESULT STDMETHODCALLTYPE Hook_Present(IDXGISwapChain* sw, UINT sync, UINT fl) {
+    Summary();
+    if (!(fl & DXGI_PRESENT_TEST)) { OnPresent(sw); DisplayPump(); Limit(); Measure(); }
+    return o_Present(sw, sync, fl);
+}
+static HRESULT STDMETHODCALLTYPE Hook_Present1(IDXGISwapChain1* sw, UINT sync, UINT fl, const DXGI_PRESENT_PARAMETERS* p) {
+    if (!(fl & DXGI_PRESENT_TEST)) { OnPresent(sw); DisplayPump(); Limit(); Measure(); }
+    return o_Present1(sw, sync, fl, p);
+}
+static HRESULT STDMETHODCALLTYPE Hook_Resize(IDXGISwapChain* sw, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl) {
+    ReleaseTargets(); OverlayShutdown();
+    HRESULT r = o_Resize(sw, n, w, h, f, fl);
+    DXGI_SWAP_CHAIN_DESC d; if (SUCCEEDED(sw->GetDesc(&d))) { Log("Resolution %ux%u (%s)", d.BufferDesc.Width, d.BufferDesc.Height, d.Windowed ? "windowed" : "fullscreen");
+        DisplayOnSwapChain(d.OutputWindow, d.BufferDesc.Width, d.BufferDesc.Height, d.Windowed != 0); }
+    return r;
+}
+static HRESULT STDMETHODCALLTYPE Hook_SetFullscreen(IDXGISwapChain* sw, BOOL full, IDXGIOutput* o) {
+    if (full && DisplayForceWindowed()) { static int n = 0; if (n++ < 3) Log("Exclusive fullscreen asked for: staying in a borderless window"); full = FALSE; o = nullptr; HRESULT r = o_SetFullscreen(sw, FALSE, nullptr); DisplayApply(); return r; }
+    return o_SetFullscreen(sw, full, o);
+}
+static void HookSwapChain(IDXGISwapChain* sw) {
+    static bool done = false; if (done) return; done = true;
+    Hook(VT(sw, 8), (void*)Hook_Present, (void**)&o_Present, "Present");
+    Hook(VT(sw, 10), (void*)Hook_SetFullscreen, (void**)&o_SetFullscreen, "SetFullscreenState");
+    Hook(VT(sw, 13), (void*)Hook_Resize, (void**)&o_Resize, "ResizeBuffers");
+    IDXGISwapChain1* s1 = nullptr; if (SUCCEEDED(sw->QueryInterface(__uuidof(IDXGISwapChain1), (void**)&s1)) && s1) { Hook(VT(s1, 22), (void*)Hook_Present1, (void**)&o_Present1, "Present1"); s1->Release(); }
+}
+static void FixDesc(DXGI_SWAP_CHAIN_DESC* d) {
+    Log("Swap chain asked for: %ux%u format %d, %u buffers, %s, swap effect %d, flags %x, window %p", d->BufferDesc.Width, d->BufferDesc.Height, (int)d->BufferDesc.Format, d->BufferCount,
+        d->Windowed ? "windowed" : "fullscreen", (int)d->SwapEffect, d->Flags, (void*)d->OutputWindow);
+    if (!d->Windowed && DisplayForceWindowed()) { d->Windowed = TRUE; Log("  made windowed (borderless)"); }
+    DisplayOnSwapChain(d->OutputWindow, d->BufferDesc.Width, d->BufferDesc.Height, d->Windowed != 0);
+}
+// Factories come in two kinds while Vulkan is on: DXVK's, and Windows' (the Steam overlay makes its own). Each kind's
+// CreateSwapChain is hooked with its own trampoline. A DXVK device handed to a Windows factory is sent to DXVK's.
+bool IsDxvkObject(void* com);
+static CreateSwapChain_t o_CS[2]; static CreateSwapChainHwnd_t o_CSH[2];
+static bool InDxvk(uintptr_t a);
+static void Where(const char* what, void* p) { char d[160]; DescribeAddress(p, d, sizeof d); Log("  %s: %s%s", what, d, InDxvk((uintptr_t)p) ? "  [DXVK]" : ""); }
+template <int K> static HRESULT STDMETHODCALLTYPE Hook_CS(IDXGIFactory* f, IUnknown* dev, DXGI_SWAP_CHAIN_DESC* d, IDXGISwapChain** out) {
+    static int n = 0; if (cfg.verbose && n++ < 3) { Log("CreateSwapChain (slot %d) called", K); Where("caller", __builtin_return_address(0)); Where("factory QI", (*(void***)f)[0]); Where("factory CreateSwapChain", (*(void***)f)[10]); if (dev) Where("device QI", (*(void***)dev)[0]); Where("this hook's original", (void*)o_CS[K]); }
+    DXGI_SWAP_CHAIN_DESC c; if (d) { c = *d; FixDesc(&c); d = &c; }
+    HRESULT h = o_CS[K](f, dev, d, out);
+    if (SUCCEEDED(h) && out && *out) HookSwapChain(*out); else Log("CreateSwapChain failed: %08lx (%s factory, %s device)", (unsigned long)h, K ? "DXVK" : "Windows", dev && IsDxvkObject(dev) ? "DXVK" : "Windows");
+    return h;
+}
+template <int K> static HRESULT STDMETHODCALLTYPE Hook_CSH(IDXGIFactory2* f, IUnknown* dev, HWND w, const DXGI_SWAP_CHAIN_DESC1* d, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fs, IDXGIOutput* o, IDXGISwapChain1** out) {
+    DXGI_SWAP_CHAIN_FULLSCREEN_DESC c; if (fs && !fs->Windowed && DisplayForceWindowed()) { c = *fs; c.Windowed = TRUE; fs = &c; o = nullptr; }
+    if (d) DisplayOnSwapChain(w, d->Width, d->Height, !fs || fs->Windowed);
+    HRESULT h = o_CSH[K](f, dev, w, d, fs, o, out);
+    if (SUCCEEDED(h) && out && *out) HookSwapChain(*out); else Log("CreateSwapChainForHwnd failed: %08lx", (unsigned long)h);
+    return h;
+}
+static void HookFactory(IUnknown* f) {
+    static bool done[2]; if (!f) return; int k = IsDxvkObject(f) ? 1 : 0; if (done[k]) return; done[k] = true;
+    IDXGIFactory* f0 = nullptr; if (SUCCEEDED(f->QueryInterface(__uuidof(IDXGIFactory), (void**)&f0)) && f0) { Hook(VT(f0, 10), k ? (void*)Hook_CS<1> : (void*)Hook_CS<0>, (void**)&o_CS[k], k ? "CreateSwapChain (DXVK)" : "CreateSwapChain"); f0->Release(); }
+    IDXGIFactory2* f2 = nullptr; if (SUCCEEDED(f->QueryInterface(__uuidof(IDXGIFactory2), (void**)&f2)) && f2) { Hook(VT(f2, 15), k ? (void*)Hook_CSH<1> : (void*)Hook_CSH<0>, (void**)&o_CSH[k], k ? "CreateSwapChainForHwnd (DXVK)" : "CreateSwapChainForHwnd"); f2->Release(); }
+}
+
+// ------------------------------------------------------------ entry points the game imports
+typedef HRESULT (WINAPI *CreateFactory_t)(REFIID, void**);
+typedef HRESULT (WINAPI *CreateDevice_t)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT, ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
+typedef HRESULT (WINAPI *CreateDeviceSC_t)(IDXGIAdapter*, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL*, UINT, UINT, const DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**, ID3D11Device**, D3D_FEATURE_LEVEL*, ID3D11DeviceContext**);
+static CreateFactory_t o_CF1, o_CF; static CreateDevice_t o_CD; static CreateDeviceSC_t o_CDSC;
+
+// ------------------------------------------------------------ Vulkan through DXVK
+// DXVK lives in the "dxvk" folder next to Sunset.exe, so turning it off is a setting rather than a file to delete.
+// The game's own import slots for CreateDXGIFactory1 and D3D11CreateDevice are pointed at DXVK, so from the game's side
+// it is exactly as if DXVK's DLLs sat next to Sunset.exe. Windows' d3d11.dll and dxgi.dll stay loaded for everyone else:
+// the Steam overlay asks Windows' DXGI for factories of its own, some of them while DXVK is creating its Vulkan instance.
+// If DXVK cannot start (no Vulkan driver, no suitable GPU) the game quietly gets DirectX 11.
+static CreateFactory_t vk_CF1, vk_CF; static CreateDevice_t vk_CD; static CreateDeviceSC_t vk_CDSC;
+static bool s_vkTried, s_vkOn; static char s_vkGpu[128];
+static uintptr_t s_vkLo, s_vkHi, s_vkDxgiLo, s_vkDxgiHi;    // DXVK's d3d11.dll and dxgi.dll in memory
+static void Range(HMODULE m, uintptr_t* lo, uintptr_t* hi) { auto* dos = (IMAGE_DOS_HEADER*)m; auto* nt = (IMAGE_NT_HEADERS*)((char*)m + dos->e_lfanew); *lo = (uintptr_t)m; *hi = *lo + nt->OptionalHeader.SizeOfImage; }
+static bool InDxvk(uintptr_t a) { return (a >= s_vkLo && a < s_vkHi) || (a >= s_vkDxgiLo && a < s_vkDxgiHi); }
+static void** FindImport(HMODULE mod, const char* dll, const char* fn) {
+    char* base = (char*)mod; auto* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+    auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT]; if (!dir.VirtualAddress) return nullptr;
+    for (auto* id = (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress); id->Name; id++) {
+        if (_stricmp(base + id->Name, dll)) continue;
+        auto* names = (IMAGE_THUNK_DATA*)(base + (id->OriginalFirstThunk ? id->OriginalFirstThunk : id->FirstThunk)); auto* slots = (void**)(base + id->FirstThunk);
+        for (int i = 0; names[i].u1.AddressOfData; i++)
+            if (!IMAGE_SNAP_BY_ORDINAL(names[i].u1.Ordinal) && !strcmp(((IMAGE_IMPORT_BY_NAME*)(base + names[i].u1.AddressOfData))->Name, fn)) return &slots[i];
+    }
+    return nullptr;
+}
+static bool PatchSlot(void** slot, void* to, void** old) { DWORD pr; if (!slot || !VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &pr)) return false; *old = *slot; *slot = to; VirtualProtect(slot, sizeof(void*), pr, &pr); return true; }
+static void MarkerPath(char* out, size_t n) { snprintf(out, n, "%s\\SunsetOverdriveReborn.vulkan-starting", ModDir()); }
+static bool VulkanReady() {
+    if (s_vkTried) return s_vkOn; s_vkTried = true;
+    if (!cfg.vulkan) { Log("Renderer: DirectX 11"); return false; }
+    char marker[MAX_PATH]; MarkerPath(marker, sizeof marker);
+    WIN32_FILE_ATTRIBUTE_DATA md;
+    if (GetFileAttributesExA(marker, GetFileExInfoStandard, &md) && md.nFileSizeLow > 0) {   // the last Vulkan start never showed a frame
+        DeleteFileA(marker); cfg.vulkan = 0; SaveOneSetting("Display", "Vulkan", 0); VulkanFellBack();
+        Log("Renderer: the last start with Vulkan did not reach the first frame, so Vulkan is now off (DirectX 11)"); return false;
+    }
+    char dir[MAX_PATH]; snprintf(dir, sizeof dir, "%s\\dxvk", GameDir());
+    char v[MAX_PATH + 32];
+    if (!GetEnvironmentVariableA("DXVK_CONFIG_FILE", nullptr, 0)) { snprintf(v, sizeof v, "%s\\dxvk.conf", dir); SetEnvironmentVariableA("DXVK_CONFIG_FILE", v); }
+    if (!GetEnvironmentVariableA("DXVK_LOG_PATH", nullptr, 0)) SetEnvironmentVariableA("DXVK_LOG_PATH", dir);
+    if (!GetEnvironmentVariableA("DXVK_LOG_LEVEL", nullptr, 0)) SetEnvironmentVariableA("DXVK_LOG_LEVEL", cfg.verbose ? "info" : "warn");
+    snprintf(v, sizeof v, "%s\\dxgi.dll", dir);  HMODULE g = LoadLibraryExA(v, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    snprintf(v, sizeof v, "%s\\d3d11.dll", dir); HMODULE d = g ? LoadLibraryExA(v, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH) : nullptr;
+    if (!g || !d) { Log("Renderer: DXVK is not in %s (error %lu), using DirectX 11", dir, GetLastError()); return false; }
+    vk_CF1 = (CreateFactory_t)GetProcAddress(g, "CreateDXGIFactory1"); vk_CF = (CreateFactory_t)GetProcAddress(g, "CreateDXGIFactory");
+    vk_CD = (CreateDevice_t)GetProcAddress(d, "D3D11CreateDevice"); vk_CDSC = (CreateDeviceSC_t)GetProcAddress(d, "D3D11CreateDeviceAndSwapChain");
+    if (!vk_CF1 || !vk_CF || !vk_CD || !vk_CDSC) { Log("Renderer: the DXVK files are incomplete, using DirectX 11"); return false; }
+    Range(d, &s_vkLo, &s_vkHi); Range(g, &s_vkDxgiLo, &s_vkDxgiHi);
+    // DXVK's d3d11 imports CreateDXGIFactory1 from "dxgi.dll", which the loader bound to the copy already in memory:
+    // Windows'. Point it at DXVK's dxgi, as if both sat in one folder (a DXVK device on a Windows adapter cannot make a swap chain).
+    { void* old; void** slot = FindImport(d, "dxgi.dll", "CreateDXGIFactory1"); if (slot && *slot != (void*)vk_CF1 && !PatchSlot(slot, (void*)vk_CF1, &old)) Log("Renderer: could not join DXVK's d3d11 and dxgi"); }
+    if (cfg.verbose) Log("Renderer: DXVK dxgi at %p (Windows' at %p), DXVK d3d11 at %p (Windows' at %p)", (void*)g, (void*)GetModuleHandleA("C:\\Windows\\System32\\dxgi.dll"), (void*)d, (void*)GetModuleHandleA("C:\\Windows\\System32\\d3d11.dll"));
+    IDXGIFactory1* f = nullptr; IDXGIAdapter1* a = nullptr; HRESULT h = vk_CF1(__uuidof(IDXGIFactory1), (void**)&f);
+    if (SUCCEEDED(h) && f) h = f->EnumAdapters1(0, &a);
+    if (FAILED(h) || !a) { if (f) f->Release(); Log("Renderer: Vulkan found no usable graphics card (%08lx), using DirectX 11", (unsigned long)h); return false; }
+    DXGI_ADAPTER_DESC1 ad; if (SUCCEEDED(a->GetDesc1(&ad))) WideCharToMultiByte(CP_UTF8, 0, ad.Description, -1, s_vkGpu, sizeof s_vkGpu, nullptr, nullptr);
+    a->Release(); f->Release();
+    if (HANDLE m = CreateFileA(marker, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); m != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(m, "starting", 8, &w, nullptr); CloseHandle(m); }
+    Log("Renderer: Vulkan through DXVK " DXVK_VERSION " on %s", s_vkGpu);
+    return s_vkOn = true;
+}
+void VulkanFirstFrame() { if (s_vkOn) { char m[MAX_PATH]; MarkerPath(m, sizeof m); DeleteFileA(m); } }
+bool IsDxvkObject(void* com) { void** vt = *(void***)com; return InDxvk((uintptr_t)vt[0]) || InDxvk((uintptr_t)vt[1]) || InDxvk((uintptr_t)vt[2]) || InDxvk((uintptr_t)vt[10]); }
+bool RendererIsVulkan(const char** gpu) { if (gpu) *gpu = s_vkGpu; return s_vkOn; }
+
+static void NoteCall(const char* what, void* ret, HRESULT h) { static LONG n = 0; if (!cfg.verbose || InterlockedIncrement(&n) > 24) return; char d[160]; DescribeAddress(ret, d, sizeof d); Log("%s from %s -> %08lx", what, d, (unsigned long)h); }
+static bool FromDxvk(void* ret) { uintptr_t r = (uintptr_t)ret; return s_vkOn && r >= s_vkLo && r < s_vkHi; }
+static HRESULT WINAPI Hook_CF1(REFIID r, void** f) { HRESULT h = FromDxvk(__builtin_return_address(0)) ? vk_CF1(r, f) : o_CF1(r, f); if (SUCCEEDED(h) && f && *f) HookFactory((IUnknown*)*f); return h; }
+static HRESULT WINAPI Hook_CF(REFIID r, void** f) { HRESULT h = FromDxvk(__builtin_return_address(0)) ? vk_CF(r, f) : o_CF(r, f); if (SUCCEEDED(h) && f && *f) HookFactory((IUnknown*)*f); return h; }
+static void LogAdapter(IDXGIAdapter* a, ID3D11Device* d) {
+    IDXGIAdapter* own = nullptr;
+    if (!a && d) { IDXGIDevice* dx = nullptr; if (SUCCEEDED(d->QueryInterface(__uuidof(IDXGIDevice), (void**)&dx)) && dx) { dx->GetAdapter(&own); dx->Release(); a = own; } }
+    DXGI_ADAPTER_DESC ad; if (a && SUCCEEDED(a->GetDesc(&ad))) Log("Graphics card: %ls, %llu MB", ad.Description, (unsigned long long)(ad.DedicatedVideoMemory >> 20));
+    if (own) own->Release();
+}
+static void AfterCreateDevice(HRESULT h, IDXGIAdapter* a, ID3D11Device** d, void* ret) {
+    if (FAILED(h)) Log("Creating the Direct3D device failed: %08lx", (unsigned long)h);
+    if (SUCCEEDED(h) && d && *d) { ID3D11DeviceContext* ctx = nullptr; (*d)->GetImmediateContext(&ctx);
+        if (!s_dev && FromGame(ret)) { s_dev = *d; s_dev->AddRef(); s_ctx = ctx; HookDevice(s_dev, s_ctx); LogAdapter(a, s_dev);
+            CheckGameBuild(); UpdateGameHooks(); InstallFixes();      // the game's code is decrypted by now
+            IDXGIDevice* dx = nullptr; if (SUCCEEDED((*d)->QueryInterface(__uuidof(IDXGIDevice), (void**)&dx)) && dx) { IDXGIAdapter* ad = nullptr; if (SUCCEEDED(dx->GetAdapter(&ad)) && ad) { IDXGIFactory* f = nullptr; if (SUCCEEDED(ad->GetParent(__uuidof(IDXGIFactory), (void**)&f)) && f) { HookFactory(f); f->Release(); } ad->Release(); } dx->Release(); }
+        } else if (ctx) ctx->Release(); }
+}
+static HRESULT WINAPI Hook_CD(IDXGIAdapter* a, D3D_DRIVER_TYPE t, HMODULE s, UINT fl, const D3D_FEATURE_LEVEL* lv, UINT nl, UINT sdk, ID3D11Device** d, D3D_FEATURE_LEVEL* got, ID3D11DeviceContext** c) {
+    HRESULT h = o_CD(a, t, s, fl, lv, nl, sdk, d, got, c);
+    AfterCreateDevice(h, a, d, __builtin_return_address(0));
+    return h;
+}
+// The game's import slots, while Vulkan is on.
+static CreateFactory_t s_iatCF1; static CreateDevice_t s_iatCD;      // what the slots held before (Windows' entry points)
+static HRESULT WINAPI Vk_CF1(REFIID r, void** f) {
+    if (!VulkanReady()) return s_iatCF1(r, f);
+    HRESULT h = vk_CF1(r, f);
+    { static int n = 0; if (cfg.verbose && n++ < 4) { Log("Game asked for a DXGI factory: DXVK's (%08lx)", (unsigned long)h); Where("caller", __builtin_return_address(0)); if (SUCCEEDED(h) && f && *f) { Where("factory QI", (*(void***)*f)[0]); Where("factory CreateSwapChain", (*(void***)*f)[10]); } } } if (SUCCEEDED(h) && f && *f) HookFactory((IUnknown*)*f); return h;
+}
+static HRESULT WINAPI Vk_CD(IDXGIAdapter* a, D3D_DRIVER_TYPE t, HMODULE s, UINT fl, const D3D_FEATURE_LEVEL* lv, UINT nl, UINT sdk, ID3D11Device** d, D3D_FEATURE_LEVEL* got, ID3D11DeviceContext** c) {
+    if (!VulkanReady()) return s_iatCD(a, t, s, fl, lv, nl, sdk, d, got, c);
+    if (a && !IsDxvkObject(a)) a = nullptr;                          // an adapter from Windows' DXGI: let DXVK pick its own
+    HRESULT h = vk_CD(a, t, s, fl, lv, nl, sdk, d, got, c);
+    if (cfg.verbose) { Log("Game asked for a device: DXVK's (%08lx)", (unsigned long)h); Where("caller", __builtin_return_address(0)); }
+    AfterCreateDevice(h, a, d, __builtin_return_address(0));
+    return h;
+}
+static void PointGameAtDxvk() {
+    if (!cfg.vulkan) return;
+    char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dxvk\\d3d11.dll", GameDir()); if (GetFileAttributesA(p) == INVALID_FILE_ATTRIBUTES) return;
+    bool a = PatchSlot(FindImport(GetModuleHandleA(nullptr), "dxgi.dll", "CreateDXGIFactory1"), (void*)Vk_CF1, (void**)&s_iatCF1);
+    bool b = PatchSlot(FindImport(GetModuleHandleA(nullptr), "d3d11.dll", "D3D11CreateDevice"), (void*)Vk_CD, (void**)&s_iatCD);
+    if (!a || !b) Log("Renderer: the game's Direct3D imports were not found, Vulkan stays off");
+}
+static HRESULT WINAPI Hook_CDSC(IDXGIAdapter* a, D3D_DRIVER_TYPE t, HMODULE s, UINT fl, const D3D_FEATURE_LEVEL* lv, UINT nl, UINT sdk, const DXGI_SWAP_CHAIN_DESC* sd, IDXGISwapChain** sw, ID3D11Device** d, D3D_FEATURE_LEVEL* got, ID3D11DeviceContext** c) {
+    DXGI_SWAP_CHAIN_DESC cp; if (sd && FromGame(__builtin_return_address(0))) { cp = *sd; FixDesc(&cp); sd = &cp; }
+    HRESULT h = o_CDSC(a, t, s, fl, lv, nl, sdk, sd, sw, d, got, c);
+    if (SUCCEEDED(h) && sw && *sw && FromGame(__builtin_return_address(0))) HookSwapChain(*sw);
+    return h;
+}
+void InstallD3D() {
+    HookExport("dxgi.dll", "CreateDXGIFactory1", (void*)Hook_CF1, (void**)&o_CF1);
+    HookExport("dxgi.dll", "CreateDXGIFactory", (void*)Hook_CF, (void**)&o_CF);
+    HookExport("d3d11.dll", "D3D11CreateDevice", (void*)Hook_CD, (void**)&o_CD);
+    HookExport("d3d11.dll", "D3D11CreateDeviceAndSwapChain", (void*)Hook_CDSC, (void**)&o_CDSC);
+    PointGameAtDxvk();
+}

@@ -1,0 +1,223 @@
+// Controllers. This DLL is the xinput9_1_0.dll the game loads, so every controller read goes through here.
+// With More Pads on, every pad is read with SDL 2 (built in): Xbox, PlayStation (DualSense, DualSense Edge, DualShock 4 and 3),
+// Switch Pro and Joy-Cons, Stadia, Luna, 8BitDo and the hundreds in SDL's list and the community list (padmap_data.h),
+// and all of them together are shown to the game as one Xbox pad in the first slot. Otherwise Windows' own XInput is used.
+#include "common.h"
+#include <SDL.h>
+#include "padmap_data.h"
+
+struct XPad { WORD b; BYTE lt, rt; SHORT lx, ly, rx, ry; };
+struct XState { DWORD packet; XPad pad; };
+struct XVib { WORD low, high; };
+struct XCaps { BYTE type, sub; WORD flags; XPad pad; XVib vib; };
+typedef DWORD (WINAPI *XGet_t)(DWORD, XState*); typedef DWORD (WINAPI *XSet_t)(DWORD, XVib*); typedef DWORD (WINAPI *XCap_t)(DWORD, DWORD, XCaps*);
+static XGet_t o_Get; static XSet_t o_Set; static XCap_t o_Cap;
+static INIT_ONCE s_sysOnce = INIT_ONCE_STATIC_INIT;
+static BOOL CALLBACK LoadSystemXInput(PINIT_ONCE, PVOID, PVOID*) {
+    char p[MAX_PATH]; GetSystemDirectoryA(p, sizeof p); strcat(p, "\\xinput1_4.dll"); HMODULE m = LoadLibraryA(p);
+    if (!m) { GetSystemDirectoryA(p, sizeof p); strcat(p, "\\xinput9_1_0.dll"); m = LoadLibraryA(p); }
+    if (m) { o_Get = (XGet_t)GetProcAddress(m, "XInputGetState"); o_Set = (XSet_t)GetProcAddress(m, "XInputSetState"); o_Cap = (XCap_t)GetProcAddress(m, "XInputGetCapabilities"); }
+    if (!o_Get) Log("Windows' XInput could not be loaded");
+    return TRUE;
+}
+static void Sys() { InitOnceExecuteOnce(&s_sysOnce, LoadSystemXInput, nullptr, nullptr); }
+
+struct Slot { SDL_GameController* gc; SDL_Joystick* js; SDL_JoystickID id; int kind; char name[80]; XPad pad; LONG vibSent; DWORD vibAt; };
+static const int kMax = 8; static Slot s_slot[kMax]; static CRITICAL_SECTION s_cs;
+static XPad s_merged; static DWORD s_mergedPacket = 1; static bool s_any = false; static int s_last = -1;
+static XVib s_vib; static LONG s_vibSeq = 0;
+static volatile LONG s_state = 0;            // 0 starting, 1 SDL running, -1 SDL off (Windows' XInput only)
+volatile LONG g_padKind = kPadXbox;
+static const char* KindName(int k) { return k == kPadPlayStation ? "PlayStation" : k == kPadNintendo ? "Nintendo" : k == kPadXbox ? "Xbox" : "other"; }
+
+int PadList(PadInfo* out, int max) {
+    int n = 0; if (s_state != 1) return 0; EnterCriticalSection(&s_cs);
+    for (int i = 0; i < kMax && n < max; i++) if (s_slot[i].js) { out[n].slot = i; out[n].kind = s_slot[i].kind; strncpy(out[n].name, s_slot[i].name, sizeof out[n].name - 1); out[n].name[sizeof out[n].name - 1] = 0; out[n].mapped = s_slot[i].gc != nullptr; n++; }
+    LeaveCriticalSection(&s_cs); return n;
+}
+
+// ------------------------------------------------------------ SDL side (one thread)
+static int KindOf(SDL_GameController* gc) {
+    switch (gc ? SDL_GameControllerGetType(gc) : SDL_CONTROLLER_TYPE_UNKNOWN) {
+    case SDL_CONTROLLER_TYPE_PS3: case SDL_CONTROLLER_TYPE_PS4: case SDL_CONTROLLER_TYPE_PS5: return kPadPlayStation;
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: return kPadNintendo;
+    case SDL_CONTROLLER_TYPE_XBOX360: case SDL_CONTROLLER_TYPE_XBOXONE: return kPadXbox;
+    default: return kPadOther;
+    }
+}
+static void Open(int index) {
+    int s = 0; while (s < kMax && s_slot[s].js) s++;
+    if (s == kMax) { Log("Controller ignored: %d are connected already (%s)", kMax, SDL_JoystickNameForIndex(index)); return; }
+    SDL_GameController* gc = SDL_IsGameController(index) ? SDL_GameControllerOpen(index) : nullptr;
+    SDL_Joystick* js = gc ? SDL_GameControllerGetJoystick(gc) : nullptr;
+    if (!js) {
+        js = SDL_JoystickOpen(index); if (!js) return;
+        if (SDL_JoystickNumButtons(js) < 4 || SDL_JoystickNumAxes(js) < 2) { Log("Ignored (not a gamepad): %s", SDL_JoystickName(js)); SDL_JoystickClose(js); return; }
+    }
+    for (int i = 0; i < kMax; i++) if (s_slot[i].js && s_slot[i].id == SDL_JoystickInstanceID(js)) { if (gc) SDL_GameControllerClose(gc); else SDL_JoystickClose(js); return; }
+    Slot n; memset(&n, 0, sizeof n); n.gc = gc; n.js = js; n.id = SDL_JoystickInstanceID(js); n.kind = gc ? KindOf(gc) : kPadOther;
+    const char* nm = gc ? SDL_GameControllerName(gc) : SDL_JoystickName(js); strncpy(n.name, nm ? nm : "Controller", sizeof n.name - 1);
+    if (gc) SDL_GameControllerSetPlayerIndex(gc, 0);
+    EnterCriticalSection(&s_cs); s_slot[s] = n; LeaveCriticalSection(&s_cs);
+    Log("Controller connected: %s (%s%s)", n.name, KindName(n.kind), gc ? "" : ", no button map: guessed layout");
+}
+static void Close(SDL_JoystickID id) {
+    for (int i = 0; i < kMax; i++) if (s_slot[i].js && s_slot[i].id == id) {
+        Slot old = s_slot[i]; if (s_last == i) s_last = -1; EnterCriticalSection(&s_cs); memset(&s_slot[i], 0, sizeof s_slot[i]); LeaveCriticalSection(&s_cs);
+        if (old.gc) SDL_GameControllerClose(old.gc); else SDL_JoystickClose(old.js);
+        Log("Controller disconnected: %s", old.name);
+    }
+}
+static void RumbleOff(Slot& s) { if (s.gc) SDL_GameControllerRumble(s.gc, 0, 0, 0); else SDL_JoystickRumble(s.js, 0, 0, 0); }
+static SHORT Neg(Sint16 v) { return v == -32768 ? 32767 : (SHORT)-v; }
+static BYTE Trig(Sint16 v) { return v <= 0 ? 0 : (BYTE)((v * 255 + 16383) / 32767); }
+static void Read(Slot& s, XPad& p) {
+    memset(&p, 0, sizeof p);
+    if (SDL_GameController* g = s.gc) {
+        static const struct { SDL_GameControllerButton b; WORD m; } map[] = {
+            { SDL_CONTROLLER_BUTTON_A, 0x1000 }, { SDL_CONTROLLER_BUTTON_B, 0x2000 }, { SDL_CONTROLLER_BUTTON_X, 0x4000 }, { SDL_CONTROLLER_BUTTON_Y, 0x8000 },
+            { SDL_CONTROLLER_BUTTON_BACK, 0x20 }, { SDL_CONTROLLER_BUTTON_START, 0x10 }, { SDL_CONTROLLER_BUTTON_LEFTSTICK, 0x40 }, { SDL_CONTROLLER_BUTTON_RIGHTSTICK, 0x80 },
+            { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 0x100 }, { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 0x200 }, { SDL_CONTROLLER_BUTTON_DPAD_UP, 1 },
+            { SDL_CONTROLLER_BUTTON_DPAD_DOWN, 2 }, { SDL_CONTROLLER_BUTTON_DPAD_LEFT, 4 }, { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, 8 },
+            { SDL_CONTROLLER_BUTTON_TOUCHPAD, 0x20 }, { SDL_CONTROLLER_BUTTON_MISC1, 0x20 } };
+        for (auto& m : map) if (SDL_GameControllerGetButton(g, m.b)) p.b |= m.m;
+        p.lx = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_LEFTX);  p.ly = Neg(SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_LEFTY));
+        p.rx = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_RIGHTX); p.ry = Neg(SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_RIGHTY));
+        p.lt = Trig(SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_TRIGGERLEFT)); p.rt = Trig(SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
+        return;
+    }
+    SDL_Joystick* j = s.js; static const WORD bm[12] = { 0x1000, 0x2000, 0x4000, 0x8000, 0x100, 0x200, 0, 0, 0x20, 0x10, 0x40, 0x80 };
+    int nb = SDL_JoystickNumButtons(j); for (int i = 0; i < 12 && i < nb; i++) if (SDL_JoystickGetButton(j, i)) p.b |= bm[i];
+    if (nb > 7) { p.lt = SDL_JoystickGetButton(j, 6) ? 255 : 0; p.rt = SDL_JoystickGetButton(j, 7) ? 255 : 0; }
+    int na = SDL_JoystickNumAxes(j); p.lx = SDL_JoystickGetAxis(j, 0); p.ly = Neg(SDL_JoystickGetAxis(j, 1));
+    if (na >= 4) { p.rx = SDL_JoystickGetAxis(j, 2); p.ry = Neg(SDL_JoystickGetAxis(j, 3)); }
+    if (SDL_JoystickNumHats(j) > 0) { Uint8 h = SDL_JoystickGetHat(j, 0); if (h & SDL_HAT_UP) p.b |= 1; if (h & SDL_HAT_DOWN) p.b |= 2; if (h & SDL_HAT_LEFT) p.b |= 4; if (h & SDL_HAT_RIGHT) p.b |= 8; }
+}
+static bool Active(const XPad& a, const XPad& b) {
+    if (b.b & ~a.b) return true;
+    auto big = [](int v) { return v > 20000 || v < -20000; };
+    return (big(b.lx) && !big(a.lx)) || (big(b.ly) && !big(a.ly)) || (big(b.rx) && !big(a.rx)) || (big(b.ry) && !big(a.ry)) || (b.lt > 128 && a.lt <= 128) || (b.rt > 128 && a.rt <= 128);
+}
+static DWORD WINAPI PadThread(void*) {
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
+    SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "0");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4_RUMBLE, "1"); SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5_RUMBLE, "1");
+    SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_THREAD, "1");
+    if (SDL_Init(SDL_INIT_GAMECONTROLLER) != 0) { Log("Controller library could not start (%s): Windows' XInput only", SDL_GetError()); InterlockedExchange(&s_state, -1); return 0; }
+    static uint8_t raw[PADMAP_RAW + 64]; extern size_t InflateZ(const uint8_t*, size_t, uint8_t*, size_t);
+    size_t n = InflateZ(kPadMap, sizeof kPadMap, raw, sizeof raw); int added = n ? SDL_GameControllerAddMappingsFromRW(SDL_RWFromConstMem(raw, (int)n), 1) : -1;
+    char user[MAX_PATH]; snprintf(user, sizeof user, "%s\\gamecontrollerdb.txt", ModDir()); int mine = GetFileAttributesA(user) != INVALID_FILE_ATTRIBUTES ? SDL_GameControllerAddMappingsFromFile(user) : 0;
+    Log("Controllers: SDL %d.%d.%d with %d community button maps%s", SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_PATCHLEVEL, added, mine > 0 ? " and your gamecontrollerdb.txt" : "");
+    SDL_Event e; while (SDL_PollEvent(&e)) if (e.type == SDL_JOYDEVICEADDED) Open(e.jdevice.which);
+    InterlockedExchange(&s_state, 1);
+    for (;;) {
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_JOYDEVICEADDED) Open(e.jdevice.which);
+            else if (e.type == SDL_JOYDEVICEREMOVED) Close(e.jdevice.which);
+        }
+        DWORD now = GetTickCount(); XPad all; memset(&all, 0, sizeof all); bool any = false;
+        for (int i = 0; i < kMax; i++) {
+            Slot& s = s_slot[i]; if (!s.js) continue;
+            XPad p; Read(s, p); any = true;
+            if (memcmp(&p, &s.pad, sizeof p)) {
+                if (Active(s.pad, p)) { InputSawPad(); if (s_last != i) { if (s_last >= 0 && s_slot[s_last].js) RumbleOff(s_slot[s_last]); s_last = i; s.vibSent = s_vibSeq - 1; }
+                    if (g_padKind != s.kind) InterlockedExchange(&g_padKind, s.kind); }
+                s.pad = p;
+            }
+            all.b |= p.b; if (p.lt > all.lt) all.lt = p.lt; if (p.rt > all.rt) all.rt = p.rt;
+            auto pick = [](SHORT& a, SHORT v) { if (abs(v) > abs(a)) a = v; }; pick(all.lx, p.lx); pick(all.ly, p.ly); pick(all.rx, p.rx); pick(all.ry, p.ry);
+        }
+        EnterCriticalSection(&s_cs); if (any != s_any || memcmp(&all, &s_merged, sizeof all)) { s_merged = all; s_mergedPacket++; } s_any = any; LeaveCriticalSection(&s_cs);
+        if (s_last < 0 || !s_slot[s_last].js) for (int i = 0; i < kMax; i++) if (s_slot[i].js) { s_last = i; break; }
+        if (s_last >= 0) { Slot& s = s_slot[s_last]; LONG seq = s_vibSeq; bool on = s_vib.low || s_vib.high;
+            if (seq != s.vibSent || (on && now - s.vibAt > 1000)) {
+                s.vibSent = seq; s.vibAt = now;
+                if (s.gc) SDL_GameControllerRumble(s.gc, s_vib.low, s_vib.high, 2000); else SDL_JoystickRumble(s.js, s_vib.low, s_vib.high, 2000);
+            } }
+        Sleep(1);
+    }
+}
+
+// ------------------------------------------------------------ what the game sees
+static bool Sdl() { return s_state == 1 && cfg.morePads; }
+static void Deadzone(SHORT& x, SHORT& y) {
+    if (cfg.deadzone <= 0) return;
+    float fx = x / 32767.f, fy = y / 32767.f, m = sqrtf(fx * fx + fy * fy), dz = cfg.deadzone / 100.f;
+    if (m <= dz) { x = y = 0; return; }
+    float s = (m - dz) / (1 - dz) / m; fx *= s; fy *= s;
+    auto c = [](float v) { return (SHORT)(v > 1 ? 32767 : v < -1 ? -32767 : v * 32767); }; x = c(fx); y = c(fy);
+}
+static DWORD s_neutralPacket = 0; static bool s_wasBlocked = false;
+// Developer test hook (dev.cpp): a virtual controller pressed by commands, added to the real ones.
+static volatile LONG s_vb = 0, s_vlx = 0, s_vly = 0, s_vrx = 0, s_vry = 0, s_vlt = 0, s_vrt = 0; static DWORD s_vpacket = 1;
+void DevPad(int buttons, int lx, int ly, int rx, int ry, int lt, int rt) {
+    InterlockedExchange(&s_vb, buttons); InterlockedExchange(&s_vlx, lx); InterlockedExchange(&s_vly, ly); InterlockedExchange(&s_vrx, rx); InterlockedExchange(&s_vry, ry);
+    InterlockedExchange(&s_vlt, lt); InterlockedExchange(&s_vrt, rt); s_vpacket++; if (buttons || lx || ly || rx || ry || lt || rt) InputSawPad();
+}
+static volatile LONG s_vconnected = 0;
+// The game looks for new controllers when Windows says a device arrived: say so for the virtual one.
+void DevPadConnect() {
+    if (InterlockedExchange(&s_vconnected, 1)) return;
+    struct { DWORD size, type, reserved; GUID cls; wchar_t name[2]; } static dev = { sizeof dev, 5 /* DBT_DEVTYP_DEVICEINTERFACE */, 0,
+        { 0x4D1E55B2, 0xF16F, 0x11CF, { 0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30 } }, { 0 } };
+    if (HWND w = GameWindow()) { PostMessageW(w, WM_DEVICECHANGE, 0x8000 /* DBT_DEVICEARRIVAL */, (LPARAM)&dev); PostMessageW(w, WM_DEVICECHANGE, 0x0007 /* DBT_DEVNODES_CHANGED */, 0); }
+    Log("dev: virtual controller connected");
+}
+static volatile LONG s_gameCalls[4];
+int PadCalls(int i) { return i >= 0 && i < 4 ? (int)s_gameCalls[i] : 0; }
+static bool VirtualPad(DWORD i, XState* s, DWORD e) {
+#ifdef SOR_DEV
+    if (i != 0 || !s || !s_vconnected) return false;      // once connected it stays connected (no "controller disconnected")
+    bool any = s_vb || s_vlx || s_vly || s_vrx || s_vry || s_vlt || s_vrt; static bool was = false;
+    if (e != ERROR_SUCCESS) memset(s, 0, sizeof *s);
+    s->pad.b |= (WORD)s_vb; if (s_vlx || s_vly) { s->pad.lx = (SHORT)s_vlx; s->pad.ly = (SHORT)s_vly; } if (s_vrx || s_vry) { s->pad.rx = (SHORT)s_vrx; s->pad.ry = (SHORT)s_vry; }
+    if (s_vlt) s->pad.lt = (BYTE)s_vlt; if (s_vrt) s->pad.rt = (BYTE)s_vrt; s->packet += s_vpacket * 1000; was = any; return true;
+#else
+    (void)i; (void)s; (void)e; return false;
+#endif
+}
+static void Chord(const XPad& p) {   // Back + Start together opens / closes the mod menu
+    static WORD prev; WORD both = 0x30;
+    if ((p.b & both) == both && (prev & both) != both) OverlayToggle();
+    prev = p.b;
+}
+extern "C" DWORD WINAPI XInputGetState(DWORD i, XState* s) {
+    DWORD e; Sys();
+    if (FromMod(__builtin_return_address(0))) return o_Get ? o_Get(i, s) : ERROR_DEVICE_NOT_CONNECTED;   // the controller library itself (old Windows without xinput1_4)
+    if (i < 4) InterlockedIncrement(&s_gameCalls[i]);
+    if (!Sdl()) {
+        e = o_Get ? o_Get(i, s) : ERROR_DEVICE_NOT_CONNECTED;
+        if (e == ERROR_SUCCESS && s && i == 0) { static XPad prev; if (Active(prev, s->pad)) InputSawPad(); prev = s->pad; }
+    } else { e = ERROR_DEVICE_NOT_CONNECTED; if (i == 0 && s) { EnterCriticalSection(&s_cs); if (s_any) { s->packet = s_mergedPacket; s->pad = s_merged; e = ERROR_SUCCESS; } LeaveCriticalSection(&s_cs); } }
+    if (VirtualPad(i, s, e)) e = ERROR_SUCCESS;
+    if (e != ERROR_SUCCESS || !s) return e;
+    if (i == 0) { Chord(s->pad); OverlayPadInput(s->pad.b, s->pad.lx, s->pad.ly, s->pad.lt, s->pad.rt); }
+    Deadzone(s->pad.lx, s->pad.ly); Deadzone(s->pad.rx, s->pad.ry);
+    bool block = OverlayOpen() || KbmBlocksPad();
+    if (block) { if (!s_wasBlocked) s_neutralPacket = s->packet + 1; memset(&s->pad, 0, sizeof s->pad); s->packet = s_neutralPacket; }   // still connected, nothing pressed
+    s_wasBlocked = block;
+    return e;
+}
+extern "C" DWORD WINAPI XInputSetState(DWORD i, XVib* v) {
+    Sys();
+    if (!Sdl()) return o_Set ? o_Set(i, v) : ERROR_DEVICE_NOT_CONNECTED;
+    if (i != 0 || !v || !s_any) return ERROR_DEVICE_NOT_CONNECTED;
+    if (memcmp(v, &s_vib, sizeof *v)) { s_vib = *v; InterlockedIncrement(&s_vibSeq); }
+    return ERROR_SUCCESS;
+}
+extern "C" DWORD WINAPI XInputGetCapabilities(DWORD i, DWORD fl, XCaps* c) {
+    Sys();
+    if (!Sdl()) return o_Cap ? o_Cap(i, fl, c) : ERROR_DEVICE_NOT_CONNECTED;
+    if (i != 0 || !c || !s_any) return ERROR_DEVICE_NOT_CONNECTED;
+    memset(c, 0, sizeof *c); c->type = 1; c->sub = 1; c->pad.b = 0xF3FF; c->pad.lt = c->pad.rt = 255; c->pad.lx = c->pad.ly = c->pad.rx = c->pad.ry = 0x7FFF; c->vib.low = c->vib.high = 0xFFFF; return ERROR_SUCCESS;
+}
+extern "C" DWORD WINAPI XInputGetDSoundAudioDeviceGuids(DWORD, GUID* a, GUID* b) { if (a) memset(a, 0, sizeof *a); if (b) memset(b, 0, sizeof *b); return ERROR_DEVICE_NOT_CONNECTED; }
+
+void InstallPads() {
+    InitializeCriticalSection(&s_cs);
+    if (!cfg.morePads) { s_state = -1; Log("Controllers: Windows' XInput only (MorePads=0)"); return; }
+    CloseHandle(CreateThread(nullptr, 0, PadThread, nullptr, 0, nullptr));
+}
