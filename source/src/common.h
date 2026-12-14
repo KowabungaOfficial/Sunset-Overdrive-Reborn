@@ -1,0 +1,155 @@
+// Sunset Overdrive Reborn  -  drop-in xinput9_1_0.dll for the PC version of Sunset Overdrive (Steam, 2018 build).
+// Sunset.exe keeps its code encrypted on disk and only unpacks it in memory, so nothing here patches the game's own code:
+// every feature works through the system libraries the game calls (Direct3D 11, DXGI, Windows, WinSock, Bink, XInput)
+// and through the engine's own launch options.
+#pragma once
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <math.h>
+
+#define SOR_VERSION "1.1"
+#define DXVK_VERSION "3.2.1"
+
+struct Settings {
+    // Display
+    int   windowMode = 1;        // 0 the game decides, 1 borderless fullscreen, 2 window with a frame
+    int   monitor = 0;           // 0 the one the game opens on, 1.. a numbered monitor
+    int   fpsCap = 0;            // 0 off (the game's own 30 / 60 / unlimited), else frames per second
+    int   showFps = 0;
+    int   clipCursor = 1;        // keep the mouse inside the game window while playing
+    int   fov = 0;               // 0 the game's own, else the horizontal field of view in degrees at 16:9 (60..120)
+    int   vulkan = 1;            // render through Vulkan (DXVK) instead of DirectX 11
+    int   fixKeybinds = 1;       // correct the keybind screen's Apply (weapon next/previous swap, changes that do not stick)
+    int   ultrawide = 1;         // wider than 16:9: keep the 16:9 vertical view and widen the sides (Hor+)
+    // Graphics (the game's own menu still has motion blur, depth of field, film grain, bloom, SSAO, AA, anisotropy)
+    int   vignette = 1, lensDirt = 1, lensFlare = 1, colorGrading = 1, outlines = 1, filmGrain = 1;
+    int   noMotionBlur = 0;      // engine launch option: motion blur off everywhere, cutscenes included
+    int   sharpen = 0;           // 0..100, contrast-adaptive sharpening on the final image
+    // Quality of life
+    int   skipIntro = 1, muteInBackground = 1, runInBackground = 0, highPriority = 1, screenshotKey = VK_F12;
+    // Controls
+    int   morePads = 1;          // every controller through SDL, shown to the game as an Xbox pad
+    int   inputMode = 1;         // 0 both at once (the game's way), 1 last device used wins, 2 controller only, 3 keyboard and mouse only
+    int   deadzone = 0;          // extra stick deadzone in percent (0 = the game's own)
+    int   menuKey = VK_F10;
+    // Multiplayer (Chaos Squad over the engine's LAN network layer)
+    int   mpMode = 0;            // 0 off, 1 host, 2 join
+    char  mpJoin[128] = "";      // host address (IP or name) when joining
+    char  mpPeers[256] = "";     // extra addresses that get the LAN game search, comma separated (internet play without a VPN)
+    int   upnp = 1;              // open the host's ports on the router automatically
+    char  mpArgs[256] = "";      // extra engine options for the multiplayer launch
+    // Advanced
+    char  extraArgs[512] = "";   // extra engine launch options, every launch
+    int   verbose = 0;
+};
+extern Settings cfg;
+
+// main.cpp
+void Log(const char* fmt, ...);
+void LoadSettings();
+void SaveSettings();
+const char* ModDir();
+const char* GameDir();
+bool FromGame(void* ret);                  // the call came from Sunset.exe (not from the mod, Steam or a driver)
+bool FromMod(void* ret);
+bool RendererIsVulkan(const char** gpu);   // d3d.cpp: running on Vulkan (DXVK)?
+void VulkanFellBack();                     // overlay.cpp: the last Vulkan start failed, tell the player
+void SaveOneSetting(const char* sec, const char* key, int v);   // write one key now, whatever this run overrides
+constexpr int kGameFovDeg = 69;            // the game's own on-foot horizontal field of view at 16:9 (measured)
+void DescribeAddress(void* a, char* out, size_t n);   // "module+0xoffset"
+void RestartGame();                        // relaunch with the current settings (multiplayer mode, launch options)
+extern HMODULE g_self, g_exe;
+extern char g_cmdline[2048];               // the engine launch options in effect
+
+// hooks.cpp
+bool Hook(void* target, void* detour, void** original, const char* name);
+bool HookExport(const char* dll, const char* fn, void* detour, void** original);
+void HooksEnable();
+
+// d3d.cpp
+void InstallD3D();
+bool D3DReady();
+void D3DSettingsChanged();
+extern float g_fps, g_frameMs;
+extern volatile LONG g_shaderCount, g_shaderReflected;
+struct EffectStat { const char* name; int shaders; int hits; };
+int EffectStats(EffectStat* out, int max);
+
+// overlay.cpp
+void OverlayInit(HWND hwnd, void* device, void* context);
+void OverlayFrame(void* rtv, unsigned w, unsigned h);
+void OverlayShutdown();
+bool OverlayOpen();
+void OverlayToggle();
+LRESULT OverlayWndProc(HWND h, UINT m, WPARAM w, LPARAM l, bool* eaten);
+void OverlayPadInput(WORD buttons, SHORT lx, SHORT ly, BYTE lt, BYTE rt);
+
+// display.cpp
+void InstallDisplay();
+HWND GameWindow();
+void DisplayOnSwapChain(HWND hwnd, unsigned w, unsigned h, bool windowed);
+bool DisplayForceWindowed();
+void DisplayApply();
+void DisplayPump();
+void MuteProcess(bool mute);
+
+// input.cpp (keyboard/mouse side of the input arbitration) and pad.cpp
+void InstallInput();
+enum { kOwnerAny = 0, kOwnerPad = 1, kOwnerKbm = 2 };
+extern volatile LONG g_owner;
+void InputSawKbm();                        // keyboard or mouse used
+void InputSawPad();                        // a controller used
+bool PadBlocksKbm();                       // controller owns the input: hide keyboard/mouse from the game
+bool KbmBlocksPad();
+void InstallPads();
+struct PadInfo { int slot, kind; bool mapped; char name[80]; };
+enum { kPadXbox = 0, kPadPlayStation = 1, kPadNintendo = 2, kPadOther = 3 };
+int  PadList(PadInfo* out, int max);
+extern volatile LONG g_padKind;
+
+// net.cpp
+void InstallNet();
+void BuildMultiplayerArgs(char* out, size_t n);       // the testers' own options (cfg.mpArgs)
+struct NetStatus { int tcpPort, udpPort, discoveryPort; char multicast[32]; char localIp[32]; char publicHint[64]; int upnp; int peers; int sessions; };
+void NetGetStatus(NetStatus* s);
+// online.cpp: playing together (the game's own LAN session layer, driven by the mod)
+struct OnlineInfo { bool ready, inWorld; int phase; int members; };   // phase: 0 offline, 1 hosting, 2 looking, 3 joining, 4 joined
+OnlineInfo OnlineGetInfo();
+void OnlineHost();
+void OnlineFind();
+bool OnlineJoin(const char* addressOrCode);
+void OnlineLeave();
+void InviteEncode(const char* ip, char* out, size_t n);
+bool InviteDecode(const char* code, char* ip, size_t n);
+const char* NetLocalIp();
+
+// movies.cpp
+void InstallMovies();
+
+// gamecode.cpp
+void CheckGameBuild();
+bool GameBuildKnown();
+void InstallFixes();                       // fixes.cpp: bug fixes inside the game's code
+void KeybindSelfTest();
+bool RunOnGameThread(void (*fn)(void*), void* arg);   // queue work for the game thread (while playing)
+long GameTicks();
+void UpdateGameHooks();
+int  FovHits();
+bool FovActive();
+extern float g_lastFov, g_lastAspect;
+
+// dump.cpp (developer builds only)
+void StartDevDump();
+extern int g_instance;                     // 1 for the first copy of the game running, 2.. for more (local multiplayer tests)
+
+static inline bool IEquals(const char* a, const char* b) { return _stricmp(a, b) == 0; }
+static inline const char* IFind(const char* hay, const char* needle) {
+    if (!hay || !needle) return nullptr; size_t n = strlen(needle);
+    for (; *hay; hay++) if (_strnicmp(hay, needle, n) == 0) return hay;
+    return nullptr;
+}

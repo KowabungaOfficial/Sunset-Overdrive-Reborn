@@ -1,0 +1,140 @@
+# Chaos Squad on PC: research notes
+
+Status: **co-op in the host's world works (experimental, mod 1.1); Chaos Squad matches are not playable yet.** These
+notes record what is known, so the work can carry on. The newest findings are at the end, under "Hosting and joining
+(1.1)".
+
+All addresses are RVAs in the decrypted image of the 2018 Steam `Sunset.exe` (link stamp 1544120614, image base
+0x140000000). The file on disk is encrypted; `DEV=1 ./build.sh` makes the developer build, which writes the decrypted
+image to `SunsetOverdriveReborn_image.bin` (Ctrl+Shift+F11 in game). Never share that file: it is the game's code.
+
+
+## What the PC release still has
+
+- The whole mode: `GameManagerRiotSquad`, the riot missions and zones (`levels/sunset_city/overlay/riotmission/...`,
+  `riot_squad_global.zone`), and every Chaos Squad UI movie (`ui/export/riotsquad/*.gfx`, `ui/export/pause/multiplayer.gfx`,
+  `pausegamemode.gfx`).
+- The client side of the game search: `PopupRiotSquadMenuUI` (movie `riotSquadMenu`, global object 0x3c19210, getter
+  0x4e4fb0). Its search (0x4e5310) calls the Chaos Squad manager (singleton 0x3c66620, getter 0x5a1c00):
+  - 0x5a2560 starts a search. It needs `[0x4203580 -> +0x18359]` (set while a world is loaded) and manager state
+    `+0x10a0 == 0`. It always marks the request as LAN (`request + 0xb0 = 1`), so it goes to RoomListLan
+    (0x18f4190 -> 0x18fb1e0).
+  - Results arrive in 0x5a1ee0 (0xf8 bytes per room). The manager update 0x5a20d0 joins the best room (0x5a2720 picks,
+    0x552120 joins) or shows `CS_LOBBY_NOMATCHES`. **It never hosts.**
+- Insomniac's LAN network layer: `Net::SessionLan` (vtable 0x28f13a8, created by 0x18f39f0), `ConnectionManagerLan`
+  (0x18fd180: TCP plus UDP punch-through, encrypted), `RoomListLan` (global 0x4336818):
+  - socket 0x18faa6e: UDP multicast 226.0.0.1, port 59003, TTL 5
+  - queries are 32-byte `RmRquest` packets, answers 0x118-byte `RmResponse` packets (receive 0x18fa3e0)
+  - only sessions whose host flag is set (`+0x5a8c` bit 1, accessor vtable +0x18) answer queries (0x18fad6c)
+  - the host flag is set by member election in 0x18f9630, not by a "host" call
+- `FindGameUI` (movie `findGame`, global 0x3c1c700): a developer LAN game browser. Its search (0x51ead0) honours
+  `-lan_mode`; its join (0x51eb80) calls 0x552120. Its movie is **not** in the PC data, but its code works without it.
+- Dedicated server mode: `-riot_server` (sets Chaos Squad mode, dedicated 0x44e2099, and turns rendering off).
+  Alone it crashes at start; `-riot_server -render -dedicated_server_display` starts and runs ("Sunset (Final) Server"
+  window), but opens no game sockets: on Xbox One these servers were started by Xbox Live Compute ("Thunderhead",
+  see `-thunderhead_name`, `ERROR_NO_THUNDERHEAD`, `-session_id`), which told them which session to host.
+
+
+## What was removed or is dead on PC
+
+- Title screen: `titlePlayChaosSquad` (id 0x3c1bef0) does nothing in the handler 0x5159d0; the prompt
+  (`SetShowChaosSquadPrompt`, 0x5166a0) is shown only if title `+0xd1` is set, and nothing sets it.
+- Pause menu: `PauseChaosSquadUI` (`pauseMultiplayer`, 0x3c1b810) and `PauseGameModeUI` (0x3c1b500) exist, but no tab
+  opens them. `mp_selected` (0x50f140) shows how the popup was opened: `0x4e5da0(popup, 0)` then `popup->vtbl[0x40]`
+  (Activate).
+- 0x5a1bf0 is a stub (`xor al, al; ret`) used as a Chaos Squad query in several places.
+- Launch switches parsed but read by nothing: `-autohost` (0x3c45cf8), `-frontend` (0x3c45ce9), `-lobby`
+  (0x3c45cea), `-auto_network_game`, `-start_with_multiple_players`. `-autojoin` is read only by `ModeDebugFrontend`
+  (0x2bcdf0), which nothing starts.
+- `-lan_mode 1` (0x3190034) is live: it switches `FindGameUI`'s search to LAN.
+
+
+## What is missing, and the likely way forward
+
+Nothing on PC creates a session that others can find: the client searches, but no machine is elected host of a
+room. Options, from most to least promising:
+
+1. Make the `-riot_server` copy create its LAN session itself: find the code the server runs once Thunderhead assigns
+   it a session (start from the readers of 0x44e2099 in 0x1257790-0x126b7d0 and from where `-session_id` is stored),
+   and call it with a LAN room description. The server then answers `RmRquest`, and the game's own Chaos Squad search
+   (opened from the mod's menu with the popup call above, on the game thread) finds and joins it.
+2. Or have a normal player copy create the session (0x552120 with a room description it builds itself) and win the
+   host election, so a listen server takes the place of the dedicated one.
+3. Over the internet, relay `RmRquest` to listed peers (the mod's "Peers" code in `net.cpp`) and open the ports with
+   UPnP (also in `net.cpp`, switched off until hosting works).
+
+A safe place to run game calls on the game thread: `ModeGameplay` update, vtable 0x24bf988 slot 5 (0x2bc690).
+
+
+## Hosting and joining (1.1)
+
+What makes two PCs share one game, in the order it was found. Code: `src/online.cpp`, `src/net.cpp`, `src/fixes.cpp`.
+
+**GameNet** (global 0x3c46358, state int 0x3c46360, timer float 0x3c46364). At the title screen and in the story the
+game is in state 9 with a *local* session (`+3c` = 4, `+3d` = 0, no `Net::Session`). `GameNet::Update` is 0x552cf0
+(it runs in every mode; the mod runs its game-thread jobs from it). State 10 runs the teardown 0x552170.
+
+**Hosting.** `SessionLan` (vtable 0x28f13a8) still has `Host(desc)` at vtable +0xb0 (0x18f9f60), which nothing in the
+PC build calls. The mod does what a Chaos Squad join does to leave the local session (0x5a22ac): a transition request
+(type 0x25, 0x50-byte request, via 0x18852b0 on the flow manager 0x42ac0f0), the "leaving" byte 0x42acb30, teardown
+0x552170, then waits until the world is idle (0x125f3e0 on [0x4203580]). Then `CreateSession(gs, 1)` (0x12a5d50),
+a room description from 0x18f3eb0 with `+0xb0` = 1 (LAN) and `+0xac` = 1 (activity: the Chaos Squad picker 0x5a2720
+takes types 1-4 without DLC checks, 5 and 6 check DLC), `Session::Host(desc)`, and GameNet `+0x10` = 0x5526b0,
+`+0x3c` = 0x101, timer 45, state 1. GameNet reaches state 9 with `+3d` = 1 and the session's flags 0x23; RoomListLan
+answers searches for it.
+
+The transition request sends the game back to the title screen. Hosting while in the world (teardown without the
+request) also drops to the title: replacing the local session ends the world. So the host hosts from the main menu and
+then presses Continue or Load Game: the online session survives loading the save, and joiners load the host's world.
+
+**Room description.** Properties are 8 dwords at `+0x84` with a set-bits byte at `+0xa4` (setter 0x18f40a0, session
+setter vtable +0xc8 = 0x18f9ef0); `+0xa8` dword, `+0xac` activity, `+0xb0` word (1 LAN). A session keeps its room
+description at `+0x5a94` (`GetRoomDesc`, vtable +0xd0). The host's address record is at `+0xb4`: 16 bytes, unique id
+(+0, byte-swapped), IPv4 (+8, network order), UDP port (+0xc) and TCP port (+0xe), both byte-swapped.
+
+**Search.** `RmRquest` 32 bytes to 226.0.0.1:59003; `RmRespon` 0x118 bytes: the room description at +8 (host
+address at +0xbc), title +0x100, version +0x108, request id +0x10c. The Chaos Squad search 0x5a2560 needs the world
+flag `[0x4203580]+0x18359` (checked by 0x125f410); the main menu sets it (0x12623a1) only once a save profile is up,
+so a copy without a save never may search. The mod sets it at the main menu before searching. The search's results
+callback 0x5a1ee0 sets state 2; the Chaos Squad update (0x5a20d0, states 2..10 through the table at 0x5a24dc) picks
+the first room (0x5a2720), leaves the local session the same way as above (state 5), joins with 0x552120 (state 6)
+and sits in state 7 while GameNet is in a session.
+
+The mod rewrites the host address in an `RmRespon` to the address the answer came from, so a host whose own idea of
+its address is wrong (a VPN, a second network card) is still reached. Join by address: the mod's peer list
+(`net.cpp`) sends the search straight to that address too. Invite codes are the IPv4 address in 7 base-32 digits
+with 3 check bits (`SO-XXXX-XXX`).
+
+**Connections** (`Net::ConnectionManagerLan` at session `+0x58`; 16 connections of 0x568 bytes from `+8`, count at
+`+0x5688`, flags word at connection `+0x560`, socket at `+0x548`). `UpdateConnections` (0x18fd180): non-blocking
+TCP connect (accepts WSAEWOULDBLOCK 10035/10036), `select`, then "connect info" over TCP (message type 0xcb:
+1 unique id, 2 its ack, 4 the UDP punch-through ack; 3 the punch-through itself goes over UDP) and done at flags
+0x1f9/0x3f9 (`OnConnected` 0x18f8c60). `SendReliable` is 0x18fc7e0, the UDP receive loop 0x18fc2e0.
+
+Two things stopped the handshake on PC:
+1. The mod's own logging in its WinSock hooks reset `WSAGetLastError` after a non-blocking `connect`, so the game saw
+   error 0 instead of 10035 and dropped the connection. Every hook now keeps the error (`KeepWsaError`).
+2. **Every message was empty.** Messages are encrypted per channel (codec table 0x44e1f20; codec vtable 0x28fe4d8:
+   +0x20 encrypt = AES-GCM through BCrypt, 12-byte nonce and 16-byte tag) with a key that came from Xbox Live. On PC
+   the key handle is null, `BCryptEncrypt` fails, the encrypted length is 0, and `send(…, 0)` "succeeds". The
+   launch option `-cryptography none|partial|simple|tcp_only|udp_only|full` (parsed at 0x197e3fe, mode at 0x37a38fc,
+   default 5 = full) turns it off; the mod adds `-cryptography none`.
+
+**Guests in the host's world.** The joiner loads the host's world and mission state; players see each other (name
+tags), movement and enemies are shared. Found so far:
+- Crash: `AnimControllerComponent` set-up 0x1806800 reads `model->animSet` (+0x80) without a null check when the
+  host spawns a character whose animations the guest has not loaded. The mod sends it down the game's own "no model"
+  path (0x180684d) when the set is missing (patch at 0x180683a through a stub).
+- Crash once, not yet understood: a 16-bit small vector push (0x17eba20, write at 0x17ebac1) with a wrapped count,
+  during component creation (0x17efd10 / 0x1817610). The crash log now has registers and an unwound call chain.
+- The guest's game saves the host's world into the guest's own save folder (`%LOCALAPPDATA%\Sunset\Saves\<id>\`).
+  The mod sends every save write, rename and delete to `SunsetOverdriveReborn\GuestSaves` while the player is a guest
+  (`src/saves.cpp`), and backs up the save folder at every start. During testing a guest crashed while saving into
+  the save folder both test copies shared, and the story save was lost: never test two copies without this.
+- The game pauses when its window loses the focus: it asks `GetFocus()` (0x1e3c630). "Keep running in the background"
+  answers for it.
+
+**Still to do:** Chaos Squad matches (the host would have to run the riot level and the mode's game manager);
+internet play without a VPN (fixed host ports for forwarding/UPnP, and the UDP punch-through compares the packet's
+address with the one announced over TCP, which differs behind NAT); split screen (`SessionLan` takes up to 4 local
+users, `+0x5778`).
