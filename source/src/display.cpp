@@ -4,6 +4,7 @@
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
 #include <dxgi.h>
+#include <windowsx.h>
 
 static HWND s_hwnd; static WNDPROC o_WndProc; static DWORD s_wndThread;
 static UINT s_bufW, s_bufH; static bool s_swapWindowed = true;
@@ -12,6 +13,11 @@ static const UINT WM_SOR_PLACE = WM_APP + 0x5A0;    // window changes are made o
 HWND GameWindow() { return s_hwnd; }
 bool DisplayForceWindowed() { return cfg.windowMode != 0; }
 
+bool WindowedBufferSize(UINT reqW, UINT reqH, UINT* w, UINT* h);
+// While the picture is smaller or larger than the window (render scale, or a resolution unlike the screen's), the game is
+// told the window's inside is the picture's size, so its menus and mouse are laid out for the picture; Windows scales
+// the picture to the window, and mouse positions are scaled the same way.
+static bool VirtualClient(int* w, int* h, int* realW = nullptr, int* realH = nullptr);
 static RECT MonitorRect(HWND w) {
     struct Ctx { int want, n; RECT r; bool found; } c = { cfg.monitor, 0, {}, false };
     if (cfg.monitor > 0) EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR m, HDC, LPRECT, LPARAM p) -> BOOL {
@@ -31,7 +37,8 @@ static void Place() {
         // a framed window whose inside is exactly the game's resolution (PCGamingWiki: the window size did not follow it)
         LONG st = (LONG)((GetWindowLongPtrW(w, GWL_STYLE) & ~WS_POPUP) | WS_OVERLAPPEDWINDOW | WS_VISIBLE);
         SetWindowLongPtrW(w, GWL_STYLE, st);
-        RECT r = { 0, 0, (LONG)s_bufW, (LONG)s_bufH }; AdjustWindowRectEx(&r, st, FALSE, (DWORD)GetWindowLongPtrW(w, GWL_EXSTYLE));
+        int sc = cfg.renderScale < 25 ? 25 : cfg.renderScale > 200 ? 200 : cfg.renderScale;   // the window shows the picture at 100%
+        RECT r = { 0, 0, (LONG)(s_bufW * 100 / sc), (LONG)(s_bufH * 100 / sc) }; AdjustWindowRectEx(&r, st, FALSE, (DWORD)GetWindowLongPtrW(w, GWL_EXSTYLE));
         int ww = r.right - r.left, wh = r.bottom - r.top, x = m.left + ((m.right - m.left) - ww) / 2, y = m.top + ((m.bottom - m.top) - wh) / 2;
         if (y < m.top) y = m.top; if (x < m.left) x = m.left;
         SetWindowPos(w, HWND_NOTOPMOST, x, y, ww, wh, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW | async);
@@ -86,7 +93,13 @@ static LRESULT CALLBACK Hook_WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             cfg.windowMode = cfg.windowMode == 1 ? 2 : 1; SaveSettings(); Place(); return 0; }
         break;
     case WM_SIZE:
+        if (w != SIZE_MINIMIZED) { int vw, vh; if (VirtualClient(&vw, &vh)) l = MAKELPARAM(vw, vh); }
         break;
+    }
+    if ((m >= WM_MOUSEMOVE && m <= WM_MBUTTONDBLCLK) || (m >= WM_XBUTTONDOWN && m <= WM_XBUTTONDBLCLK)) {
+        int vw, vh, rw, rh;
+        if (VirtualClient(&vw, &vh, &rw, &rh) && rw > 0 && rh > 0)
+            l = MAKELPARAM((short)GET_X_LPARAM(l) * vw / rw, (short)GET_Y_LPARAM(l) * vh / rh);
     }
     // keyboard / mouse ownership (see input.cpp)
     bool kbm = (m >= WM_KEYFIRST && m <= WM_KEYLAST) || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) || m == WM_INPUT;
@@ -101,6 +114,9 @@ static void Subclass(HWND w) {
     s_hwnd = w; s_wndThread = GetWindowThreadProcessId(w, nullptr);
     o_WndProc = (WNDPROC)SetWindowLongPtrW(w, GWLP_WNDPROC, (LONG_PTR)Hook_WndProc);
     Log("Game window %p found", (void*)w);
+#ifdef SOR_DEV
+    Log("dev: the game's window procedure is at +0x%llx", (unsigned long long)((uintptr_t)o_WndProc - (uintptr_t)g_exe));
+#endif
     if (cfg.windowMode != 0) {   // DXGI's own Alt+Enter would go to exclusive fullscreen behind our back
         IDXGIFactory1* f = nullptr; typedef HRESULT (WINAPI *CF)(REFIID, void**);
         if (HMODULE d = GetModuleHandleA("dxgi.dll")) if (CF cf = (CF)GetProcAddress(d, "CreateDXGIFactory1")) if (SUCCEEDED(cf(__uuidof(IDXGIFactory1), (void**)&f)) && f) { f->MakeWindowAssociation(w, DXGI_MWA_NO_ALT_ENTER); f->Release(); }
@@ -166,10 +182,113 @@ static LONG_PTR WINAPI Hook_SetWLP(HWND w, int idx, LONG_PTR v) {
     }
     return o_SetWLP(w, idx, v);
 }
+typedef BOOL (WINAPI *GetClientRect_t)(HWND, LPRECT); typedef BOOL (WINAPI *PtConv_t)(HWND, LPPOINT);
+static GetClientRect_t o_GetClientRect; static PtConv_t o_ScreenToClient, o_ClientToScreen;
+static bool VirtualClient(int* w, int* h, int* realW, int* realH) {
+    HWND hw = s_hwnd; if (!hw || !cfg.windowMode || !o_GetClientRect) return false;
+    RECT r; if (!o_GetClientRect(hw, &r)) return false;
+    int cw = r.right - r.left, ch = r.bottom - r.top; if (cw <= 0 || ch <= 0) return false;
+    if (realW) *realW = cw; if (realH) *realH = ch;
+    UINT pw, ph; if (!WindowedBufferSize((UINT)cw, (UINT)ch, &pw, &ph)) return false;
+    if ((int)pw == cw && (int)ph == ch) return false;
+    *w = (int)pw; *h = (int)ph; return true;
+}
+static BOOL WINAPI Hook_GetClientRect(HWND hw, LPRECT r) {
+    BOOL ok = o_GetClientRect(hw, r); int vw, vh;
+    if (ok && r && hw == s_hwnd && FromGame(__builtin_return_address(0)) && VirtualClient(&vw, &vh)) { r->left = r->top = 0; r->right = vw; r->bottom = vh; }
+    return ok;
+}
+static BOOL WINAPI Hook_ScreenToClient(HWND hw, LPPOINT p) {
+    BOOL ok = o_ScreenToClient(hw, p); int vw, vh, rw, rh;
+    if (ok && p && hw == s_hwnd && FromGame(__builtin_return_address(0)) && VirtualClient(&vw, &vh, &rw, &rh)) { p->x = p->x * vw / rw; p->y = p->y * vh / rh; }
+    return ok;
+}
+static BOOL WINAPI Hook_ClientToScreen(HWND hw, LPPOINT p) {
+    int vw, vh, rw, rh;
+    if (p && hw == s_hwnd && FromGame(__builtin_return_address(0)) && VirtualClient(&vw, &vh, &rw, &rh)) { p->x = p->x * rw / vw; p->y = p->y * rh / vh; }
+    return o_ClientToScreen(hw, p);
+}
+
 void InstallDisplay() {
     HookExport("user32.dll", "CreateWindowExW", (void*)Hook_CreateWindowExW, (void**)&o_CreateWindowExW);
     HookExport("user32.dll", "ChangeDisplaySettingsExW", (void*)Hook_CDS, (void**)&o_CDS);
     HookExport("user32.dll", "SetWindowPos", (void*)Hook_SetWindowPos, (void**)&o_SetWindowPos);
     HookExport("user32.dll", "SetWindowLongPtrW", (void*)Hook_SetWLP, (void**)&o_SetWLP);
     HookExport("user32.dll", "GetFocus", (void*)Hook_GetFocus, (void**)&o_GetFocus);
+    HookExport("user32.dll", "GetClientRect", (void*)Hook_GetClientRect, (void**)&o_GetClientRect);
+    HookExport("user32.dll", "ScreenToClient", (void*)Hook_ScreenToClient, (void**)&o_ScreenToClient);
+    HookExport("user32.dll", "ClientToScreen", (void*)Hook_ClientToScreen, (void**)&o_ClientToScreen);
+}
+
+// ------------------------------------------------------------ resolution
+// The game offers only 16:9 heights (900p, 1080p, 1440p, 2160p) and makes the width from the height, so on a 21:9 or
+// 16:10 screen the picture is letterboxed or stretched. Its display code takes the width and height in one function
+// (0x1e3c2e0, called whenever the video settings are applied); the mod passes its own choice there instead: any
+// resolution the monitor offers, times the render scale. The window keeps filling the screen and the picture is
+// scaled to it.
+#include "MinHook.h"
+static const uint32_t kSetResolution = 0x1e3c2e0;
+typedef void (*SetRes_t)(void* display, bool fullscreen, int w, int h);
+static SetRes_t o_SetRes; static void* s_display; static bool s_full; static int s_gameW, s_gameH;
+static RECT MonitorRect(HWND w);
+static int Scaled(int v) { int sc = cfg.renderScale < 25 ? 25 : cfg.renderScale > 200 ? 200 : cfg.renderScale; return ((v * sc + 50) / 100 + 1) & ~1; }
+// The size the game's picture is drawn at while it runs in a window (borderless or framed): the Resolution row's choice,
+// else the game's own Display Resolution (in borderless, with the monitor's shape so a 21:9 screen stays 21:9), times
+// the render scale. The window keeps its size and Windows scales the picture to it.
+bool WindowedBufferSize(UINT reqW, UINT reqH, UINT* w, UINT* h) {
+    if (!cfg.windowMode) return false;                       // the game decides: exclusive fullscreen sizes stay its own
+    int bw, bh;
+    if (cfg.resWidth >= 640 && cfg.resHeight >= 360) { bw = cfg.resWidth; bh = cfg.resHeight; }
+    else if (s_gameW > 0 && s_gameH > 0) {
+        bh = s_gameH; bw = s_gameW;
+        if (cfg.windowMode == 1 && s_hwnd) { RECT m = MonitorRect(s_hwnd); int mw = m.right - m.left, mh = m.bottom - m.top;
+            if (mw > 0 && mh > 0) { if (bh > mh) bh = mh; bw = (int)((long long)bh * mw / mh) & ~1; } }
+    } else if (cfg.renderScale != 100) {
+        RECT r; if (s_hwnd && o_GetClientRect && o_GetClientRect(s_hwnd, &r) && r.right > r.left) { bw = r.right - r.left; bh = r.bottom - r.top; } else { bw = (int)reqW; bh = (int)reqH; } }
+    else return false;
+    if (bw < 640 || bh < 360) return false;
+    *w = (UINT)Scaled(bw); *h = (UINT)Scaled(bh);
+    return *w != reqW || *h != reqH;
+}
+static void Hook_SetRes(void* d, bool full, int w, int h) {
+    s_display = d; s_full = full; s_gameW = w; s_gameH = h;
+    int nw = w, nh = h; UINT pw, ph;
+    if (!cfg.windowMode) { if (cfg.resWidth >= 640 && cfg.resHeight >= 360) { nw = cfg.resWidth; nh = cfg.resHeight; } }   // exclusive fullscreen: a real screen mode
+    else if (WindowedBufferSize((UINT)w, (UINT)h, &pw, &ph)) { nw = (int)pw; nh = (int)ph; }   // in a window: the picture's size, so menus are laid out for it
+    if (nw != w || nh != h) Log("Resolution: the game asked for %dx%d, the mod's choice is %dx%d", w, h, nw, nh);
+    o_SetRes(d, full, nw, nh);
+#ifdef SOR_DEV
+    { const int* dd = (const int*)((uint8_t*)d + 0xc); Log("dev: SetResolution(%p, %d, %d, %d) -> display %dx%d", d, full, nw, nh, dd[0], dd[1]); }
+#endif
+}
+static void ApplyJob(void*) {
+    if (!cfg.windowMode) { if (s_display) Hook_SetRes(s_display, s_full, s_gameW, s_gameH); return; }   // exclusive fullscreen: a new screen mode
+    // In a window: the game's own size fields (its menus are laid out from them) take the picture's size, then the
+    // game is told the window's size again, which makes it resize its picture (to the size the mod picks).
+    HWND w = s_hwnd; RECT r; if (!w || !GetClientRect(w, &r)) return;
+    UINT pw = (UINT)(r.right - r.left), ph = (UINT)(r.bottom - r.top), nw, nh;
+    if (s_display && (WindowedBufferSize(pw, ph, &nw, &nh) || (nw = pw, nh = ph, true))) { ((int*)((uint8_t*)s_display + 0xc))[0] = (int)nw; ((int*)((uint8_t*)s_display + 0xc))[1] = (int)nh; }
+    PostMessageW(w, WM_SIZE, SIZE_RESTORED, MAKELPARAM(pw, ph));
+}
+void ApplyResolution() { if (!RunOnGameThread(ApplyJob, nullptr)) ApplyJob(nullptr); }
+int ResolutionList(int (*out)[2], int max) {
+    HWND w = GameWindow(); HMONITOR mon = MonitorFromWindow(w ? w : GetDesktopWindow(), MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFOEXW mi; mi.cbSize = sizeof mi; if (!GetMonitorInfoW(mon, &mi)) return 0;
+    int n = 0; DEVMODEW dm; dm.dmSize = sizeof dm;
+    for (DWORD i = 0; EnumDisplaySettingsW(mi.szDevice, i, &dm) && n < max; i++) {
+        int x = (int)dm.dmPelsWidth, y = (int)dm.dmPelsHeight; if (x < 1024 || y < 600) continue;
+        bool dup = false; for (int k = 0; k < n; k++) if (out[k][0] == x && out[k][1] == y) dup = true;
+        if (!dup) { out[n][0] = x; out[n][1] = y; n++; }
+    }
+    for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++)
+        if ((long long)out[b][0] * out[b][1] > (long long)out[a][0] * out[a][1] || ((long long)out[b][0] * out[b][1] == (long long)out[a][0] * out[a][1] && out[b][0] > out[a][0])) {
+            int t0 = out[a][0], t1 = out[a][1]; out[a][0] = out[b][0]; out[a][1] = out[b][1]; out[b][0] = t0; out[b][1] = t1; }
+    return n;
+}
+void InstallResolution() {
+    static bool done = false; if (done || !GameBuildKnown()) return; done = true;
+    uint8_t* p = (uint8_t*)g_exe + kSetResolution;
+    static const uint8_t sig[] = { 0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10,0x48,0x89,0x74,0x24,0x18,0x57,0x48,0x81,0xec,0x90,0x01,0x00,0x00 };
+    if (memcmp(p, sig, sizeof sig)) { Log("Resolution: code not as expected, the game's own resolutions only"); return; }
+    if (MH_CreateHook(p, (void*)Hook_SetRes, (void**)&o_SetRes) == MH_OK && MH_EnableHook(p) == MH_OK) Log("Resolution: any resolution and render scale available");
 }

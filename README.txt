@@ -1,17 +1,21 @@
-Sunset Overdrive Reborn 1.1
+Sunset Overdrive Reborn 1.2
 ===========================
 
 A mod for the Steam release of Sunset Overdrive (2018).
 
 Install
   Copy xinput9_1_0.dll and the dxvk folder into the folder that contains Sunset.exe, then start the game.
-  Press F10 (or Back + Start on a controller) for the mod's menu.
+  The mod's settings are in the game's own Options menu (title screen and pause menu).
+  Press F10 (or Back + Start on a controller) for the mod's own menu with every option.
 
 Uninstall
   Delete xinput9_1_0.dll, the dxvk folder, SunsetOverdriveReborn.ini, SunsetOverdriveReborn.log and the
   SunsetOverdriveReborn folder (it holds your save backups: keep a copy if you want them).
 
 What it does
+  - The mod's settings in the game's own Options menu, with a resolution picker (any resolution
+    your monitor offers), render scale and window mode on the Video page
+  - Fixes the weapon-switch keybind mix-up (the Keybinds screen showed the mouse wheel the wrong way)
   - Vulkan through DXVK by default (DirectX 11 one click away on the Display page)
   - Field of view slider up to 120 and an ultrawide fix (Hor+)
   - Vignette, color grading, lens dirt, lens flare and enemy outlines on or off
@@ -28,7 +32,7 @@ Playing together (experimental)
   One player hosts, friends join their world: free roam and the host's story together. The host
   keeps every cutscene and their own progress; while you are a guest, the game's saves go to
   SunsetOverdriveReborn\GuestSaves, so a friend's world never overwrites your story.
-  Everyone needs this mod (1.1) and the same Steam version of the game.
+  Everyone needs this mod (1.2) and the same Steam version of the game.
 
   Host:  main menu, F10, Multiplayer page, "Host a game", then Continue or Load Game as usual.
          The page shows an invite code.

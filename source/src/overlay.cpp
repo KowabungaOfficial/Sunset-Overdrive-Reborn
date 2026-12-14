@@ -353,10 +353,21 @@ static void FpsCounter(unsigned w) {
     dl->AddRectFilled(ImVec2(p.x - 8 * s_scale, p.y - 4 * s_scale), ImVec2(p.x + ts.x + 8 * s_scale, p.y + fs + 4 * s_scale), IM_COL32(0, 0, 0, 140), 6 * s_scale);
     dl->AddText(p, ImGui::GetColorU32(g_fps >= 55 ? kGood : g_fps >= 28 ? kOrange : kBad), t); ImGui::PopFont();
 }
+// A short message from elsewhere in the mod (the rows in the game's own Options menu): shown for a few seconds.
+static char s_note[160]; static volatile LONG s_noteTick = 0; static CRITICAL_SECTION* s_noteCs;
+void OverlayNotify(const char* text) {
+    static CRITICAL_SECTION cs; static LONG init = 0; if (!InterlockedExchange(&init, 1)) InitializeCriticalSection(&cs); s_noteCs = &cs;
+    EnterCriticalSection(&cs); snprintf(s_note, sizeof s_note, "%s", text); s_noteTick = (LONG)GetTickCount(); if (!s_noteTick) s_noteTick = 1; LeaveCriticalSection(&cs);
+}
+static bool NoteShown() { return s_noteTick && GetTickCount() - (DWORD)s_noteTick < 5000; }
 static void Toast(unsigned w, unsigned h) {
-    DWORD age = GetTickCount() - s_startTick; if (age > 9000) return;
+    char note[160] = ""; DWORD age;
+    if (NoteShown()) { EnterCriticalSection(s_noteCs); memcpy(note, s_note, sizeof note); LeaveCriticalSection(s_noteCs); age = GetTickCount() - (DWORD)s_noteTick + 4000; }
+    else age = GetTickCount() - s_startTick;
+    if (age > 9000) return;
     float a = age < 400 ? age / 400.f : age > 8000 ? (9000 - age) / 1000.f : 1;
-    const char* t = s_vkFellBack ? "Vulkan did not start last time: running on DirectX 11  -  F10 for options" : "Sunset Overdrive Reborn " SOR_VERSION "  -  F10 or Back + Start for options";
+    if (*note) a = age > 8000 ? (9000 - age) / 1000.f : 1;
+    const char* t = *note ? note : s_vkFellBack ? "Vulkan did not start last time: running on DirectX 11  -  F10 for options" : "Sunset Overdrive Reborn " SOR_VERSION "  -  F10 or Back + Start for options";
     ImDrawList* dl = ImGui::GetForegroundDrawList(); ImGui::PushFont(s_head); ImVec2 ts = ImGui::CalcTextSize(t);
     ImVec2 p((w - ts.x) * 0.5f, h - ts.y - 60 * s_scale);
     dl->AddRectFilled(ImVec2(p.x - 18 * s_scale, p.y - 10 * s_scale), ImVec2(p.x + ts.x + 18 * s_scale, p.y + ts.y + 10 * s_scale), IM_COL32(20, 10, 30, (int)(220 * a)), 10 * s_scale);
@@ -371,7 +382,7 @@ void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     if (open != s_wasOpen) { s_wasOpen = open;
         if (open) { ClipCursor(nullptr); }
         else { if (s_dirty) { SaveSettings(); s_dirty = false; } D3DSettingsChanged(); } }
-    bool toast = GetTickCount() - s_startTick < 9000;
+    bool toast = GetTickCount() - s_startTick < 9000 || NoteShown();
     if (!open && !cfg.showFps && !toast) return;
     ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)w, (float)h);
     static LARGE_INTEGER f, last; if (!f.QuadPart) QueryPerformanceFrequency(&f); LARGE_INTEGER now; QueryPerformanceCounter(&now);

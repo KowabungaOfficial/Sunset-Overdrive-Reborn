@@ -4,6 +4,10 @@ Sunset Overdrive on PC, fixed up. The PCGamingWiki issues are fixed, and you get
 slider up to 120, an ultrawide fix, post-processing switches the game never had, a frame rate cap of your choice,
 support for almost every controller, and a modern in-game menu that works with mouse, keyboard or controller.
 
+**New in 1.2: the settings are in the game's own Options menu**, on the title screen and in the pause menu, next to
+the game's own settings, with a real resolution picker, render scale and window mode on the Video page. The
+weapon-switch keybind mix-up is fixed.
+
 **New in 1.1: play together (experimental).** The game's unused network code is back: one player hosts, friends join
 their world, and you free roam and play the story together. See [Playing together](#playing-together).
 
@@ -29,9 +33,10 @@ works offline.
 Installation
 -------
 
-1. Download `Sunset-Overdrive-Reborn-1.1.zip` from the [Releases](../../releases) page.
+1. Download `Sunset-Overdrive-Reborn-1.2.zip` from the [Releases](../../releases) page.
 2. Copy everything in it into the folder that contains `Sunset.exe`.
-3. Start the game. Press **F10** (or **Back + Start** on a controller) for the options.
+3. Start the game. The mod's settings are in the game's Options menu; **F10** (or **Back + Start** on a controller)
+   opens the mod's own menu with every option and its explanation.
 
 To uninstall, delete `xinput9_1_0.dll`, the `dxvk` folder, `SunsetOverdriveReborn.ini` / `.log` and the
 `SunsetOverdriveReborn` folder (it holds the save backups: keep a copy if you want them).
@@ -40,6 +45,16 @@ To uninstall, delete `xinput9_1_0.dll`, the `dxvk` folder, `SunsetOverdriveRebor
 Features
 -------
 
+- **Settings in the game's own menus:** the Options menu (title screen and pause menu) gets the mod's rows in the
+  game's own style:
+  - Video: **Resolution** (every resolution your monitor offers, any shape, not only the game's 16:9 list),
+    **Render Scale** (50% to 200%) and **Window Mode** (the game's own, borderless or a window).
+  - Video (Advanced): field of view, frame rate limit, sharpening, vignette, lens dirt, lens flare, color grading,
+    enemy outlines, ultrawide full picture, frame rate counter and Vulkan or DirectX 11.
+  - Gameplay: input device, extra stick deadzone, keep running and mute in the background, skip intro videos.
+
+  Resolution, render scale and window mode are applied when you close the Options menu, as the game does with its
+  own video settings. The game's files are not changed: the menus are extended in memory while the game loads them.
 - **A modern menu:** F10 or Back + Start. Every option with a short explanation, changes apply at once, mouse,
   keyboard and controller all work in it, and the game gets no input while it is open.
 - **Vulkan by default:** the game runs on Vulkan through [DXVK](https://github.com/doitsujin/dxvk) 3.2.1, with
@@ -72,13 +87,14 @@ PCGamingWiki issues
 | --- | --- |
 | Blurry or wrong-sized with Windows display scaling above 100% | The game is made DPI aware: no compatibility settings needed |
 | The window does not change size with the resolution | Window mode fits the window to the resolution |
+| Only 16:9 resolutions, from a short list | Any resolution the monitor offers, plus render scale (Options > Video) |
 | Fixed 16:9: ultrawide is zoomed in | Ultrawide fix (Hor+) and FOV slider |
 | Keyboard/mouse and controller fight (weapon wheel, camera, prompts) | Input: **Last used wins** (default), or controller only / keyboard + mouse only |
 | Stutter while moving through the city | Vulkan (DXVK), above-normal priority and no power-saving cores |
 | Depth of field green glow on old Nvidia drivers | Turn depth of field off in the game, or update the driver |
 | No multiplayer on PC | Back, experimental: co-op in the host's world (see [Playing together](#playing-together)); Chaos Squad matches not yet |
 | No vibration on the Steam version | Not yet: the Steam build sends no vibration to XInput |
-| Weapon-switch keybinds swap | Not yet: bind them the other way round, as PCGamingWiki says |
+| Weapon-switch keybinds swap | Fixed. The binding was right all along (Next Weapon = wheel down): the game's two mouse wheel pictures were the wrong way round, so the Keybinds screen showed Next Weapon as "wheel up" |
 
 
 Playing together
@@ -91,7 +107,7 @@ Xbox servers shut down. The mod brings it back for co-op in the host's world:
 - **Friends who join** come along in the host's world. You see each other, free roam together and fight the same
   enemies, and you can tag along on the host's story missions.
 
-Everyone needs Sunset Overdrive Reborn 1.1 and the same Steam version of the game.
+Everyone needs the same version of Sunset Overdrive Reborn (1.2) and the same Steam version of the game.
 
 **To host:** at the main menu, open the mod menu (F10), Multiplayer page, **Host a game**. Then press Continue or Load
 Game as usual. The page shows your invite code. Friends can join while you play.
@@ -122,7 +138,9 @@ Tested
 -------
 
 On Windows 11 with a Radeon RX 9070 XT at 3840x2160: the menu, Vulkan (DXVK), the field of view up to 120, the
-post-processing switches, the 120 fps cap, borderless mode, intro skip and the crash report. Playing together was
+post-processing switches, the 120 fps cap, borderless mode, intro skip and the crash report. In 1.2: the rows in the
+game's Options menu (title screen and pause menu), resolutions 3840x2160 and 3840x1600, render scale 50% to 100%,
+a new game from the start to the train station, and the weapon keybinds (the wheel in game and the Keybinds screen). Playing together was
 tested with two copies on one PC (host in the story, guest joining by LAN search). Controllers, ultrawide screens,
 the input modes and playing over a real network or VPN are not tested yet: report what you find.
 
@@ -133,6 +151,16 @@ Supported game versions
 The Steam release of 2018 (Sunset.exe link stamp 1544120614). The field of view and ultrawide fix check the game's
 code first and stay off on any other build; everything else works through Windows and Direct3D and does not depend
 on the build. `SunsetOverdriveReborn.log` says what was found.
+
+
+Not there yet
+-------
+
+- **Draw distance and detail sliders.** The game's own Draw Distance and Level of Detail settings are stored but the
+  engine never reads them; real sliders need the engine's level-of-detail code found first.
+- **PlayStation and Nintendo button pictures.** The game has only Xbox and keyboard pictures. Controllers work, and
+  the game already switches between keyboard and controller pictures by itself.
+- **Split screen, story co-op as a proper mode, and Chaos Squad matches.**
 
 
 Building from source

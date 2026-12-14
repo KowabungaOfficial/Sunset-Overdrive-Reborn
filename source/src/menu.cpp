@@ -1,0 +1,220 @@
+// The mod's settings inside the game's own Options menu.
+//
+// The game's menus are Scaleform (Flash) files in its archive. When the game loads the Options menu
+// (ui/export/pause/options.gfx in a game, ui/export/lobby/options.gfx on the title screen), the mod checks the file is
+// exactly the one it knows (size and CRC-32) and applies a few small edits in memory (menu_patch_data.h, made by
+// source/tools/menupatch.py): more rows on the Video, Advanced Video and Gameplay pages, each one an ordinary arrow
+// selector of the game's own. Nothing on disk changes, and any other version of the file is left as it is.
+// ui/export/uimanageras3.swf, the root movie, gets one edit too: its KeybindRepository (the one every menu uses) names
+// the two mouse wheel pictures the other way round, because the game's pictures are swapped.
+//
+// The new rows talk to the mod through the game's text lookup, which the menu already calls for every label:
+// "SOR_GET_<id>" answers the row's current choice, "SOR_SET_<id>_<n>" applies choice n, "SOR_LIST_<id>_<n>" gives
+// the n-th choice of a list made when the menu opens (the resolutions), and "SOR_CLOSED" says the menu has closed
+// (resolution, render scale and window mode are applied then). All are answered here, before the game looks the text up.
+#include "common.h"
+#include "MinHook.h"
+#include "menu_patch_data.h"
+
+static uint8_t* Base() { return (uint8_t*)g_exe; }
+static bool Matches(uint32_t rva, const char* hex) {
+    uint8_t* p = Base() + rva; MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT) return false;
+    for (size_t i = 0; hex[i * 2] && hex[i * 2 + 1]; i++) { unsigned v; sscanf(hex + i * 2, "%2x", &v); if (p[i] != (uint8_t)v) return false; }
+    return true;
+}
+
+static const uint32_t kGetCacheFile = 0x194b640;  // hands a cached menu file to Scaleform (entry) -> memory file
+static const uint32_t kStreamWait = 0x1957810, kStreamClose = 0x1957720;   // finish the entry's read, as GetCacheFile does
+static const uint32_t kOpenFile = 0x194ba50;      // Scaleform asks for a file: from the cache, else streamed from the archive
+static const uint32_t kCacheMovie = 0x194b340;    // reads a whole menu file into the cache
+static const uint32_t kLookup = 0x192a690;      // the game's text lookup (table, key) -> UTF-8 text
+static const uint32_t kAllocator = 0x4338af8;   // the allocator the cache uses
+
+// ------------------------------------------------------------ the menu file
+static uint32_t Crc32(const uint8_t* p, size_t n) {
+    static uint32_t t[256]; static bool made = false;
+    if (!made) { for (uint32_t i = 0; i < 256; i++) { uint32_t c = i; for (int k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >> 1) : c >> 1; t[i] = c; } made = true; }
+    uint32_t c = 0xffffffff; for (size_t i = 0; i < n; i++) c = t[(c ^ p[i]) & 0xff] ^ (c >> 8); return c ^ 0xffffffff;
+}
+typedef void* (*Alloc_t)(void* self, size_t size, size_t align);
+typedef void (*Free_t)(void* self, void* p, size_t size, size_t align);
+static volatile LONG s_patched = 0;
+int MenuPatchedCount() { return (int)s_patched; }
+
+static void PatchMovie(uint8_t* e) {
+    uint32_t size = *(uint32_t*)(e + 0x18); uint8_t* data = *(uint8_t**)(e + 0x20);
+#ifdef SOR_DEV
+    Log("dev: menu file %08x: %u bytes%s", *(uint32_t*)e, size, data && (!memcmp(data, "GFX", 3) || !memcmp(data, "FWS", 3)) ? "" : " (not a movie)");
+#endif
+    if (!data || size < 16 || (memcmp(data, "GFX", 3) && memcmp(data, "FWS", 3))) return;
+    for (const MenuPatch& p : k_menuPatches) {
+        if (p.size != size || Crc32(data, size) != p.crc) continue;
+        void* al = *(void**)(Base() + kAllocator); if (!al) return;
+        void** vt = *(void***)al;
+        uint8_t* out = (uint8_t*)((Alloc_t)vt[3])(al, p.newSize, 16);
+        if (!out) return;
+        size_t o = 0, cur = 0; bool ok = true;
+        for (int i = 0; i < p.edits && ok; i++) {
+            const MenuEdit& ed = p.list[i];
+            if (ed.offset < cur || ed.offset + ed.removed > size) { ok = false; break; }
+            size_t keep = ed.offset - cur;
+            if (o + keep + ed.inserted > p.newSize) { ok = false; break; }
+            memcpy(out + o, data + cur, keep); o += keep;
+            memcpy(out + o, ed.bytes, ed.inserted); o += ed.inserted;
+            cur = ed.offset + ed.removed;
+        }
+        if (ok && o + (size - cur) == p.newSize) { memcpy(out + o, data + cur, size - cur); o += size - cur; }
+        else ok = false;
+        if (!ok) { ((Free_t)vt[4])(al, out, p.newSize, 16); Log("Options menu (%s): the edits did not fit, menu left as it is", p.name); return; }
+        ((Free_t)vt[4])(al, data, size, 16);
+        *(uint8_t**)(e + 0x20) = out; *(uint32_t*)(e + 0x18) = p.newSize;
+        InterlockedIncrement(&s_patched);
+        static bool told[3]; int k = (int)(&p - k_menuPatches);
+        if (k < 2 && !told[k]) { told[k] = true; Log("Options menu (%s): the mod's rows added (Gameplay and Advanced Video pages)", p.name); }
+        if (k == 2 && !told[k]) { told[k] = true; Log("Keybinds screen: the mouse wheel pictures put the right way round (Next Weapon = wheel down)"); }
+        return;
+    }
+}
+// The read into the cache is asynchronous: the bytes are there once GetCacheFile has waited for it, just before it wraps
+// them for Scaleform. The hook does that wait itself (the same two calls), applies the edits, then lets the game go on.
+typedef void* (*GetCacheFile_t)(uint8_t* entry);
+typedef void (*Stream_t)(void* stream);
+static GetCacheFile_t o_GetCacheFile;
+static void* Hook_GetCacheFile(uint8_t* entry) {
+    if (entry) {
+        uint32_t st = *(uint32_t*)(entry + 8);
+        if (st - 1 <= 2) { ((Stream_t)(Base() + kStreamWait))(entry + 8); ((Stream_t)(Base() + kStreamClose))(entry + 8); }
+        if (*(uint8_t**)(entry + 0x20)) PatchMovie(entry);
+    }
+    return o_GetCacheFile(entry);
+}
+
+// The Options menus are loaded by the menu shells while the game runs, and so are streamed from the archive in pieces.
+// For those two files the hook first has the game read the whole file into its cache (as it does for the HUD), so the
+// open that follows comes through GetCacheFile above. The file then stays cached: about half a megabyte each.
+typedef void* (*OpenFile_t)(void* self, const char* path);
+typedef bool (*CacheMovie_t)(const char* path);
+static OpenFile_t o_OpenFile;
+static bool IsOptionsMenu(const char* p) {
+    size_t n = strlen(p); if (n >= 16 && !_stricmp(p + n - 16, "uimanageras3.swf")) return true;   // the wheel pictures
+    if (n < 11 || _stricmp(p + n - 11, "options.gfx")) return false;
+    char low[260]; size_t k = 0; for (; p[k] && k < sizeof low - 1; k++) low[k] = (char)tolower((unsigned char)p[k]); low[k] = 0;
+    return strstr(low, "lobby") || strstr(low, "pause");
+}
+static void* Hook_OpenFile(void* self, const char* path) {
+#ifdef SOR_DEV
+    if (path) Log("dev: menu open %s", path);
+#endif
+    if (path && IsOptionsMenu(path)) ((CacheMovie_t)(Base() + kCacheMovie))(path);
+    return o_OpenFile(self, path);
+}
+
+// ------------------------------------------------------------ the rows
+// Rows whose choices are numbers (the label's number is the setting; "Off" and "Game Default" are 0).
+static int* RowSetting(const char* key, bool* numeric) {
+    *numeric = false;
+    struct K { const char* key; int* v; bool num; };
+    static const K kKeys[] = {
+        { "fov", &cfg.fov, true }, 
+        { "fpscap", &cfg.fpsCap, true }, { "sharpen", &cfg.sharpen, true }, { "vignette", &cfg.vignette, false },
+        { "lensdirt", &cfg.lensDirt, false }, { "lensflare", &cfg.lensFlare, false }, { "grading", &cfg.colorGrading, false },
+        { "outlines", &cfg.outlines, false }, { "ultrawide", &cfg.ultrawide, false }, { "showfps", &cfg.showFps, false },
+        { "vulkan", &cfg.vulkan, false }, { "input", &cfg.inputMode, false },
+        { "deadzone", &cfg.deadzone, true }, { "runbg", &cfg.runInBackground, false }, { "mutebg", &cfg.muteInBackground, false },
+        { "skipintro", &cfg.skipIntro, false }, { "renderscale", &cfg.renderScale, true }, { "windowmode", &cfg.windowMode, false },
+    };
+    for (const K& k : kKeys) if (!strcmp(k.key, key)) { *numeric = k.num; return k.v; }
+    return nullptr;
+}
+// Resolution, render scale and window mode resize the game's picture: that is done when the Options menu has closed
+// (resizing under the open menu left it not taking any more keys).
+static volatile bool s_resizePending = false;
+static void MenuClosed() {
+    if (!s_resizePending) return; s_resizePending = false;
+    Log("Options menu closed: applying the new resolution / render scale / window mode");
+    DisplayApply(); ApplyResolution();
+}
+
+// The Resolution row: the monitor's resolutions, after "Use Display Resolution" (the game's own row above it).
+static int s_modes[48][2]; static int s_modeN = 0;
+static const char* ListLabel(int row, int n) {
+    static char b[64];
+    if (strcmp(k_menuRows[row].key, "resolution")) return "";
+    if (n == 0) { s_modeN = ResolutionList(s_modes, 48); return "USE DISPLAY RESOLUTION"; }
+    if (n > s_modeN) return "";
+    int w = s_modes[n - 1][0], h = s_modes[n - 1][1];
+    snprintf(b, sizeof b, "%d X %d%s", w, h, n == 1 ? " (NATIVE)" : ""); return b;
+}
+static int RowGet(int row) {
+    const MenuRow& r = k_menuRows[row];
+    if (!strcmp(r.key, "resolution")) {
+        if (!cfg.resWidth) return 0;
+        for (int i = 0; i < s_modeN; i++) if (s_modes[i][0] == cfg.resWidth && s_modes[i][1] == cfg.resHeight) return i + 1;
+        return 0;
+    }
+    bool num; int* v = RowSetting(r.key, &num);
+    if (!v) return 0;
+    if (!num) return *v < 0 ? 0 : *v >= r.values ? r.values - 1 : *v;
+    int best = 0, bestD = 1 << 30;     // the choice nearest the setting (a value typed into the ini may sit between two)
+    for (int i = 0; i < r.values; i++) { int d = abs(atoi(r.labels[i]) - *v); if (d < bestD) { bestD = d; best = i; } }
+    return best;
+}
+extern void UpdateGameHooks();
+static void RowSet(int row, int choice) {
+    const MenuRow& r = k_menuRows[row];
+    if (!strcmp(r.key, "resolution")) {
+        int w = 0, h = 0; if (choice > 0 && choice <= s_modeN) { w = s_modes[choice - 1][0]; h = s_modes[choice - 1][1]; }
+        if (w == cfg.resWidth && h == cfg.resHeight) return;
+        cfg.resWidth = w; cfg.resHeight = h; Log("Options menu: Resolution = %dx%d%s", w, h, w ? "" : " (the game's own)");
+        s_resizePending = true; SaveSettings(); return;
+    }
+    bool num; int* v = RowSetting(r.key, &num);
+    if (!v || choice < 0 || choice >= r.values) return;
+    int nv = num ? atoi(r.labels[choice]) : choice;
+    if (*v == nv) return;
+    *v = nv;
+    Log("Options menu: %s = %s", r.title, r.labels[choice]);
+    const char* k = r.key;
+    if (!strcmp(k, "fov") || !strcmp(k, "ultrawide")) UpdateGameHooks();
+    else if (!strcmp(k, "vignette") || !strcmp(k, "lensdirt") || !strcmp(k, "lensflare") || !strcmp(k, "grading") ||
+             !strcmp(k, "outlines") || !strcmp(k, "sharpen")) D3DSettingsChanged();
+    else if (!strcmp(k, "mutebg")) { if (!cfg.muteInBackground) MuteProcess(false); }
+    else if (!strcmp(k, "vulkan")) OverlayNotify(cfg.vulkan ? "Vulkan: from the next start  -  F10 to restart now" : "DirectX 11: from the next start  -  F10 to restart now");
+    else if (!strcmp(k, "skipintro")) {}
+    else if (!strcmp(k, "renderscale") || !strcmp(k, "windowmode")) s_resizePending = true;
+    SaveSettings();
+}
+
+// ------------------------------------------------------------ the text lookup
+typedef const char* (*Lookup_t)(void* table, const char* key);
+static Lookup_t o_Lookup;
+static const char* Answer(const char* key) {
+    static char ring[8][16]; static volatile LONG at = 0;
+    int id, choice;
+    if (sscanf(key, "SOR_GET_%d", &id) == 1 && id >= kMenuRowId0 && id < kMenuRowId0 + kMenuRows) {
+        char* b = ring[InterlockedIncrement(&at) & 7]; snprintf(b, 16, "%d", RowGet(id - kMenuRowId0)); return b;
+    }
+    if (!strcmp(key, "SOR_CLOSED")) { MenuClosed(); return ""; }
+    if (sscanf(key, "SOR_LIST_%d_%d", &id, &choice) == 2 && id >= kMenuRowId0 && id < kMenuRowId0 + kMenuRows)
+        return ListLabel(id - kMenuRowId0, choice);
+    if (sscanf(key, "SOR_SET_%d_%d", &id, &choice) == 2 && id >= kMenuRowId0 && id < kMenuRowId0 + kMenuRows) {
+        RowSet(id - kMenuRowId0, choice); return "";
+    }
+    return nullptr;
+}
+static const char* Hook_Lookup(void* table, const char* key) {
+    if (key && key[0] == 'S' && key[1] == 'O' && key[2] == 'R' && key[3] == '_') { const char* a = Answer(key); if (a) return a; }
+    return o_Lookup(table, key);
+}
+
+void InstallMenu() {
+    static bool done = false; if (done || !GameBuildKnown()) return; done = true;
+    if (!Matches(kGetCacheFile, "48895c2410574883ec30ff41284c8d0de404fb00") || !Matches(kStreamWait, "40574883ec3048c7442420feffffff48") ||
+        !Matches(kStreamClose, "40534883ec20488bd9e8e2000000488b") || !Matches(kLookup, "40534883ec20488bc2488bd9488bc8ba2083b8ed") ||
+        !Matches(kOpenFile, "40534881ec5002000048c7442438feffffff4c8b") || !Matches(kCacheMovie, "405356574881ec4002000048c7442430feffffff")) { Log("Options menu: code not as expected, the mod's rows stay in F10 only"); return; }
+    if (MH_CreateHook(Base() + kLookup, (void*)Hook_Lookup, (void**)&o_Lookup) != MH_OK || MH_EnableHook(Base() + kLookup) != MH_OK) { Log("Options menu: text hook failed"); return; }
+    if (MH_CreateHook(Base() + kGetCacheFile, (void*)Hook_GetCacheFile, (void**)&o_GetCacheFile) != MH_OK || MH_EnableHook(Base() + kGetCacheFile) != MH_OK) { Log("Options menu: load hook failed"); return; }
+    if (MH_CreateHook(Base() + kOpenFile, (void*)Hook_OpenFile, (void**)&o_OpenFile) != MH_OK || MH_EnableHook(Base() + kOpenFile) != MH_OK) { Log("Options menu: open hook failed"); return; }
+    Log("Options menu: ready (the mod's rows appear on the Gameplay and Advanced Video pages)");
+}
