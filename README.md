@@ -85,7 +85,10 @@ Features
   go straight to the mod.
 - **Button pictures for your controller:** PlayStation (cross, circle, square, triangle, L1/R1, L2/R2, Options,
   Create) and Nintendo (A, B, X, Y, L/R, ZL/ZR, +, -) pictures, drawn for the mod in the game's brush style. With
-  **Automatic** they follow the controller you are using, and go back to Xbox for an Xbox pad. The game's files are
+  **Automatic** they change the moment you plug a controller in (no button press needed), follow the controller you
+  are using, and when you unplug one they go to the one still connected (Xbox when none is left). Steam's virtual
+  pad (Steam Input showing a PlayStation controller as an Xbox pad) is set not to override the real controller's
+  pictures (not tested with Steam Input yet). The game's files are
   not changed: the pictures are swapped in memory when the game loads its own.
 - **Quality of life:** skip the intro video, mute in the background, keep running in the background (no pause when
   you switch windows), PNG screenshots with F12, and full CPU speed (no efficiency cores on Windows 11).
@@ -145,8 +148,8 @@ What to expect:
   of sync or crash, mostly for the player who joins. The mod already fixes the crashes found so far.
 - Your own story is safe while you are a guest (see Save safety above).
 - Chaos Squad itself (its lobby, missions and voting) is not playable yet. Work has started: every Chaos Squad mission
-  is still in the PC game's data, as extra zones of the city, and the notes below say how the game decides which of
-  those zones to load.
+  is still in the PC game's data, as extra zones of the city, and in a developer build the mod can now switch the game
+  into Chaos Squad mode and make it load the Chaos Squad base zone (RS_GLOBAL). The notes below have the details.
 - On a PC that runs two copies for testing, turn on **Keep running in the background**.
 
 How it works, with the code addresses, is in [`source/CHAOS-SQUAD-NOTES.md`](source/CHAOS-SQUAD-NOTES.md). In short:
@@ -165,6 +168,8 @@ a new game from the start to the train station, and the weapon keybinds (the whe
 tested with two copies on one PC (host in the story, guest joining by LAN search). In 1.3: the PlayStation and
 Nintendo pictures in the Options menu with a virtual controller, controller input with the Steam overlay on, the two
 copies again (join, "Go to the host" from 34 m, and the automatic follow with its distance lowered for the test).
+Plugging in and unplugging controllers was tested with virtual DualSense, DualShock 4, Switch Pro and Xbox
+controllers created through SDL (the same path a real controller takes): the pictures changed on plug-in each time.
 Draw Distance and Level of Detail are hooked into the game's code and confirmed active in the log, but a side-by-side
 screenshot at night did not show a clear difference: tell me what you see in daylight. Controllers, ultrawide screens,
 the input modes and playing over a real network or VPN are not tested yet: report what you find.

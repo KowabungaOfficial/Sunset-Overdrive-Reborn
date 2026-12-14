@@ -140,15 +140,82 @@ static void GroupJob(void*) {   // experiment: switch an overlay group on (the w
     uint8_t* w = *(uint8_t**)(Base() + 0x4203580); if (!Readable(w, 0x182c0)) return;
     int ng = *(int*)(w + 0x182b0); uint8_t* groups = *(uint8_t**)(w + 0x182a8);
     if (s_group < 0 || s_group >= ng || !Readable(groups + s_group * 0x20, 0x20)) { Log("zones: no group %d", s_group); return; }
-    // The groups the world keeps loaded follow a set in the game state object (0x12a3230() +0x4d0, 1024 bits: word
-    // (0x3ff - group) / 32, bit group % 32), copied by 0x1260fc0 every update.
+    // The groups the world keeps loaded follow a set in the game state object (0x12a3230() +0x450, 1024 bits: word
+    // (0x3ff - group) / 32, bit group % 32), copied by 0x1260fc0 every update. (+0x50 and +0x250 are 4096-bit flag sets.)
     uint8_t* gsObj = ((uint8_t* (*)())(Base() + 0x12a3230))();
     if (!Readable(gsObj, 0x560)) { Log("zones: no game state object"); return; }
-    uint32_t* word = (uint32_t*)(gsObj + 0x4d0 + ((0x3ff - s_group) >> 5) * 4);
+    uint32_t* word = (uint32_t*)(gsObj + 0x450 + ((0x3ff - s_group) >> 5) * 4);
     Log("zones: group %d was %s in the game state; switching it on", s_group, (*word >> (s_group & 31) & 1) ? "on" : "off");
     *word |= 1u << (s_group & 31);
 }
+static void GameStateJob(void*) {   // the overlay groups the game state wants, and the ones the world has active
+    uint8_t* w = *(uint8_t**)(Base() + 0x4203580); uint8_t* gsObj = ((uint8_t* (*)())(Base() + 0x12a3230))();
+    Log("zones: world %p, game state object %p (group set at %p)", w, gsObj, gsObj ? gsObj + 0x450 : nullptr);
+    if (!Readable(gsObj, 0x560) || !Readable(w, 0x182c0)) return;
+    char a[1024] = "", b[1024] = ""; size_t ka = 0, kb = 0;
+    for (int g = 0; g < 0x400; g++) {
+        int word = (0x3ff - g) >> 5;
+        if ((*(uint32_t*)(gsObj + 0x450 + word * 4) >> (g & 31) & 1) && ka < sizeof a - 8) ka += snprintf(a + ka, sizeof a - ka, " %d", g);
+        if ((*(uint32_t*)(w + 0x182bc + word * 4) >> (g & 31) & 1) && kb < sizeof b - 8) kb += snprintf(b + kb, sizeof b - kb, " %d", g);
+    }
+    Log("zones: wanted:%s", a); Log("zones: active:%s", b);
+    Log("zones: game mode %d, game state +4e0 %d", ((int (*)())(Base() + 0x12aa140))(), gsObj[0x4e0]);
+}
+// The game mode: [0x12a70f0() + 0x260], read through 0x12aa140 by 140 places; 77 of them check for 1 (Chaos Squad).
+static int s_mode = 0;
+static void ModeJob(void*) {
+    uint8_t* o = ((uint8_t* (*)())(Base() + 0x12a70f0))(); if (!Readable(o, 0x270)) { Log("zones: no game mode object"); return; }
+    Log("zones: game mode %d -> %d (object %p)", *(int*)(o + 0x260), s_mode, o); *(int*)(o + 0x260) = s_mode;
+}
+// The game's own way to switch an overlay group on: 0x12a4000(game state, group) sends a "set" change (type 4) through
+// 0x12a46a0 to the game state's handler 0x12a3650 (types: 0/1 set/clear flags +0x50, 2/3 clear/set flags +0x250, 4/5
+// set/clear groups +0x450, 6/7 set/clear +0x578, 8 clear all). The world calls it by group name hash (0x12609c0).
+static void ActivateJob(void*) {
+    uint8_t* gsObj = ((uint8_t* (*)())(Base() + 0x12a3230))(); if (!Readable(gsObj, 0x560)) return;
+    bool ok = ((bool (*)(void*, int))(Base() + 0x12a4000))(gsObj, s_group);
+    Log("zones: asked the game to switch group %d on -> %d", s_group, ok);
+}
+// Who asks for overlay changes: a log of 0x12a46a0(game state, type, uint16 list, count) calls with their caller.
+typedef void (*SendChange_t)(void* gs, uint8_t type, const uint16_t* list, int count, void* extra);
+static SendChange_t o_SendChange; static volatile LONG s_changeLog = 0;
+static void Hook_SendChange(void* gs, uint8_t type, const uint16_t* list, int count, void* extra) {
+    if (s_changeLog > 0) { InterlockedDecrement(&s_changeLog);
+        char l[256] = ""; size_t k = 0; for (int i = 0; i < count && i < 24 && list; i++) k += snprintf(l + k, sizeof l - k, " %u", list[i]);
+        void* fr[8]; USHORT n = RtlCaptureStackBackTrace(1, 8, fr, nullptr); char c[160] = ""; size_t kc = 0;
+        for (USHORT i = 0; i < n && kc < sizeof c - 20; i++) { uintptr_t a = (uintptr_t)fr[i]; if (a > (uintptr_t)Base() && a < (uintptr_t)Base() + 0x6000000) kc += snprintf(c + kc, sizeof c - kc, " +0x%llx", (unsigned long long)(a - (uintptr_t)Base())); }
+        if (type != 0 || count > 1) Log("zones: change type %u, %d item(s):%s  (from%s)", type, count, l, c); }
+    o_SendChange(gs, type, list, count, extra);
+}
+// The overlay rule manager (global 0x365b488): a list at +0x10 (count +0x18) of 0x18-byte rules: +0 a condition object
+// (vtable +0x58 evaluates it), +8 the overlay group's name hash, +0xc an id, +0x10 state (0 off, 1 on, 2 switched off,
+// 3 waiting), +0x14 the last condition result (3 true). 0x12d9a80(manager, rule) evaluates one rule and switches its
+// group on or off by name (0x12609c0 / 0x1260a30). A condition calls it when its value changes (0x12d9410).
+static void RulesJob(void* recheck) {
+    uint8_t* m = Base() + 0x365b488; int n = *(int*)(m + 0x18); uint8_t* list = *(uint8_t**)(m + 0x10);
+    uint8_t* w = *(uint8_t**)(Base() + 0x4203580);
+    Log("zones: %d overlay rule(s)%s", n, recheck ? ", checking them all again" : "");
+    if (n <= 0 || n > 4096 || !Readable(list, (size_t)n * 0x18)) return;
+    for (int i = 0; i < n; i++) {
+        uint8_t* r = list + i * 0x18; uint32_t h = *(uint32_t*)(r + 8); int g = -1;
+        if (Readable(w, 0x182c0)) { int ng = *(int*)(w + 0x182b0); uint8_t* gr = *(uint8_t**)(w + 0x182a8); for (int k = 0; k < ng; k++) if (*(uint32_t*)(gr + k * 0x20) == h) { g = k; break; } }
+        int before = *(int*)(r + 0x10);
+        if (recheck) ((void (*)(void*, int))(Base() + 0x12d9a80))(m, i);
+        void* cond = *(void**)r; uintptr_t vt = Readable(cond, 8) ? *(uintptr_t*)cond - (uintptr_t)Base() : 0;
+        if (!recheck || before != *(int*)(r + 0x10)) Log("zones:   rule %d: group %d, state %d -> %d, condition %d (vtable +0x%llx)", i, g, before, *(int*)(r + 0x10), *(int*)(r + 0x14), (unsigned long long)vt);
+    }
+}
 void CoopDev(const char* what) {
+    if (what && !strcmp(what, "rules")) { RunOnGameThread(RulesJob, nullptr); return; }
+    if (what && !strcmp(what, "recheck")) { RunOnGameThread(RulesJob, (void*)1); return; }
+    if (what && !strncmp(what, "changes", 7)) {
+        if (!o_SendChange && MH_CreateHook(Base() + 0x12a46a0, (void*)Hook_SendChange, (void**)&o_SendChange) == MH_OK) MH_EnableHook(Base() + 0x12a46a0);
+        InterlockedExchange(&s_changeLog, 200); Log("zones: logging the next 200 overlay and flag changes"); return; }
+    if (what && !strncmp(what, "activate", 8)) { s_group = atoi(what + 8); if (!RunOnGameThread(ActivateJob, nullptr)) Log("zones: not in the world"); return; }
+    if (what && !strncmp(what, "mode", 4)) { s_mode = atoi(what + 4); if (!RunOnGameThread(ModeJob, nullptr)) Log("zones: not in the world"); return; }
+    if (what && !strcmp(what, "gs")) { if (!RunOnGameThread(GameStateJob, nullptr)) Log("zones: not in the world"); return; }
+    if (what && !strncmp(what, "groupd", 6)) {   // the same, one second later (to set a write watch first)
+        s_group = atoi(what + 6);
+        CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(1000); RunOnGameThread(GroupJob, nullptr); return 0; }, nullptr, 0, nullptr)); return; }
     if (what && !strncmp(what, "group", 5)) { s_group = atoi(what + 5); if (!RunOnGameThread(GroupJob, nullptr)) Log("zones: not in the world"); return; }
     if (what && !strncmp(what, "dist", 4)) { kFollowDistance = (float)atof(what + 4); Log("Co-op: follow distance %.0f m", kFollowDistance); return; }
     void (*fn)(void*) = what && !strcmp(what, "goto") ? GotoHostJob : what && !strcmp(what, "zones") ? ZonesJob : InfoJob;

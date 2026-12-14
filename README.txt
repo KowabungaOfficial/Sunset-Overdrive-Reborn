@@ -15,7 +15,8 @@ Uninstall
 What it does
   - The mod's settings in the game's own Options menu, with a resolution picker (any resolution
     your monitor offers), render scale and window mode on the Video page
-  - PlayStation and Nintendo button pictures that follow the controller you use (Options > Gameplay)
+  - PlayStation and Nintendo button pictures that change when you plug a controller in and follow
+    the one you use (Options > Gameplay)
   - Draw Distance and Level of Detail settings the engine really uses (Options > Video > Advanced)
   - Controllers work with the Steam overlay on
   - Fixes the weapon-switch keybind mix-up (the Keybinds screen showed the mouse wheel the wrong way)

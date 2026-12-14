@@ -173,14 +173,38 @@ Hold Bridge, Fizzco HQ, Wrecking Balls...), the DLC ones (`CS_DLC1_*`, `CS_DLC2_
 is the city plus these overlays, with `GameManagerRiotSquad` (a component, actor
 `actors/GameManagerRiotSquad/GameManagerRiotSquad.actor`) probably placed by RS_GLOBAL.
 
-Overlay groups (developer build: `coop zones` lists them): the world object (0x4203580) has 269 groups at +0x182a8
-(0x20 bytes each, count +0x182b0; +8 overlay indices, +0x10 a game flag per overlay, +0x18 count). RS_GLOBAL and the
-Chaos Squad music are group 209. The active groups are a 1024-bit set at world +0x182bc (word (0x3ff - group) / 32,
-bit group % 32); every world update 0x1260fc0 copies the wanted set from the game state object (0x12a3230() + 0x4d0,
-same layout) and loads (0x125fa00), refreshes (0x12634a0) or unloads (0x1261820) groups to match. Setting group 209's
-bit in the game state object by hand did not load it within 20 seconds: the set is most likely rebuilt from the game
-mode or mission state before it is copied. Next step: a write watch (`hwbp`) on that word to find the code that builds
-the set, and with it the game state that turns the Chaos Squad groups on.
+Overlay groups (developer build: `coop zones` lists them, `coop gs` shows the wanted and active ones): the world object
+(0x4203580) has 269 groups at +0x182a8 (0x20 bytes each, name hash at +0, count +0x182b0; +8 overlay indices, +0x10 a
+flag per overlay, +0x18 count). RS_GLOBAL and the Chaos Squad music are group 209. The active groups are a 1024-bit
+set at world +0x182bc (word (0x3ff - group) / 32, bit group % 32); every update 0x1260fc0 copies the wanted set from
+the game state object (0x12a3230(), the set at +0x450, same layout) and loads (0x125fa00), refreshes (0x12634a0) or
+unloads (0x1261820) groups to match.
+
+**The game state object** (0x12a3230()) holds four bit sets: +0x50 and +0x250 (4096 bits each: game flags; the world
+keeps loaded-zone flags with bit 0xfff - zone), +0x450 (1024 bits: wanted overlay groups) and +0x578 (1024 bits). It is
+changed only by messages: 0x12a46a0(state, type, uint16 list, count) sends one, and the handler 0x12a3650 applies it
+(type 0/1 set/clear +0x50, 2/3 clear/set +0x250, 4/5 set/clear +0x450, 6/7 set/clear +0x578, 8 clear all). Writing a bit
+by hand does nothing lasting. The wrappers: 0x12a4000(state, group) switches a group on, 0x12a5140 off; the world does it
+by name hash with 0x12609c0 (on) and 0x1260a30 (off). Loading a save sends "clear all", then one "group on" per saved
+group, then the saved game flags.
+
+**The game mode** is `[0x12a70f0() + 0x260]` (getter 0x12aa140, read in 140 places; 77 of them check for 1): 0 is the
+story, 1 is Chaos Squad.
+
+**The overlay rule manager** (global 0x365b488) decides the groups that depend on the game: a list at +0x10 (count
++0x18) of 0x18-byte rules: +0 a condition object (vtable +0x58 evaluates it), +8 the group's name hash, +0xc an id, +0x10
+state (0 off, 1 on, 2 switched off, 3 waiting for its zones), +0x14 the last result (3 = true). 0x12d9a80(manager,
+rule) evaluates one rule and switches its group on or off; a condition calls it through 0x12d9410 when its value
+changes, and 0x12d9b50 / 0x12d9c10 handle the "zones loaded / unloaded" events. There are 21 rules; rule 8 is group 209
+(RS_GLOBAL) with the condition vtable 0x24ca720, and rule 19 is group 236 (RS_A5_GLOBAL, vtable 0x271d9d0).
+
+**Result (tested with a 100% save):** switching group 209 on by itself is undone at once (rule 8's condition is
+false in the story, so the manager switches it off again). Setting the game mode to 1 and then evaluating every rule
+again (`coop mode 1`, `coop recheck` in the developer build) makes rule 8 true, and the world loads RS_GLOBAL and the
+Chaos Squad music zone: group 209 is wanted and active, and stays on. The pause menu does not change. Next steps: check
+that `GameManagerRiotSquad` is created (its component type is registered by 0x55b3a0, type data 0x3c46d40), open the
+Chaos Squad menu (`PopupRiotSquadMenuUI`, see above), and start a riot mission through its rule. Because the game state
+changes are network messages, guests in the host's session should load the same groups.
 
 Other findings:
 - `-riotsquad` / `-riot_squad` only set 0x3c45d0c, which only `ModeDebugFrontend` reads, and that mode's code is
