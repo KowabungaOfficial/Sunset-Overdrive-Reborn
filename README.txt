@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 1.10
+Sunset Overdrive Reborn 1.11
 ============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -48,14 +48,19 @@ What it does
 Playing together (experimental)
   Game type (chosen by the host on the Multiplayer page):
     Story co-op (default)   up to 4 players (you and 3 friends): free roam and the host's story
-    Free roam               up to 8 players: free roam only, story missions do not start
+    Free roam               up to 8 players: free roam; a story mission takes 4 (see below)
     Chaos Squad             up to 8 players: a Chaos Squad match (see below)
+  Story missions in a free roam game: with 4 players or fewer one starts as in story co-op. With
+  more, the host picks the 3 who come along on the Story Mission screen (D-pad or arrows, A or SPACE
+  ticks, START or ENTER starts, B or ESC keeps everyone roaming). The others go back to the title
+  screen with a note (their own saves are untouched) and the mission starts once they have left.
+  While it runs the game takes 4 players at most; when it is done it is open to 8 again.
   The host keeps every cutscene and their own progress; friends tag along. While you are a guest,
   the game's saves go to SunsetOverdriveReborn\GuestSaves, so a friend's world never overwrites your
   story (1.9 also stops the game deleting an old save from your real save folder while you are a
   guest). A friend who falls more than 75 m behind the host is brought next to them ("Follow the host",
   and "Go to the host" on the Multiplayer page).
-  Everyone needs this mod (1.10) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (1.11) and the same Steam version of the game. No VPN needed.
   Your name: asked the first time the game starts (type one or keep your Steam name; a controller
   uses the on-screen keyboard). Change it in Options > Gameplay > Your Name, on the Multiplayer
   page or in F10. It shows in the world list, to the other players and over your hero in their

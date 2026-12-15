@@ -8,9 +8,10 @@
 // Steam files are left alone): the name is swapped in memory.
 //
 // Player limit. Story co-op takes up to 4 players, as the game's story was made for. A free roam or Chaos Squad game
-// takes up to 8 (Chaos Squad's own size; the game's session has room for 16). In free roam story missions do not start:
-// MissionState::StartMission (0x1244e00) refuses them on the host, except the crafting system's Night Defense missions
-// (0x5a5390). In a Chaos Squad match (game mode 1, chaos.cpp) every mission starts: they are the match's riot missions.
+// takes up to 8 (Chaos Squad's own size; the game's session has room for 16). In free roam, a story mission
+// (MissionState::StartMission, 0x1244e00, on the host; its second argument is the mission's name) starts with 4 players
+// or fewer; with more, the host picks the 3 who come along (story.cpp). Collections (COLL_*) and the crafting system's
+// Night Defense missions (0x5a5390) always start. In a Chaos Squad match (game mode 1, chaos.cpp) every mission starts.
 #include "common.h"
 #include <math.h>
 #include "MinHook.h"
@@ -144,7 +145,7 @@ void InstallNames() {
     if (!HookExport("steam_api64.dll", "SteamInternal_ContextInit", (void*)Hook_ContextInit, (void**)&o_ContextInit)) Log("Names: Steam's context not found (the Steam name is used)");
 }
 
-// ------------------------------------------------------------ 8 players: no story missions
+// ------------------------------------------------------------ 8 players: story missions for the host and 3 (story.cpp)
 static const uint32_t kStartMission = 0x1244e00, kCsStartLo = 0x5a5390, kCsStartHi = 0x5a54f4, kFromNetwork = 0x4d6a6;
 typedef void (*StartMission_t)(void* ms, void* def, bool flag); static StartMission_t o_StartMission;
 int LinkRole(); int LinkMaxPlayers(); int LinkPlayers();
@@ -152,11 +153,15 @@ static void Hook_StartMission(void* ms, void* def, bool flag) {
     uintptr_t from = (uintptr_t)__builtin_return_address(0) - (uintptr_t)g_exe;
     bool byNetwork = ms && ((uint8_t*)ms)[kFromNetwork];
     int gameMode = ((int (*)())((uint8_t*)g_exe + 0x12aa140))();       // 1: Chaos Squad, whose missions always start
+#ifdef SOR_DEV
+    Log("dev: StartMission %s flag %d from +0x%llx (network %d, mode %d)", def ? (const char*)def : "?", (int)flag, (unsigned long long)from, (int)byNetwork, gameMode);
+#endif
     static int csShown = 0; if (gameMode == 1 && csShown++ < 20) Log("Missions: Chaos Squad starts a mission (called from +0x%llx)", (unsigned long long)from);
-    if (gameMode != 1 && LinkRole() == 1 && LinkMaxPlayers() == 8 && !byNetwork && !(from >= kCsStartLo && from < kCsStartHi)) {
-        Log("Missions: a story mission did not start (free roam game for up to 8 players; called from +0x%llx)", (unsigned long long)from);
-        OverlayNotify("Story missions are off in a free roam game for 8 players: host a story co-op game (up to 4) for them");
-        return;
+    const char* name = (const char*)def;
+    if (gameMode != 1 && LinkRole() == 1 && LinkMaxPlayers() == 8 && !byNetwork && !(from >= kCsStartLo && from < kCsStartHi) &&
+        !(name && !strncmp(name, "COLL_", 5))) {
+        extern bool StoryMayStart(const char*, void*, bool);     // story.cpp: 4 players or fewer start; more, and the host picks 3
+        if (!StoryMayStart(name, ms, flag)) { Log("Missions: %s held back: the host picks who comes along (called from +0x%llx)", name ? name : "?", (unsigned long long)from); return; }
     }
     o_StartMission(ms, def, flag);
 }
@@ -176,7 +181,9 @@ void InstallPoiNames() {
 void InstallMissionGuard() {
     uint8_t* t = (uint8_t*)g_exe + kStartMission;
     if (Matches(kStartMission, "40555641544881ec80040000") && MH_CreateHook(t, (void*)Hook_StartMission, (void**)&o_StartMission) == MH_OK && MH_EnableHook(t) == MH_OK)
-        Log("Missions: 8-player games keep story missions off");
+        Log("Missions: in a free roam game for 8, a story mission takes the host and 3 players");
     else Log("Missions: code not as expected (8-player games stay off)");
 }
 bool MissionGuardOk() { return o_StartMission != nullptr; }
+// story.cpp, on the game thread: start a mission the picker held back, now that the players not picked have left.
+void MissionStartNow(void* ms, const char* name, bool flag) { if (o_StartMission) o_StartMission(ms, (void*)name, flag); }

@@ -40,6 +40,12 @@ LRESULT OverlayWndProc(HWND h, UINT m, WPARAM w, LPARAM l, bool* eaten) {
         if (down || up || m == WM_CHAR || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST && m != WM_LBUTTONUP && m != WM_RBUTTONUP)) { *eaten = !up; return 0; }
         return 0;
     }
+    extern bool StoryPickOpen(); extern void StoryPickKey(UINT);
+    if (StoryPickOpen() && !OverlayOpen()) {          // the story mission picker: arrows, SPACE ticks, ENTER starts, ESC cancels
+        if (down && !(l & 0x40000000)) StoryPickKey((UINT)w);
+        if (down || up || m == WM_CHAR || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST && m != WM_LBUTTONUP && m != WM_RBUTTONUP)) { *eaten = !up; return 0; }
+        return 0;
+    }
     if ((down || up) && (int)w == cfg.menuKey) { if (down && !(l & 0x40000000)) OverlayToggle(); *eaten = true; return 0; }
     if ((down || up) && cfg.screenshotKey && (int)w == cfg.screenshotKey) { if (down && !(l & 0x40000000)) RequestScreenshot(); *eaten = true; return 0; }
 #ifdef SOR_DEV
@@ -295,7 +301,7 @@ static void PageMultiplayer() {
         ImGui::SetNextItemWidth(560 * s_scale);
         if (ImGui::Combo("##type", &cfg.gameType, types, 3)) s_dirty = true;
         Note(cfg.gameType == 0 ? "You play your story with every cutscene; up to 3 friends tag along." :
-             cfg.gameType == 1 ? "Up to 7 friends in your world for free roam. Story missions don't start in this kind of game: they are for up to 4 players." :
+             cfg.gameType == 1 ? "Up to 7 friends in your world for free roam. A story mission takes 4: with more players, you pick the 3 who come along." :
              "Host, then Continue or Load Game: your world becomes a Chaos Squad match, and your friends join it. The match never changes your story save.");
         ImGui::BeginDisabled(o.inWorld);
         if (ImGui::Button("Host a game", ImVec2(260 * s_scale, 0))) OnlineHost();
@@ -607,6 +613,34 @@ static void JoinScreen(float w, float h) {
     text(s_head, 30 * u, cx, h * .86f, kO, n >= 2 ? "START or SPACE: play        A or ENTER: join        B or ESC: leave" : "A or ENTER: join        B or ESC: back", .5f);
 }
 
+// The host of a free roam game with more than 4 players stepped into a story mission: pick the 3 who come along.
+static void StoryPicker(float w, float h) {
+    extern int StoryPickRows(char (*)[40], bool*, int*, char*);
+    char names[8][40] = {}; bool on[8] = {}; int cur = 0; char note[96] = ""; int n = StoryPickRows(names, on, &cur, note);
+    ImDrawList* dl = ImGui::GetForegroundDrawList(); float u = h / 1080.f; if (u < .5f) u = .5f;
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(12, 6, 20, 238));
+    const ImU32 kT = IM_COL32(245, 242, 250, 255), kD = IM_COL32(170, 160, 190, 255), kP = IM_COL32(255, 46, 135, 255), kO = IM_COL32(255, 176, 0, 255), kG = IM_COL32(90, 220, 130, 255);
+    auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) {
+        ImVec2 sz = f->CalcTextSizeA(size, FLT_MAX, 0, t); dl->AddText(f, size, ImVec2(x - sz.x * align, y), c, t); };
+    float cx = w * .5f, top = h * .14f; int k = 0; for (int i = 0; i < n; i++) k += on[i];
+    text(s_big, 64 * u, cx, top, kP, "STORY MISSION", .5f);
+    text(s_body, 30 * u, cx, top + 90 * u, kT, "A story mission takes 4 players: you and 3 who come along.", .5f);
+    text(s_body, 26 * u, cx, top + 132 * u, kD, "The others go back to the title screen (their own games are untouched) and can join again when it is over.", .5f);
+    float y = top + 200 * u;
+    for (int i = 0; i < n; i++) {
+        float rx = cx - 300 * u, ry = y + i * 58 * u;
+        if (i == cur) dl->AddRectFilled(ImVec2(rx - 16 * u, ry - 6 * u), ImVec2(cx + 300 * u, ry + 48 * u), IM_COL32(255, 46, 135, 60), 6 * u);
+        dl->AddRect(ImVec2(rx, ry + 6 * u), ImVec2(rx + 30 * u, ry + 36 * u), on[i] ? kG : kD, 4 * u, 0, 3 * u);
+        if (on[i]) dl->AddRectFilled(ImVec2(rx + 7 * u, ry + 13 * u), ImVec2(rx + 23 * u, ry + 29 * u), kG, 2 * u);
+        text(s_head, 34 * u, rx + 50 * u, ry + 2 * u, kT, names[i], 0);
+        text(s_body, 24 * u, cx + 290 * u, ry + 10 * u, on[i] ? kG : kD, on[i] ? "comes along" : "goes to the title screen", 1);
+    }
+    char line[64]; snprintf(line, sizeof line, "%d of 3 picked", k);
+    text(s_head, 30 * u, cx, y + n * 58 * u + 20 * u, k > 3 ? IM_COL32(255, 110, 90, 255) : kT, line, .5f);
+    if (*note) text(s_head, 28 * u, cx, y + n * 58 * u + 64 * u, IM_COL32(255, 110, 90, 255), note, .5f);
+    text(s_head, 30 * u, cx, h * .86f, kO, "D-pad or arrows: move     A or SPACE: tick     START or ENTER: start     B or ESC: cancel", .5f);
+}
+
 void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     if (!s_init) return;
     if (InterlockedExchange(&s_toggle, 0)) InterlockedExchange(&s_open, !s_open);
@@ -623,8 +657,9 @@ void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     }
     extern const char* SplitGuestStatus(); bool toast = GetTickCount() - s_startTick < 9000 || NoteShown() || SplitGuestStatus();
     extern bool SplitJoinOpen(); bool join = SplitJoinOpen() && !open;
+    extern bool StoryPickOpen(); bool pick = StoryPickOpen() && !open && !join;
     extern bool SplitReadyBoard(int*, int*, int*); int rt, rm, rme; bool board = SplitReadyBoard(&rt, &rm, &rme);
-    if (!open && !cfg.showFps && !toast && !join && !board) return;
+    if (!open && !cfg.showFps && !toast && !join && !board && !pick) return;
     ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)w, (float)h);
     static LARGE_INTEGER f, last; if (!f.QuadPart) QueryPerformanceFrequency(&f); LARGE_INTEGER now; QueryPerformanceCounter(&now);
     io.DeltaTime = last.QuadPart ? (float)((now.QuadPart - last.QuadPart) / (double)f.QuadPart) : 1 / 60.f; if (io.DeltaTime <= 0 || io.DeltaTime > 1) io.DeltaTime = 1 / 60.f; last = now;
@@ -634,6 +669,7 @@ void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     ImGui_ImplDX11_NewFrame(); ImGui::NewFrame();
     if (open) Menu(w, h);
     if (join) JoinScreen((float)w, (float)h);
+    if (pick) StoryPicker((float)w, (float)h);
     if (board && !open) ReadyBoard(w, h);
     s_menuShown = open;
     if (cfg.showFps) FpsCounter(w);

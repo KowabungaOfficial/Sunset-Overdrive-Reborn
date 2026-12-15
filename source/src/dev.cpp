@@ -14,6 +14,31 @@ void DevKeyState(int vk, bool down);
 void RequestScreenshotTo(const char* path, bool ui);
 bool SetSettingByName(const char* key, const char* val);
 void OverlaySetPage(int p);
+// missiontest: the mission state ([0x41fb948]) lists its missions at +0x20 (0x30 bytes each, the name at [entry]+0x18).
+static char s_mtWhat[64];
+static bool HasPart(const char* s, const char* part) { size_t n = strlen(part); for (; *s; s++) if (!_strnicmp(s, part, n)) return true; return false; }
+static void MissionTestJob(void*) {
+    uint8_t* ms = *(uint8_t**)((uint8_t*)g_exe + 0x41fb948); uint8_t* arr = ms ? *(uint8_t**)(ms + 0x20) : nullptr; int cnt = ms ? *(int*)(ms + 0x28) : 0;
+    if (!_strnicmp(s_mtWhat, "reset ", 6)) {    // reset <name>: the mission back to "can start" (what abandoning it does), to test the end of a story mission
+        const char* nm = s_mtWhat + 6; uint32_t crc = ((uint32_t (*)(const char*, uint32_t))((uint8_t*)g_exe + 0x1e422f0))(nm, 0xedb88320); int idx = -1;
+        ((void* (*)(void*, int*, uint32_t))((uint8_t*)g_exe + 0x1240f90))((uint8_t*)g_exe + 0x39e5bd0, &idx, crc);
+        int* states = *(int**)((uint8_t*)g_exe + 0x39e5bd0 + 0x58);
+        if (idx < 0 || !states) { Log("dev: no mission %s", nm); return; }
+        Log("dev: %s (index %d) state %d -> 0", nm, idx, states[idx]); states[idx] = 0; return; }
+    bool list = !*s_mtWhat || !_stricmp(s_mtWhat, "list"); char line[600]; int len = 0; const char* pick = nullptr;
+    Log("dev: mission state %p, %d missions", (void*)ms, cnt);
+    for (int i = 0; i < cnt; i++) { uint8_t* obj = *(uint8_t**)(arr + i * 0x30); const char* nm = obj ? *(const char**)(obj + 0x18) : nullptr; if (!nm) continue;
+        if (list) { int st = -1; uint32_t crc = ((uint32_t (*)(const char*, uint32_t))((uint8_t*)g_exe + 0x1e422f0))(nm, 0xedb88320); int idx = -1;
+            ((void* (*)(void*, int*, uint32_t))((uint8_t*)g_exe + 0x1240f90))((uint8_t*)g_exe + 0x39e5bd0, &idx, crc);
+            if (idx >= 0) st = ((int (*)(void*, int))((uint8_t*)g_exe + 0x2c55d0))((uint8_t*)g_exe + 0x39e5bd0, idx);
+            len += snprintf(line + len, sizeof line - len, "%s=%d ", nm, st); if (len > 480) { Log("dev:   %s", line); len = 0; } }
+        else if (!pick && HasPart(nm, s_mtWhat)) pick = nm; }
+    if (list) { if (len) Log("dev:   %s", line); return; }
+    if (!pick) { Log("dev: no mission named like %s", s_mtWhat); return; }
+    Log("dev: starting %s as the host's game would", pick);
+    ((void (*)(void*, const void*, bool))((uint8_t*)g_exe + 0x1244e00))(ms, pick, false);
+}
+void DevMissionTest(const char* what) { snprintf(s_mtWhat, sizeof s_mtWhat, "%s", what); if (!RunOnGameThread(MissionTestJob, nullptr)) Log("dev: not in the world"); }
 static int Buttons(const char* s) {
     static const struct { const char* n; int b; } k[] = { {"UP",1},{"DOWN",2},{"LEFT",4},{"RIGHT",8},{"START",0x10},{"BACK",0x20},{"LS",0x40},{"RS",0x80},
         {"LB",0x100},{"RB",0x200},{"A",0x1000},{"B",0x2000},{"X",0x4000},{"Y",0x8000} };
@@ -204,6 +229,7 @@ static void Run(char* line) {
         Log("dev: memfind done (%d found in %d regions, %llu MB)", found, regions, bytes >> 20); }
     else if (IEquals(cmd, "moviedump") && a1) { extern volatile LONG g_devDumpMovies; InterlockedExchange(&g_devDumpMovies, atoi(a1)); Log("dev: menu files %s written to dev_movies", atoi(a1) ? "are" : "are no longer"); }
     else if (IEquals(cmd, "cine") && a1) { extern void DevCutscene(bool); DevCutscene(atoi(a1) != 0); Sleep(200); }
+    else if (IEquals(cmd, "storypad") && a1) { extern void StoryPickPad(WORD); StoryPickPad((WORD)strtol(a1, nullptr, 16)); Sleep(200); }   // the story picker, as a controller: 1 up, 2 down, 1000 A, 10 START, 2000 B
     else if (IEquals(cmd, "splitjoin")) { extern void SplitJoinShow(); SplitJoinShow(); Sleep(300); }
     else if (IEquals(cmd, "splitkey") && a1) { extern bool SplitJoinKey(UINT); SplitJoinKey((UINT)Vk(a1)); Sleep(200); }
     else if (IEquals(cmd, "splitpad") && a1) { extern void SplitJoinPad(const char*, const char*, int, WORD); SplitJoinPad(a1, a2 ? a2 : "Test controller", 2, (WORD)(a3 ? strtol(a3, nullptr, 16) : 0x1000)); Sleep(200); }
@@ -212,13 +238,8 @@ static void Run(char* line) {
     else if (IEquals(cmd, "padcalls")) { extern int PadCalls(int); int a[4], b[4]; for (int i = 0; i < 4; i++) a[i] = PadCalls(i); Sleep(1000); for (int i = 0; i < 4; i++) b[i] = PadCalls(i);
         Log("dev: the game read controllers %d %d %d %d times in a second", b[0] - a[0], b[1] - a[1], b[2] - a[2], b[3] - a[3]); }
     else if (IEquals(cmd, "fakejoin") && a1) { extern void LinkFakeJoin(int); LinkFakeJoin(atoi(a1)); }
-    else if (IEquals(cmd, "missiontest")) {      // 8-player game only: ask the game to start its first mission (the guard should refuse)
-        extern int LinkRole(); extern int LinkMaxPlayers();
-        if (LinkRole() != 1 || LinkMaxPlayers() != 8) Log("dev: missiontest needs an 8-player hosted game");
-        else { uint8_t* ms = *(uint8_t**)((uint8_t*)g_exe + 0x41fb948); uint8_t* arr = ms ? *(uint8_t**)(ms + 0x20) : nullptr; int cnt = ms ? *(int*)(ms + 0x28) : 0;
-            void* def = nullptr; for (int i = 0; i < cnt && !def; i++) { uint8_t* obj = *(uint8_t**)(arr + i * 0x30); if (obj) def = *(void**)(obj + 0x18); }
-            Log("dev: mission state %p, %d missions, first %p", (void*)ms, cnt, def);
-            if (ms && def) ((void (*)(void*, void*, bool))((uint8_t*)g_exe + 0x1244e00))(ms, def, false); } }
+    else if (IEquals(cmd, "missiontest")) {      // missiontest list | missiontest <part of a name>: start that mission on the game thread, as the host's game would | missiontest reset <name>
+        extern void DevMissionTest(const char*); char w[64]; snprintf(w, sizeof w, "%s%s%s", a1 ? a1 : "", a2 ? " " : "", a2 ? a2 : ""); DevMissionTest(w); Sleep(500); }
     else if (IEquals(cmd, "split")) {   // split <players> [layout] [kbm] | split stop
         extern bool SplitStart(int, int, bool); extern void SplitStop(); extern int SplitRunning();
         if (a1 && IEquals(a1, "stop")) SplitStop();

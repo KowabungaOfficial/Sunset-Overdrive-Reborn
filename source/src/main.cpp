@@ -274,6 +274,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD why, LPVOID) {
     { extern void InstallSplit(); InstallSplit(); extern void InstallNames(); InstallNames(); }
     extern void InstallSaves(); InstallSaves();
     extern void InstallIo(); InstallIo();
+    extern void InstallStory(); InstallStory();
     InstallMovies();
     InstallPads();
     HooksEnable();
