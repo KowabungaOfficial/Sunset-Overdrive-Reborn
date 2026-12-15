@@ -4,7 +4,7 @@ Sunset Overdrive on PC, fixed up. The PCGamingWiki issues are fixed, and you get
 slider up to 120, an ultrawide fix, post-processing switches the game never had, a frame rate cap of your choice,
 support for almost every controller, and a modern in-game menu that works with mouse, keyboard or controller.
 
-**New in 1.12: vibration on every controller.** The game never sent its vibration through the controller code the mod
+**New in 2.0: vibration on every controller.** (2.0 is the release after 1.11.) The game never sent its vibration through the controller code the mod
 replaces: a small piece of it loaded Windows' own XInput itself and shook Windows' controller number 1 directly. So only
 Xbox controllers ever vibrated, PlayStation, Switch and other controllers never did, and in split screen every
 player's copy shook the first Xbox controller. Now the game's vibration goes through the mod: it reaches whichever
@@ -223,7 +223,7 @@ PCGamingWiki issues
 | The game does not start, or crashes on New Game | Not reproduced in 1.5 (a dozen cold starts and a new game). An antivirus that blocks `Sunset.exe` can cause it |
 | No multiplayer on PC | Back, experimental: up to 4 players in the host's story (8 in free roam) over the internet (no VPN), P2P or your own network, and split screen (see [Playing together](#playing-together)), and Chaos Squad matches (1.9) |
 | Button prompts are always Xbox | PlayStation and Nintendo pictures, chosen by the controller in use (Options > Gameplay > Button Prompts) |
-| No vibration on the Steam version | Fixed in 1.12: the game sends its vibration to Windows' own XInput, past the mod, so only Xbox controllers shook. It now goes through the mod to every controller (PlayStation, Nintendo, DirectInput force feedback), and to each player's own in split screen |
+| No vibration on the Steam version | Fixed in 2.0: the game sends its vibration to Windows' own XInput, past the mod, so only Xbox controllers shook. It now goes through the mod to every controller (PlayStation, Nintendo, DirectInput force feedback), and to each player's own in split screen |
 
 
 Reported online
@@ -297,7 +297,7 @@ In a Chaos Squad match:
 - **Saves:** while the match is on, the game's saves go to `SunsetOverdriveReborn\ChaosSquadSaves`, so your story
   save never changes. Going back to the title screen ends the match.
 
-Everyone needs the same version of Sunset Overdrive Reborn (1.12) and the same Steam version of the game.
+Everyone needs the same version of Sunset Overdrive Reborn (2.0) and the same Steam version of the game.
 
 **Your name:** the first time the game starts, the mod asks for it (type one, or **Use the default**: your Steam name);
 a controller types on the on-screen keyboard (D-pad and A, then **Use this name**), a keyboard just types (ENTER when
