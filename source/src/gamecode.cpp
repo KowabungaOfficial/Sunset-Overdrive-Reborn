@@ -36,6 +36,9 @@ static Persp_t o_P1, o_P2;
 static float s_out[8]; static int s_outN = 0;
 static volatile LONG s_fovHits = 0;
 float g_lastFov = 0, g_lastAspect = 0;
+void* volatile g_mainView = nullptr;      // the last view drawn at the game's resolution (the player's camera)
+void* volatile g_mainXform = nullptr;     // the camera matrix that view was given
+float g_mainNear = 0, g_mainFar = 0;
 struct CallerStat { uintptr_t ret; LONG n; float fov, aspect, out; };
 static CallerStat s_callers[24]; static volatile LONG s_callerN = 0;
 static void Note(void* ret, float fov, float aspect, float out) {
@@ -60,8 +63,8 @@ static float Adjust(float fov, float aspect) {
     s_out[s_outN++ & 7] = out; InterlockedIncrement(&s_fovHits); g_lastFov = out; g_lastAspect = aspect;
     return out;
 }
-static void Hook_P1(void* v, void* o, float n, float f, float fov, float a, float a7, float a8, float a9, float a10, uint8_t a11) { float x = Adjust(fov, a); Note(__builtin_return_address(0), fov, a, x); o_P1(v, o, n, f, x, a, a7, a8, a9, a10, a11); }
-static void Hook_P2(void* v, void* o, float n, float f, float fov, float a, float a7, float a8, float a9, float a10, uint8_t a11) { float x = Adjust(fov, a); Note(__builtin_return_address(0), fov, a, x); o_P2(v, o, n, f, x, a, a7, a8, a9, a10, a11); }
+static void Hook_P1(void* v, void* o, float n, float f, float fov, float a, float a7, float a8, float a9, float a10, uint8_t a11) { float x = Adjust(fov, a); if (x != fov || (cfg.fov == 0 && fabsf(a - g_lastAspect) < 0.01f)) { g_mainView = v; g_mainXform = o; g_mainNear = n; g_mainFar = f; } Note(__builtin_return_address(0), fov, a, x); o_P1(v, o, n, f, x, a, a7, a8, a9, a10, a11); }
+static void Hook_P2(void* v, void* o, float n, float f, float fov, float a, float a7, float a8, float a9, float a10, uint8_t a11) { float x = Adjust(fov, a); if (x != fov) { g_mainView = v; g_mainXform = o; g_mainNear = n; g_mainFar = f; } Note(__builtin_return_address(0), fov, a, x); o_P2(v, o, n, f, x, a, a7, a8, a9, a10, a11); }
 
 static bool s_fovHooked = false;
 static bool NeedFov() {

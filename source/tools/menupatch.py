@@ -29,6 +29,8 @@ FOV = ['Game Default (69)'] + [str(v) for v in range(60, 121, 5)]
 FPS = ['Off', '30', '40', '45', '50', '60', '72', '75', '90', '100', '120', '144', '165', '180', '240']
 ROWS_VIDEO = [
     ('fov',        'Field of View',            FOV),
+    ('drawdist',   'Draw Distance',            ['Game Default', 'Far', 'Very Far', 'Maximum']),
+    ('detail',     'Level of Detail',          ['Game Default', 'High', 'Very High', 'Maximum']),
     ('fpscap',     'Frame Rate Limit',         FPS),
     ('sharpen',    'Sharpening',               ['Off'] + [str(v) for v in range(10, 101, 10)]),
     ('vignette',   'Vignette',                 ['Off', 'On']),
@@ -41,6 +43,7 @@ ROWS_VIDEO = [
     ('vulkan',     'Graphics API (Restart)',   ['DirectX 11', 'Vulkan']),
 ]
 ROWS_GAMEPLAY = [
+    ('prompts',    'Button Prompts',           ['Automatic', 'Xbox', 'PlayStation', 'Nintendo']),
     ('input',      'Input Device',             ['Both at Once', 'Last Used', 'Controller Only', 'Keyboard and Mouse Only']),
     ('deadzone',   'Extra Stick Deadzone',     pct(5, 40, 5)),
     ('runbg',      'Keep Running in Background', ['Off', 'On']),

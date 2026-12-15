@@ -22,7 +22,7 @@ static BOOL CALLBACK LoadSystemXInput(PINIT_ONCE, PVOID, PVOID*) {
 }
 static void Sys() { InitOnceExecuteOnce(&s_sysOnce, LoadSystemXInput, nullptr, nullptr); }
 
-struct Slot { SDL_GameController* gc; SDL_Joystick* js; SDL_JoystickID id; int kind; char name[80]; XPad pad; LONG vibSent; DWORD vibAt; };
+struct Slot { SDL_GameController* gc; SDL_Joystick* js; SDL_JoystickID id; int kind; bool steamVirtual; DWORD connectedAt; char name[80]; XPad pad; LONG vibSent; DWORD vibAt; };
 static const int kMax = 8; static Slot s_slot[kMax]; static CRITICAL_SECTION s_cs;
 static XPad s_merged; static DWORD s_mergedPacket = 1; static bool s_any = false; static int s_last = -1;
 static XVib s_vib; static LONG s_vibSeq = 0;
@@ -46,6 +46,16 @@ static int KindOf(SDL_GameController* gc) {
     default: return kPadOther;
     }
 }
+// The button pictures follow the controller: the one just plugged in, the one last used, and when one is unplugged the
+// newest of those still connected. Steam's virtual gamepad (Steam Input showing another controller as an Xbox pad) only
+// counts when it is the only controller, so a PlayStation or Nintendo controller behind it keeps its own pictures.
+static void RumbleOff(Slot& s);
+static bool RealPadPresent() { for (int i = 0; i < kMax; i++) if (s_slot[i].js && !s_slot[i].steamVirtual) return true; return false; }
+static void ShowKindOf(int i, const char* why) {
+    if (i < 0 || !s_slot[i].js) return;
+    if (s_slot[i].steamVirtual && RealPadPresent()) return;
+    if (g_padKind != s_slot[i].kind) { InterlockedExchange(&g_padKind, s_slot[i].kind); Log("Controllers: %s pictures (%s %s)", KindName(s_slot[i].kind), s_slot[i].name, why); }
+}
 static void Open(int index) {
     int s = 0; while (s < kMax && s_slot[s].js) s++;
     if (s == kMax) { Log("Controller ignored: %d are connected already (%s)", kMax, SDL_JoystickNameForIndex(index)); return; }
@@ -58,15 +68,23 @@ static void Open(int index) {
     for (int i = 0; i < kMax; i++) if (s_slot[i].js && s_slot[i].id == SDL_JoystickInstanceID(js)) { if (gc) SDL_GameControllerClose(gc); else SDL_JoystickClose(js); return; }
     Slot n; memset(&n, 0, sizeof n); n.gc = gc; n.js = js; n.id = SDL_JoystickInstanceID(js); n.kind = gc ? KindOf(gc) : kPadOther;
     const char* nm = gc ? SDL_GameControllerName(gc) : SDL_JoystickName(js); strncpy(n.name, nm ? nm : "Controller", sizeof n.name - 1);
+    n.steamVirtual = SDL_JoystickGetVendor(js) == 0x28DE || strstr(n.name, "Steam Virtual") != nullptr; n.connectedAt = GetTickCount();
     if (gc) SDL_GameControllerSetPlayerIndex(gc, 0);
     EnterCriticalSection(&s_cs); s_slot[s] = n; LeaveCriticalSection(&s_cs);
-    Log("Controller connected: %s (%s%s)", n.name, KindName(n.kind), gc ? "" : ", no button map: guessed layout");
+    Log("Controller connected: %s (%s%s%s)", n.name, KindName(n.kind), gc ? "" : ", no button map: guessed layout", n.steamVirtual ? ", Steam's virtual pad" : "");
+    if (!n.steamVirtual || !RealPadPresent()) { if (s_last >= 0 && s_last != s && s_slot[s_last].js) RumbleOff(s_slot[s_last]); s_last = s; }
+    ShowKindOf(s, "plugged in");
 }
 static void Close(SDL_JoystickID id) {
     for (int i = 0; i < kMax; i++) if (s_slot[i].js && s_slot[i].id == id) {
         Slot old = s_slot[i]; if (s_last == i) s_last = -1; EnterCriticalSection(&s_cs); memset(&s_slot[i], 0, sizeof s_slot[i]); LeaveCriticalSection(&s_cs);
         if (old.gc) SDL_GameControllerClose(old.gc); else SDL_JoystickClose(old.js);
         Log("Controller disconnected: %s", old.name);
+        int best = -1; for (int k = 0; k < kMax; k++) if (s_slot[k].js && (!s_slot[k].steamVirtual || !RealPadPresent()) && (best < 0 || s_slot[k].connectedAt > s_slot[best].connectedAt)) best = k;
+        if (s_last < 0) s_last = best;
+        int show = s_last >= 0 ? s_last : best;
+        if (show >= 0) ShowKindOf(show, "still connected");
+        else if (g_padKind != kPadXbox) { InterlockedExchange(&g_padKind, kPadXbox); Log("Controllers: none left, Xbox pictures"); }
     }
 }
 static void RumbleOff(Slot& s) { if (s.gc) SDL_GameControllerRumble(s.gc, 0, 0, 0); else SDL_JoystickRumble(s.js, 0, 0, 0); }
@@ -99,6 +117,25 @@ static bool Active(const XPad& a, const XPad& b) {
     auto big = [](int v) { return v > 20000 || v < -20000; };
     return (big(b.lx) && !big(a.lx)) || (big(b.ly) && !big(a.ly)) || (big(b.rx) && !big(a.rx)) || (big(b.ry) && !big(a.ry)) || (b.lt > 128 && a.lt <= 128) || (b.rt > 128 && a.rt <= 128);
 }
+#ifdef SOR_DEV
+// Developer test: "vjoy ps5|ps4|switch|xbox|off" plugs a virtual controller into SDL (SDL's own virtual joystick driver,
+// with a real controller's USB ids, so SDL names its type the same way), or unplugs them all.
+static volatile LONG s_vjoyReq = 0;
+void DevVirtualJoystick(const char* what) {
+    LONG r = !what ? 0 : !_stricmp(what, "ps5") ? 1 : !_stricmp(what, "ps4") ? 2 : !_stricmp(what, "switch") ? 3 : !_stricmp(what, "xbox") ? 4 : !_stricmp(what, "off") ? 5 : 0;
+    if (!r) { Log("dev: vjoy ps5|ps4|switch|xbox|off"); return; } InterlockedExchange(&s_vjoyReq, r);
+}
+static void VirtualJoystickJob() {
+    LONG r = InterlockedExchange(&s_vjoyReq, 0); if (!r) return;
+    if (r == 5) { int n = 0; for (int i = SDL_NumJoysticks() - 1; i >= 0; i--) if (SDL_JoystickIsVirtual(i) && SDL_JoystickDetachVirtual(i) == 0) n++; Log("dev: %d virtual controller(s) unplugged", n); return; }
+    static const struct { Uint16 vid, pid; const char* name; } ids[] = { { 0x054C, 0x0CE6, "DualSense (virtual)" }, { 0x054C, 0x09CC, "DualShock 4 (virtual)" },
+        { 0x057E, 0x2009, "Switch Pro Controller (virtual)" }, { 0x045E, 0x0B12, "Xbox Series Controller (virtual)" } };
+    SDL_VirtualJoystickDesc d; SDL_zero(d); d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION; d.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+    d.naxes = SDL_CONTROLLER_AXIS_MAX; d.nbuttons = SDL_CONTROLLER_BUTTON_DPAD_RIGHT + 1; d.vendor_id = ids[r - 1].vid; d.product_id = ids[r - 1].pid; d.name = ids[r - 1].name;
+    int idx = SDL_JoystickAttachVirtualEx(&d);
+    Log("dev: virtual controller %s %s", ids[r - 1].name, idx >= 0 ? "plugged in" : SDL_GetError());
+}
+#endif
 static DWORD WINAPI PadThread(void*) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
@@ -114,6 +151,9 @@ static DWORD WINAPI PadThread(void*) {
     SDL_Event e; while (SDL_PollEvent(&e)) if (e.type == SDL_JOYDEVICEADDED) Open(e.jdevice.which);
     InterlockedExchange(&s_state, 1);
     for (;;) {
+#ifdef SOR_DEV
+        VirtualJoystickJob();
+#endif
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_JOYDEVICEADDED) Open(e.jdevice.which);
             else if (e.type == SDL_JOYDEVICEREMOVED) Close(e.jdevice.which);
@@ -123,8 +163,8 @@ static DWORD WINAPI PadThread(void*) {
             Slot& s = s_slot[i]; if (!s.js) continue;
             XPad p; Read(s, p); any = true;
             if (memcmp(&p, &s.pad, sizeof p)) {
-                if (Active(s.pad, p)) { InputSawPad(); if (s_last != i) { if (s_last >= 0 && s_slot[s_last].js) RumbleOff(s_slot[s_last]); s_last = i; s.vibSent = s_vibSeq - 1; }
-                    if (g_padKind != s.kind) InterlockedExchange(&g_padKind, s.kind); }
+                if (Active(s.pad, p)) { InputSawPad(); if (s_last != i && (!s.steamVirtual || !RealPadPresent())) { if (s_last >= 0 && s_slot[s_last].js) RumbleOff(s_slot[s_last]); s_last = i; s.vibSent = s_vibSeq - 1; }
+                    ShowKindOf(i, "in use"); }
                 s.pad = p;
             }
             all.b |= p.b; if (p.lt > all.lt) all.lt = p.lt; if (p.rt > all.rt) all.rt = p.rt;
@@ -184,7 +224,7 @@ static void Chord(const XPad& p) {   // Back + Start together opens / closes the
     if ((p.b & both) == both && (prev & both) != both) OverlayToggle();
     prev = p.b;
 }
-extern "C" DWORD WINAPI XInputGetState(DWORD i, XState* s) {
+static DWORD WINAPI GameGetState(DWORD i, XState* s) {
     DWORD e; Sys();
     if (FromMod(__builtin_return_address(0))) return o_Get ? o_Get(i, s) : ERROR_DEVICE_NOT_CONNECTED;   // the controller library itself (old Windows without xinput1_4)
     if (i < 4) InterlockedIncrement(&s_gameCalls[i]);
@@ -201,6 +241,28 @@ extern "C" DWORD WINAPI XInputGetState(DWORD i, XState* s) {
     s_wasBlocked = block;
     return e;
 }
+extern "C" DWORD WINAPI XInputGetState(DWORD i, XState* s) { return GameGetState(i, s); }
+// The Steam overlay (GameOverlayRenderer64.dll) patches the start of this DLL's XInputGetState and from then on answers
+// the game itself: nothing the mod does with controllers (the controller library, deadzone, Back + Start, input mode)
+// reached the game. So the game's own import of XInputGetState is pointed straight at the mod, past the overlay.
+void PadsTakeGameCalls() {
+    static bool done = false; if (done || !g_exe) return;
+    auto* b = (uint8_t*)g_exe; auto* nt = (IMAGE_NT_HEADERS*)(b + ((IMAGE_DOS_HEADER*)b)->e_lfanew);
+    const IMAGE_DATA_DIRECTORY& dd = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT]; if (!dd.VirtualAddress) return;
+    for (auto* d = (IMAGE_IMPORT_DESCRIPTOR*)(b + dd.VirtualAddress); d->Name; d++) {
+        if (_stricmp((const char*)(b + d->Name), "xinput9_1_0.dll")) continue;
+        for (auto* t = (IMAGE_THUNK_DATA*)(b + d->FirstThunk); t->u1.Function; t++) {
+            if ((void*)t->u1.Function != (void*)XInputGetState && (void*)t->u1.Function != (void*)GameGetState) continue;
+            done = true; if ((void*)t->u1.Function == (void*)GameGetState) return;
+            uint8_t first = *(uint8_t*)XInputGetState; DWORD old;
+            if (VirtualProtect(&t->u1.Function, sizeof(void*), PAGE_READWRITE, &old)) {
+                t->u1.Function = (ULONGLONG)(void*)GameGetState; VirtualProtect(&t->u1.Function, sizeof(void*), old, &old);
+                Log("Controllers: the game's controller reads go straight to the mod%s", first == 0xE9 || first == 0xFF ? " (past the Steam overlay's hook)" : "");
+            }
+            return;
+        }
+    }
+}
 extern "C" DWORD WINAPI XInputSetState(DWORD i, XVib* v) {
     Sys();
     if (!Sdl()) return o_Set ? o_Set(i, v) : ERROR_DEVICE_NOT_CONNECTED;
@@ -210,8 +272,12 @@ extern "C" DWORD WINAPI XInputSetState(DWORD i, XVib* v) {
 }
 extern "C" DWORD WINAPI XInputGetCapabilities(DWORD i, DWORD fl, XCaps* c) {
     Sys();
-    if (!Sdl()) return o_Cap ? o_Cap(i, fl, c) : ERROR_DEVICE_NOT_CONNECTED;
-    if (i != 0 || !c || !s_any) return ERROR_DEVICE_NOT_CONNECTED;
+    bool virt = false;
+#ifdef SOR_DEV
+    virt = i == 0 && c && s_vconnected;          // the developer build's virtual controller
+#endif
+    if (!Sdl() && !virt) return o_Cap ? o_Cap(i, fl, c) : ERROR_DEVICE_NOT_CONNECTED;
+    if (i != 0 || !c || !(s_any || virt)) return ERROR_DEVICE_NOT_CONNECTED;
     memset(c, 0, sizeof *c); c->type = 1; c->sub = 1; c->pad.b = 0xF3FF; c->pad.lt = c->pad.rt = 255; c->pad.lx = c->pad.ly = c->pad.rx = c->pad.ry = 0x7FFF; c->vib.low = c->vib.high = 0xFFFF; return ERROR_SUCCESS;
 }
 extern "C" DWORD WINAPI XInputGetDSoundAudioDeviceGuids(DWORD, GUID* a, GUID* b) { if (a) memset(a, 0, sizeof *a); if (b) memset(b, 0, sizeof *b); return ERROR_DEVICE_NOT_CONNECTED; }

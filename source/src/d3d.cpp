@@ -206,6 +206,9 @@ static void CaptureFrameBoundary() {
             if (SUCCEEDED(s_ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
                 UINT rows = d.Height; DXGI_FORMAT fm = d.Format; if ((fm >= 70 && fm <= 84) || (fm >= 94 && fm <= 99)) rows = (d.Height + 3) / 4;   // block formats
                 uint32_t hdr[4] = { d.Width, d.Height, (uint32_t)d.Format, m.RowPitch }; fwrite(hdr, 4, 4, f); fwrite(m.pData, m.RowPitch, rows, f); wrote++;
+                if (fm == 98 || fm == 99) { uint64_t h = 1469598103934665603ull; uint32_t rb = (d.Width + 3) / 4 * 16;
+                    for (UINT r = 0; r < rows; r++) { const uint8_t* q = (const uint8_t*)m.pData + (size_t)r * m.RowPitch; for (uint32_t k = 0; k < rb; k++) { h ^= q[k]; h *= 1099511628211ull; } }
+                    Log("dev:   texture %d: %ux%u BC7, %u mips, usage %d, hash %016llx", wrote - 1, d.Width, d.Height, d.MipLevels, (int)d.Usage, (unsigned long long)h); }
                 s_ctx->Unmap(st, 0); }
             st->Release(); }
         t->Release(); }
@@ -246,10 +249,22 @@ void D3DSettingsChanged() {
 }
 
 static void* VT(void* obj, int i) { return (*(void***)obj)[i]; }
+// Textures: the Xbox button pictures are recognised as they are made (prompts.cpp).
+bool PromptsBeforeCreate(const D3D11_TEXTURE2D_DESC*, const D3D11_SUBRESOURCE_DATA*, D3D11_TEXTURE2D_DESC*, int*);
+void PromptsAfterCreate(ID3D11Texture2D*, const D3D11_TEXTURE2D_DESC*, const D3D11_SUBRESOURCE_DATA*, int);
+void PromptsFrame(ID3D11DeviceContext*);
+typedef HRESULT (STDMETHODCALLTYPE *CreateTex2D_t)(ID3D11Device*, const D3D11_TEXTURE2D_DESC*, const D3D11_SUBRESOURCE_DATA*, ID3D11Texture2D**);
+static CreateTex2D_t o_CreateTex2D;
+static HRESULT STDMETHODCALLTYPE Hook_CreateTex2D(ID3D11Device* d, const D3D11_TEXTURE2D_DESC* desc, const D3D11_SUBRESOURCE_DATA* init, ID3D11Texture2D** out) {
+    D3D11_TEXTURE2D_DESC nd; int art;
+    if (out && PromptsBeforeCreate(desc, init, &nd, &art)) { HRESULT h = o_CreateTex2D(d, &nd, init, out); if (SUCCEEDED(h)) PromptsAfterCreate(*out, &nd, init, art); return h; }
+    return o_CreateTex2D(d, desc, init, out);
+}
 static void HookDevice(ID3D11Device* d, ID3D11DeviceContext* c) {
     static bool done = false; if (done) return; done = true;
     if (HMODULE m = LoadLibraryA("d3dcompiler_47.dll")) { p_Reflect = (decltype(p_Reflect))GetProcAddress(m, "D3DReflect"); p_Compile = (decltype(p_Compile))GetProcAddress(m, "D3DCompile"); }
     if (!p_Reflect) Log("d3dcompiler_47.dll is missing: the extra post-processing switches are unavailable");
+    Hook(VT(d, 5), (void*)Hook_CreateTex2D, (void**)&o_CreateTex2D, "CreateTexture2D");
     Hook(VT(d, 15), (void*)Hook_CreatePS, (void**)&o_CreatePS, "CreatePixelShader");
     Hook(VT(d, 18), (void*)Hook_CreateCS, (void**)&o_CreateCS, "CreateComputeShader");
     Hook(VT(d, 27), (void*)Hook_CreateDeferred, (void**)&o_CreateDeferred, "CreateDeferredContext");
@@ -430,6 +445,7 @@ static void OnPresent(IDXGISwapChain* sw) {
         VulkanFirstFrame();
     }
     CaptureFrameBoundary();
+    PromptsFrame(s_ctx);
     ID3D11Texture2D* bb = nullptr; if (FAILED(sw->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb)) || !bb) return;
     D3D11_TEXTURE2D_DESC bd; bb->GetDesc(&bd);
     if (!s_rtv || bd.Width != s_bbW || bd.Height != s_bbH || bd.Format != s_bbFmt) { ReleaseTargets(); s_bbW = bd.Width; s_bbH = bd.Height; s_bbFmt = bd.Format; s_dev->CreateRenderTargetView(bb, nullptr, &s_rtv); }

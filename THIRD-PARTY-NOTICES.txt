@@ -198,3 +198,12 @@ freely, subject to the following restrictions:
   be misrepresented as being the original software.
 
 – This notice may not be removed or altered from any source distribution.
+
+
+-------------------------------------------------------------------------------
+Anton typeface  https://fonts.google.com/specimen/Anton
+The PlayStation and Nintendo button pictures built into xinput9_1_0.dll were drawn with the Anton typeface
+(source/tools/prompts.py). No font file is included. Anton is licensed under the SIL Open Font License 1.1:
+https://openfontlicense.org
+-------------------------------------------------------------------------------
+                  Copyright 2020 The Anton Project Authors

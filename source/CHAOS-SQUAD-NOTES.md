@@ -1,8 +1,8 @@
 # Chaos Squad on PC: research notes
 
-Status: **co-op in the host's world works (experimental, mod 1.1); Chaos Squad matches are not playable yet.** These
-notes record what is known, so the work can carry on. The newest findings are at the end, under "Hosting and joining
-(1.1)".
+Status: **co-op in the host's world works (experimental, mod 1.1; a friend who falls behind is brought to the host
+since 1.3); Chaos Squad matches are not playable yet.** These notes record what is known, so the work can carry on. The
+newest findings are at the end, under "Story co-op (1.3)" and "Chaos Squad content in the PC build (1.3)".
 
 All addresses are RVAs in the decrypted image of the 2018 Steam `Sunset.exe` (link stamp 1544120614, image base
 0x140000000). The file on disk is encrypted; `DEV=1 ./build.sh` makes the developer build, which writes the decrypted
@@ -138,3 +138,80 @@ tags), movement and enemies are shared. Found so far:
 internet play without a VPN (fixed host ports for forwarding/UPnP, and the UDP punch-through compares the packet's
 address with the one announced over TCP, which differs behind NAT); split screen (`SessionLan` takes up to 4 local
 users, `+0x5778`).
+
+
+## Story co-op (1.3)
+
+Tested with two copies on one PC (host continuing a story save in the first mission, guest joining by LAN search): the
+guest loads the host's world and mission state, both see each other and the same objective. When the host dies, the
+checkpoint restart puts the guest back at the checkpoint too. When the host moves on and the guest stays behind,
+nothing brings the guest along: that is what the mod adds (`src/coop.cpp`).
+
+**Hero warp.** Every hero has a `HeroWarpProcessor` component (vtable 0x24ab048, 0x48 bytes; set-up 0x4af860, which
+subscribes to the warp request message type at 0x452e268, destructor 0x4af950). Fast travel and story scripts send it a
+warp request (message constructor 0x1a45f20: destination matrix at +0xc8, target handle +0x15c, flag bytes
++0x164..0x169, mode +0x160). Its handler 0x4b07c0 checks whether the hero is owned by this PC (component vtable +0x30,
+which is 0x17f0d80 on the actor) and either warps it (0x4afb30) or forwards the request to the owner over the network.
+`0x4afb30(component, matrix, flags, lookAtActor or null, extra)` does the warp; flag 0x80 adds `HeroWarpFadeout` (type
+data 0x3b40b50), the loading screen that waits for the world around the destination.
+
+A component's +8 is its actor; an actor's +0 points to its world matrix (position at +0x30); `0x1ce1c0(actor)` returns
+the position. The mod hooks the set-up and destructor to keep a list of these components, tells this PC's hero from the
+others with 0x17f0d80, and warps this PC's hero two metres beside the host's (the oldest other hero). Tested: "Go to the
+host" from 34 m away, and the automatic follow (with the distance lowered for the test).
+
+Not tested yet: what the guest sees while the host watches a cutscene, and a host who fast travels.
+
+
+## Chaos Squad content in the PC build (1.3)
+
+The PC data still has all of it, as overlay zones of the one city level (`levels/sunset_city/sunset_city.level`): every
+`overlay/RiotMission/RS_A1..A4_*` mission (Defend Gumbo, Destroy Blimp, Night Defense, Signal Jammers, Trolley Ride,
+Hold Bridge, Fizzco HQ, Wrecking Balls...), the DLC ones (`CS_DLC1_*`, `CS_DLC2_*`), the riot enemy sets
+(`debug/Unreferenced_Zones/RS_AI_*`), `overlay/CustomOverlay/RS_GLOBAL/RS_GLOBAL.zone` and
+`RS_A5_GLOBAL.zone`, and `aud_mus_global_chaos_squad.zone`. So no separate Chaos Squad world is needed: the riot mode
+is the city plus these overlays, with `GameManagerRiotSquad` (a component, actor
+`actors/GameManagerRiotSquad/GameManagerRiotSquad.actor`) probably placed by RS_GLOBAL.
+
+Overlay groups (developer build: `coop zones` lists them, `coop gs` shows the wanted and active ones): the world object
+(0x4203580) has 269 groups at +0x182a8 (0x20 bytes each, name hash at +0, count +0x182b0; +8 overlay indices, +0x10 a
+flag per overlay, +0x18 count). RS_GLOBAL and the Chaos Squad music are group 209. The active groups are a 1024-bit
+set at world +0x182bc (word (0x3ff - group) / 32, bit group % 32); every update 0x1260fc0 copies the wanted set from
+the game state object (0x12a3230(), the set at +0x450, same layout) and loads (0x125fa00), refreshes (0x12634a0) or
+unloads (0x1261820) groups to match.
+
+**The game state object** (0x12a3230()) holds four bit sets: +0x50 and +0x250 (4096 bits each: game flags; the world
+keeps loaded-zone flags with bit 0xfff - zone), +0x450 (1024 bits: wanted overlay groups) and +0x578 (1024 bits). It is
+changed only by messages: 0x12a46a0(state, type, uint16 list, count) sends one, and the handler 0x12a3650 applies it
+(type 0/1 set/clear +0x50, 2/3 clear/set +0x250, 4/5 set/clear +0x450, 6/7 set/clear +0x578, 8 clear all). Writing a bit
+by hand does nothing lasting. The wrappers: 0x12a4000(state, group) switches a group on, 0x12a5140 off; the world does it
+by name hash with 0x12609c0 (on) and 0x1260a30 (off). Loading a save sends "clear all", then one "group on" per saved
+group, then the saved game flags.
+
+**The game mode** is `[0x12a70f0() + 0x260]` (getter 0x12aa140, read in 140 places; 77 of them check for 1): 0 is the
+story, 1 is Chaos Squad.
+
+**The overlay rule manager** (global 0x365b488) decides the groups that depend on the game: a list at +0x10 (count
++0x18) of 0x18-byte rules: +0 a condition object (vtable +0x58 evaluates it), +8 the group's name hash, +0xc an id, +0x10
+state (0 off, 1 on, 2 switched off, 3 waiting for its zones), +0x14 the last result (3 = true). 0x12d9a80(manager,
+rule) evaluates one rule and switches its group on or off; a condition calls it through 0x12d9410 when its value
+changes, and 0x12d9b50 / 0x12d9c10 handle the "zones loaded / unloaded" events. There are 21 rules; rule 8 is group 209
+(RS_GLOBAL) with the condition vtable 0x24ca720, and rule 19 is group 236 (RS_A5_GLOBAL, vtable 0x271d9d0).
+
+**Result (tested with a 100% save):** switching group 209 on by itself is undone at once (rule 8's condition is
+false in the story, so the manager switches it off again). Setting the game mode to 1 and then evaluating every rule
+again (`coop mode 1`, `coop recheck` in the developer build) makes rule 8 true, and the world loads RS_GLOBAL and the
+Chaos Squad music zone: group 209 is wanted and active, and stays on. The pause menu does not change. Next steps: check
+that `GameManagerRiotSquad` is created (its component type is registered by 0x55b3a0, type data 0x3c46d40), open the
+Chaos Squad menu (`PopupRiotSquadMenuUI`, see above), and start a riot mission through its rule. Because the game state
+changes are network messages, guests in the host's session should load the same groups.
+
+Other findings:
+- `-riotsquad` / `-riot_squad` only set 0x3c45d0c, which only `ModeDebugFrontend` reads, and that mode's code is
+  partly compiled out (it writes through a null pointer), so it cannot be used.
+- A `-riot_server -render -dedicated_server_display` copy idles on a black screen with an offline local session (GameNet
+  state 9, no world): it waits for Thunderhead to give it a session.
+- The game's modes: ModeBoot, ModeLobby, ModeLoading, ModeGameplay, ModeFullscreenMovie, ModeControl and the unused
+  ModeDebugFrontend.
+- GameNet state 9 writes room properties every update (0x552cf0): 0 = 0, 1 = a byte of 0x12a3230() +0x4e0, 2 = the game
+  mode (0x12aa140, [0x12a70f0() + 0x260]), 3 = players (minus one on a dedicated server), 4, 7 = dedicated.
