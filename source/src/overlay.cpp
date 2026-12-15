@@ -31,6 +31,12 @@ static void Push(UINT m, WPARAM w, LPARAM l) { AcquireSRWLockExclusive(&s_qLock)
 LRESULT OverlayWndProc(HWND h, UINT m, WPARAM w, LPARAM l, bool* eaten) {
     *eaten = false;
     bool down = m == WM_KEYDOWN || m == WM_SYSKEYDOWN, up = m == WM_KEYUP || m == WM_SYSKEYUP;
+    extern bool SplitJoinOpen(); extern bool SplitJoinKey(UINT);
+    if (SplitJoinOpen() && !OverlayOpen()) {          // split screen's join screen: ENTER joins with the keyboard, ESC leaves, SPACE starts
+        if (down && !(l & 0x40000000)) SplitJoinKey((UINT)w);
+        if (down || up || m == WM_CHAR || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST && m != WM_LBUTTONUP && m != WM_RBUTTONUP)) { *eaten = !up; return 0; }
+        return 0;
+    }
     if ((down || up) && (int)w == cfg.menuKey) { if (down && !(l & 0x40000000)) OverlayToggle(); *eaten = true; return 0; }
     if ((down || up) && cfg.screenshotKey && (int)w == cfg.screenshotKey) { if (down && !(l & 0x40000000)) RequestScreenshot(); *eaten = true; return 0; }
 #ifdef SOR_DEV
@@ -252,6 +258,16 @@ static void PageMultiplayer() {
     ImGui::TextColored(o.phase == 0 ? kDim : kGood, "%s", phases[o.phase < 5 ? o.phase : 0]);
     if (o.phase == 1 || o.phase == 4) { ImGui::SameLine(); ImGui::TextColored(kDim, "  %d player(s) in the game", o.members); }
     if (*OnlineStatus()) ImGui::TextColored(kDim, "%s", OnlineStatus());
+    Section("Your name");
+    {
+        extern bool SplitGuest();
+        ImGui::BeginDisabled(SplitGuest());
+        ImGui::SetNextItemWidth(360 * s_scale);
+        if (ImGui::InputTextWithHint("##name", "your Steam name", cfg.playerName, sizeof cfg.playerName)) { s_dirty = true; extern void NameChanged(); NameChanged(); }
+        ImGui::EndDisabled();
+        ImGui::SameLine(); Note(SplitGuest() ? "Split screen: player 1 names this player (F10 in player 1's game)." :
+            "What other players see over your character and in the list of games, in every kind of multiplayer. Empty: your Steam name. Takes effect from the next game you host or join.");
+    }
     if (o.phase == 0) {
         Section("How players connect");
         static const char* modes[] = { "Internet (your game is the server; P2P when your router won't open the port)", "P2P (through both routers, or a relay)", "Your own network only (LAN)" };
@@ -262,11 +278,16 @@ static void PageMultiplayer() {
              "Only players on this network (or on a VPN such as Tailscale, ZeroTier or Radmin VPN, which also still works with the other two).");
         if (cfg.netMode <= 1) Toggle("Show my game on the world list", &cfg.mpPublic, "Anyone can see and join it. Off: friends join with your invite code.");
         Section("Host a game");
+        static const char* types[] = { "Story co-op: up to 4 players", "Free roam and Chaos Squad: up to 8 players" };
+        ImGui::SetNextItemWidth(560 * s_scale);
+        if (ImGui::Combo("##type", &cfg.gameType, types, 2)) s_dirty = true;
+        Note(cfg.gameType == 0 ? "You play your story with every cutscene; up to 3 friends tag along." :
+             "Up to 7 friends in your world for free roam (and Chaos Squad once it works). Story missions don't start in this kind of game: they are for up to 4 players.");
         ImGui::BeginDisabled(o.inWorld);
         if (ImGui::Button("Host a game", ImVec2(260 * s_scale, 0))) OnlineHost();
         ImGui::EndDisabled();
         ImGui::SameLine();
-        Note(o.inWorld ? "Hosting starts from the title screen: quit to the title screen first." : "Then press Continue Game or Load Game. Up to 4 players: you and 3 friends. Friends can join while you play.");
+        Note(o.inWorld ? "Hosting starts from the title screen: quit to the title screen first." : "Then press Continue Game or Load Game. Friends can join while you play.");
         Section("Join a game");
         WorldListItem g[40]; int n = OnlineList(g, 40);
         if (cfg.netMode <= 1) { if (ImGui::Button("Refresh the world list")) OnlineRefreshList(); ImGui::SameLine(); }
@@ -276,7 +297,7 @@ static void PageMultiplayer() {
             ImGui::PushID(i);
             if (ImGui::Button("Join", ImVec2(110 * s_scale, 0))) OnlineJoinListed(g[i]);
             ImGui::SameLine(); ImGui::Text("%s", g[i].name); ImGui::SameLine();
-            ImGui::TextColored(kDim, "%s  %d of 4 players  %s%s", g[i].lan ? "your network" : "internet", g[i].players, g[i].inWorld ? "playing" : "at the title screen",
+            ImGui::TextColored(kDim, "%s  %d of %d players  %s%s", g[i].lan ? "your network" : "internet", g[i].players, g[i].maxPlayers == 8 ? 8 : 4, g[i].inWorld ? (g[i].maxPlayers == 8 ? "free roam" : "story") : "at the title screen",
                                strcmp(g[i].version, SOR_VERSION) ? "  (a different mod version)" : "");
             ImGui::PopID();
         }
@@ -304,27 +325,27 @@ static void PageMultiplayer() {
     }
     Section("Split screen (one PC)");
     {
-        extern bool SplitGuest(); extern int SplitPlayers(); extern int SplitRunning(); extern bool SplitStart(int, int, bool); extern void SplitStop(); extern int PadCount();
+        extern bool SplitGuest(); extern int SplitPlayers(); extern int SplitRunning(); extern void SplitStop(); extern void SplitJoinShow();
         if (SplitGuest()) Note("This copy of the game is another player's: split screen is run from player 1's game.");
         else if (SplitPlayers()) {
             ImGui::TextColored(kGood, "Split screen on: %d players (%d other game(s) running)", SplitPlayers(), SplitRunning());
             if (ImGui::Button("End split screen", ImVec2(260 * s_scale, 0))) SplitStop();
-            ImGui::SameLine(); Note("Closes the other players' games.");
+            ImGui::SameLine(); Note("Closes the other players' games and gives you the whole screen back.");
         } else {
-            static int players = 2, layout = 0; static bool kbm = true;
-            ImGui::SetNextItemWidth(160 * s_scale); ImGui::SliderInt("Players##split", &players, 2, 4);
-            if (players == 2) { ImGui::SameLine(); ImGui::SetNextItemWidth(220 * s_scale); static const char* lay[] = { "One above the other", "Side by side (bars above and below)" }; ImGui::Combo("##layout", &layout, lay, 2); }
-            ImGui::Checkbox("Player 1 uses the keyboard and mouse", &kbm);
-            int need = players - (kbm ? 1 : 0), have = PadCount();
-            ImGui::TextColored(have >= need ? kDim : kBad, "%d controller(s) plugged in, %d needed (players %s use them in the order they were plugged in).", have, need, kbm ? "2 and up" : "1 and up");
             bool locked = o.inWorld && o.phase != 1;      // a single-player game: hosting needs the title screen (a hosted one can add players)
             ImGui::BeginDisabled(locked || o.phase == 4);
-            if (ImGui::Button("Start split screen", ImVec2(260 * s_scale, 0))) SplitStart(players, layout, kbm);
+            if (ImGui::Button("Choose players", ImVec2(260 * s_scale, 0))) { SplitJoinShow(); OverlayToggle(); }
             ImGui::EndDisabled();
             ImGui::SameLine();
             Note(locked ? "Starts from the title screen (or while you host): quit to the title screen first." :
-                 "Each extra player gets a copy of the game in their part of the screen, with their own saves (a copy of yours the first time). "
-                 "They join your game as soon as you press Continue Game or Load Game. Every copy uses memory and graphics power of its own.");
+                 "Also SPLIT SCREEN on the title screen. Each player presses A on their controller, or ENTER for the keyboard and mouse. "
+                 "2 players: one above the other; 3 or 4: quarters. Each extra player gets their own copy of the game and their own saves.");
+            for (int p = 2; p <= 4; p++) {
+                char id[16], hint[16]; snprintf(id, sizeof id, "##sn%d", p); snprintf(hint, sizeof hint, "Player %d", p);
+                ImGui::TextUnformatted(hint); ImGui::SameLine(130 * s_scale); ImGui::SetNextItemWidth(300 * s_scale);
+                if (ImGui::InputTextWithHint(id, hint, cfg.splitName[p], sizeof cfg.splitName[p])) s_dirty = true;
+            }
+            Note("Player 1's name is Your name above.");
         }
     }
     Section("Chaos Squad");
@@ -429,6 +450,43 @@ static void Toast(unsigned w, unsigned h) {
     dl->AddText(p, ImGui::GetColorU32(ImVec4(1, 1, 1, a)), t); ImGui::PopFont();
 }
 
+// Split screen's join screen (player 1's copy), as in Iron Brigade Reborn: each player presses A on their controller,
+// or ENTER for the keyboard and mouse, and takes the next seat.
+static void JoinScreen(float w, float h) {
+    extern int SplitSeats(int*, char (*)[80]); extern const char* SplitJoinNote(); extern const char* SplitNameOf(int);
+    int kind[5] = {}; char dev[5][80] = {}; int n = SplitSeats(kind, dev);
+    ImDrawList* dl = ImGui::GetForegroundDrawList(); float u = h / 1080.f; if (u < .5f) u = .5f;
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(12, 6, 20, 238));
+    const ImU32 kT = IM_COL32(245, 242, 250, 255), kD = IM_COL32(170, 160, 190, 255), kP = IM_COL32(255, 46, 135, 255), kO = IM_COL32(255, 176, 0, 255);
+    auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) {
+        ImVec2 sz = f->CalcTextSizeA(size, FLT_MAX, 0, t); dl->AddText(f, size, ImVec2(x - sz.x * align, y), c, t); };
+    float cx = w * .5f, top = h * .16f;
+    text(s_big, 76 * u, cx, top, kP, "SPLIT SCREEN", .5f);
+    text(s_body, 30 * u, cx, top + 100 * u, kT, "Each player: press A on your controller, or ENTER on the keyboard for the keyboard and mouse.", .5f);
+    float cw = 360 * u, ch = 300 * u, gap = 34 * u, x0 = cx - (4 * cw + 3 * gap) * .5f, y0 = top + 170 * u;
+    for (int p = 1; p <= 4; p++) {
+        ImVec2 a(x0 + (p - 1) * (cw + gap), y0), b(a.x + cw, a.y + ch); bool on = p <= n;
+        dl->AddRectFilled(a, b, on ? IM_COL32(70, 26, 60, 240) : IM_COL32(30, 22, 40, 220), 14 * u);
+        dl->AddRect(a, b, on ? kP : IM_COL32(90, 70, 110, 255), 14 * u, 0, 3 * u);
+        char hd[16]; snprintf(hd, sizeof hd, "PLAYER %d", p); text(s_head, 40 * u, a.x + cw * .5f, a.y + 22 * u, on ? kO : kD, hd, .5f);
+        if (on) {
+            text(s_body, 30 * u, a.x + cw * .5f, a.y + 90 * u, kT, SplitNameOf(p), .5f);
+            text(s_head, 30 * u, a.x + cw * .5f, a.y + 140 * u, kT, kind[p] == 1 ? "Keyboard and mouse" : "Controller", .5f);
+            if (kind[p] == 2) { char nm[48]; snprintf(nm, sizeof nm, "%.40s", dev[p]); text(s_body, 24 * u, a.x + cw * .5f, a.y + 180 * u, kD, nm, .5f); }
+            text(s_body, 24 * u, a.x + cw * .5f, a.y + ch - 50 * u, kD, kind[p] == 1 ? "ESC to leave" : "B to leave", .5f);
+        } else if (p == n + 1) {
+            text(s_head, 32 * u, a.x + cw * .5f, a.y + 115 * u, kT, "Press A", .5f);
+            text(s_body, 26 * u, a.x + cw * .5f, a.y + 160 * u, kD, "or ENTER for the keyboard", .5f);
+        }
+    }
+    float yl = y0 + ch + 50 * u;
+    text(s_body, 28 * u, cx, yl, kT, n >= 3 ? "Three or four players: the screen in quarters" : "Two players: one above the other", .5f);
+    text(s_body, 24 * u, cx, yl + 44 * u, kD, "Player 1 plays on your own save. Players 2 to 4 each get their own copy of the game and their own saves (a copy of yours the first time).", .5f);
+    text(s_body, 24 * u, cx, yl + 78 * u, kD, "Names: F10 > Multiplayer. Cutscenes play full screen on player 1's game.", .5f);
+    if (*SplitJoinNote()) text(s_head, 28 * u, cx, yl + 126 * u, IM_COL32(255, 110, 90, 255), SplitJoinNote(), .5f);
+    text(s_head, 30 * u, cx, h * .86f, kO, n >= 2 ? "START or SPACE: play        A or ENTER: join        B or ESC: leave" : "A or ENTER: join        B or ESC: back", .5f);
+}
+
 void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     if (!s_init) return;
     if (InterlockedExchange(&s_toggle, 0)) InterlockedExchange(&s_open, !s_open);
@@ -437,7 +495,8 @@ void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
         if (open) { ClipCursor(nullptr); }
         else { if (s_dirty) { SaveSettings(); s_dirty = false; } D3DSettingsChanged(); } }
     bool toast = GetTickCount() - s_startTick < 9000 || NoteShown();
-    if (!open && !cfg.showFps && !toast) return;
+    extern bool SplitJoinOpen(); bool join = SplitJoinOpen() && !open;
+    if (!open && !cfg.showFps && !toast && !join) return;
     ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)w, (float)h);
     static LARGE_INTEGER f, last; if (!f.QuadPart) QueryPerformanceFrequency(&f); LARGE_INTEGER now; QueryPerformanceCounter(&now);
     io.DeltaTime = last.QuadPart ? (float)((now.QuadPart - last.QuadPart) / (double)f.QuadPart) : 1 / 60.f; if (io.DeltaTime <= 0 || io.DeltaTime > 1) io.DeltaTime = 1 / 60.f; last = now;
@@ -446,6 +505,7 @@ void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     io.MouseDrawCursor = open;
     ImGui_ImplDX11_NewFrame(); ImGui::NewFrame();
     if (open) Menu(w, h);
+    if (join) JoinScreen((float)w, (float)h);
     s_menuShown = open;
     if (cfg.showFps) FpsCounter(w);
     if (toast && !open) Toast(w, h);

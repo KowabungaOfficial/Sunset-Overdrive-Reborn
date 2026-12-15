@@ -13,9 +13,9 @@ static POINT s_frozen; static bool s_frozenValid;
 // nothing that worked: the menus looked frozen, even after a restart.
 static volatile LONG s_padUsedForMode = 0;
 extern bool PadConnected();
-bool SplitGuest();
+bool SplitNoFocus();
 static bool ControllerOnly() {
-    if (SplitGuest()) return true;               // split screen: player 1's copy has the keyboard and mouse
+    if (SplitNoFocus()) return true;             // split screen: another player's copy has the keyboard and mouse
     if (cfg.inputMode != 2) { if (s_padUsedForMode) InterlockedExchange(&s_padUsedForMode, 0); return false; }
     if (!s_padUsedForMode || !PadConnected()) return false;
     return true;

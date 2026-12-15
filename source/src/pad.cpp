@@ -22,7 +22,7 @@ static BOOL CALLBACK LoadSystemXInput(PINIT_ONCE, PVOID, PVOID*) {
 }
 static void Sys() { InitOnceExecuteOnce(&s_sysOnce, LoadSystemXInput, nullptr, nullptr); }
 
-struct Slot { SDL_GameController* gc; SDL_Joystick* js; SDL_JoystickID id; int kind; bool steamVirtual; DWORD connectedAt; char name[80]; XPad pad; LONG vibSent; DWORD vibAt; };
+struct Slot { SDL_GameController* gc; SDL_Joystick* js; SDL_JoystickID id; int kind; bool steamVirtual; DWORD connectedAt; char name[80]; char key[200]; XPad pad; LONG vibSent; DWORD vibAt; };
 static const int kMax = 8; static Slot s_slot[kMax]; static CRITICAL_SECTION s_cs;
 static XPad s_merged; static DWORD s_mergedPacket = 1; static bool s_any = false; static int s_last = -1;
 static XVib s_vib; static LONG s_vibSeq = 0;
@@ -69,6 +69,11 @@ static void Open(int index) {
     Slot n; memset(&n, 0, sizeof n); n.gc = gc; n.js = js; n.id = SDL_JoystickInstanceID(js); n.kind = gc ? KindOf(gc) : kPadOther;
     const char* nm = gc ? SDL_GameControllerName(gc) : SDL_JoystickName(js); strncpy(n.name, nm ? nm : "Controller", sizeof n.name - 1);
     n.steamVirtual = SDL_JoystickGetVendor(js) == 0x28DE || strstr(n.name, "Steam Virtual") != nullptr; n.connectedAt = GetTickCount();
+    // Which controller this is, the same in every copy of the game (split screen hands it to one player's copy): its
+    // device path, or else its name and how many of that name came before it.
+    { const char* path = SDL_JoystickPath(js);
+      if (path && *path) snprintf(n.key, sizeof n.key, "%s", path);
+      else { int same = 0; for (int i = 0; i < kMax; i++) if (s_slot[i].js && !strcmp(s_slot[i].name, n.name)) same++; snprintf(n.key, sizeof n.key, "%s#%d", n.name, same); } }
     if (gc) SDL_GameControllerSetPlayerIndex(gc, 0);
     EnterCriticalSection(&s_cs); s_slot[s] = n; LeaveCriticalSection(&s_cs);
     Log("Controller connected: %s (%s%s%s)", n.name, KindName(n.kind), gc ? "" : ", no button map: guessed layout", n.steamVirtual ? ", Steam's virtual pad" : "");
@@ -138,8 +143,10 @@ static void VirtualJoystickJob() {
 #endif
 // Split screen: each player's copy reads one controller. Controllers count in the order they were plugged in (Steam's
 // virtual controllers only when there is no real one). -1 every controller, -2 none, else the slot of the n-th.
-extern int g_padOnly;
+extern int g_padOnly; extern char g_padKey[200];
+bool SplitJoinOpen(); void SplitJoinPad(const char* key, const char* name, int kind, WORD pressed);
 static int OnlySlot() {
+    if (*g_padKey) { for (int i = 0; i < kMax; i++) if (s_slot[i].js && !strcmp(s_slot[i].key, g_padKey)) return i; return -3; }   // this player's controller
     if (g_padOnly == -1) return -1; if (g_padOnly < 0) return -3;
     int order[kMax], n = 0; bool real = RealPadPresent();
     for (int i = 0; i < kMax; i++) if (s_slot[i].js && (!s_slot[i].steamVirtual || !real)) order[n++] = i;
@@ -171,8 +178,12 @@ static DWORD WINAPI PadThread(void*) {
         }
         DWORD now = GetTickCount(); XPad all; memset(&all, 0, sizeof all); bool any = false;
         int only = OnlySlot();
+        bool joining = SplitJoinOpen();
         for (int i = 0; i < kMax; i++) {
-            Slot& s = s_slot[i]; if (!s.js || (only != -1 && i != only)) continue;
+            Slot& s = s_slot[i]; if (!s.js) continue;
+            if (joining) { XPad p; Read(s, p); WORD pressed = p.b & ~s.pad.b; s.pad = p;          // split screen's join screen: every controller, to it only
+                if (pressed && (!s.steamVirtual || !RealPadPresent())) SplitJoinPad(s.key, s.name, s.kind, pressed); any = true; continue; }   // still connected, nothing pressed
+            if (only != -1 && i != only) continue;
             XPad p; Read(s, p); any = true;
             if (memcmp(&p, &s.pad, sizeof p)) {
                 if (Active(s.pad, p)) { InputSawPad(); if (s_last != i && (!s.steamVirtual || !RealPadPresent())) { if (s_last >= 0 && s_slot[s_last].js) RumbleOff(s_slot[s_last]); s_last = i; s.vibSent = s_vibSeq - 1; }

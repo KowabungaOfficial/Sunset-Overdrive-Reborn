@@ -298,3 +298,35 @@ the host is in the world. Player 1 becomes a borderless window on its own tile f
 - **Frame time.** The game's frame time (a double at 0x427cea8) equals real time at a 30 fps cap and uncapped.
 - **Depth of field.** Compute shaders write the UAVs `g_DofOutput` / `g_DofNghOutput` (about 2 passes a frame). The mod
   replaces texels that are NaN or infinite in them after each pass (`FixDepthOfFieldGreen`).
+
+## Names, 8 players, the split screen join screen and cutscenes (1.6)
+
+- **Title screen.** `title.gfx` shows its list with `itemsToShow` 5. The game's own EXIT TO DESKTOP
+  (`LOC_QUIT_TO_DESKTOP`, with an OK/Cancel question, then `:titleQuitGame`) was the sixth item once 1.4 added
+  MULTIPLAYER, so it was out of view. `tools/menupatch.py` adds SPLIT SCREEN and sets `itemsToShow` to 7.
+- **Names.** All copies of the PC game share one Steam ID and persona (from the Steam emulator's INI), so the game's
+  own name lookups cannot tell players apart. The mod hooks `SteamInternal_ContextInit` and patches the friends
+  interface (vtable slot 0 `GetPersonaName`, slot 7 `GetFriendPersonaName`) to return the chosen name, and the link
+  carries each player's name (Hello and Member; the world list's `SORGAME2` message and the P2P info have it too).
+- **The name over a friend's hero** is `POIAlly`'s `ally_name.txt` in `HUD/POIs.gfx`. The marker's placeholder text
+  is "BashUrFace"; on PC the game calls `POIAlly.Update(mode, x, y, z, a5, a6, a7, a8, a9)` with `a6` (the name)
+  null, so the placeholder stayed. The game updates each marker with 0x12a0760(marker, data, index): `data+0` is the
+  marker's kind (2 = a friend's hero), `data+0xc` where it points (1.9 m above the hero), `data+0x40` the name it would
+  send (empty on PC). It calls the HUD with 0x1954400(hud, "UpdatePOI", values, 10, ...): values are 0x30 bytes each,
+  kind at +0x18 (5 = number, 6 = string), value at +0x20; values 2 and 3 are the marker's place on screen (0 to 1).
+  The HUD script runs later, so the mod notes, for each friend's marker, its screen place and the player whose hero
+  is there (each player's mod sends its hero's position over the link 4 times a second), and the patched
+  `POIAlly.Update` asks `SOR_ALLY|a5|a6|a8|x|y` through `ExternalInterface.call('localize', ...)` and gets the name.
+- **8 players.** The game's session takes up to 16 members (`cmp [session+0x5a88], 0x10`). The link's host takes 4
+  in a story co-op game and 8 in a free roam and Chaos Squad game. In the 8-player game, 0x1244e00
+  (`MissionState::StartMission(state, def, flag)`) is hooked: a mission that the host's own game starts (not one sent
+  by the network, and not from the Chaos Squad caller in 0x5a5390 to 0x5a54f4) does not start.
+- **Split screen picture.** The game boxes its picture to 16:9 with 0x18912f0(viewport, w, h, centred), called from
+  the resize handler 0x17e3260 (and 0x1890f90 at start). Passing centred = false when the window is not 16:9 makes the
+  picture fill a wide half; the HUD stays in the middle 16:9.
+- **Cutscenes in split screen.** `CinematicPlayerStateAction` Activate 0x453430 and Deactivate 0x453690 take
+  (actor, flags); flag 8 hides the HUD (a real cutscene), and 0x17f0d80(actor) says whether the actor is this PC's.
+  While one runs on player 1's game, its window covers the whole screen, on top.
+- **Join screen.** Like Iron Brigade Reborn's: the mod reads every controller (SDL) while it is open and gives the game
+  a still controller; each controller is known by its device path, passed to its player's copy as `-sor_padkey`, and
+  the keyboard and mouse go to one player's copy (`-sor_seatkbm`), which takes the focus.

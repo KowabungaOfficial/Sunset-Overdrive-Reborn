@@ -47,6 +47,10 @@ static void PatchMovie(uint8_t* e) {
     uint32_t size = *(uint32_t*)(e + 0x18); uint8_t* data = *(uint8_t**)(e + 0x20);
 #ifdef SOR_DEV
     Log("dev: menu file %08x: %u bytes%s", *(uint32_t*)e, size, data && (!memcmp(data, "GFX", 3) || !memcmp(data, "FWS", 3)) ? "" : " (not a movie)");
+    extern volatile LONG g_devDumpMovies;
+    if (g_devDumpMovies && data && size) { char d[MAX_PATH], f[MAX_PATH]; snprintf(d, sizeof d, "%s\\dev_movies", ModDir()); CreateDirectoryA(d, nullptr);
+        snprintf(f, sizeof f, "%s\\%08x.gfx", d, *(uint32_t*)e); HANDLE h = CreateFileA(f, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        if (h != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(h, data, size, &w, nullptr); CloseHandle(h); } }
 #endif
     if (!data || size < 16 || (memcmp(data, "GFX", 3) && memcmp(data, "FWS", 3))) return;
     for (const MenuPatch& p : k_menuPatches) {
@@ -101,6 +105,7 @@ static OpenFile_t o_OpenFile;
 static bool IsOptionsMenu(const char* p) {
     size_t n = strlen(p); if (n >= 16 && !_stricmp(p + n - 16, "uimanageras3.swf")) return true;   // the wheel pictures
     if (n >= 15 && !_stricmp(p + n - 15, "lobby/title.gfx")) return true;                         // the MULTIPLAYER item
+    if (n >= 12 && !_stricmp(p + n - 12, "hud/pois.gfx")) return true;                            // other players' names
     if (n < 11 || _stricmp(p + n - 11, "options.gfx")) return false;
     char low[260]; size_t k = 0; for (; p[k] && k < sizeof low - 1; k++) low[k] = (char)tolower((unsigned char)p[k]); low[k] = 0;
     return strstr(low, "lobby") || strstr(low, "pause");
@@ -222,9 +227,12 @@ static const char* Answer(const char* key) {
         char* b = ring[InterlockedIncrement(&at) & 7]; snprintf(b, 16, "%d", RowGet(id - kMenuRowId0)); return b;
     }
     if (!strcmp(key, "SOR_CLOSED")) { MenuClosed(); return ""; }
+    if (!strncmp(key, "SOR_ALLY|", 9)) { extern const char* AllyName(const char*); return AllyName(key + 9); }
     // The title screen's MULTIPLAYER item (after Continue / New Game / Load Game, the single player ones): its label, and
     // choosing it opens the mod's Multiplayer page (host, the list of games, invite codes).
     if (!strcmp(key, "SOR_TITLE_MULTIPLAYER")) return "MULTIPLAYER";
+    if (!strcmp(key, "SOR_TITLE_SPLITSCREEN")) return "SPLIT SCREEN";
+    if (!strcmp(key, "SOR_OPEN_SPLITSCREEN")) { extern void SplitJoinShow(); SplitJoinShow(); Log("Title screen: Split screen chosen"); return ""; }
     if (!strcmp(key, "SOR_OPEN_MULTIPLAYER")) { extern void OverlayShowPage(int); OverlayShowPage(4); Log("Title screen: Multiplayer chosen"); return ""; }
     if (sscanf(key, "SOR_LIST_%d_%d", &id, &choice) == 2 && id >= kMenuRowId0 && id < kMenuRowId0 + kMenuRows)
         return ListLabel(id - kMenuRowId0, choice);

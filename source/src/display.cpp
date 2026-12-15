@@ -5,6 +5,7 @@
 #include <audiopolicy.h>
 #include <dxgi.h>
 #include <windowsx.h>
+#include <math.h>
 
 static HWND s_hwnd; static WNDPROC o_WndProc; static DWORD s_wndThread;
 static UINT s_bufW, s_bufH; static bool s_swapWindowed = true;
@@ -18,7 +19,7 @@ bool WindowedBufferSize(UINT reqW, UINT reqH, UINT* w, UINT* h);
 // told the window's inside is the picture's size, so its menus and mouse are laid out for the picture; Windows scales
 // the picture to the window, and mouse positions are scaled the same way.
 static bool VirtualClient(int* w, int* h, int* realW = nullptr, int* realH = nullptr);
-extern RECT g_tile; bool SplitGuest();
+extern RECT g_tile; bool SplitGuest(); bool SplitNoFocus(); extern bool g_splitOnTop; int SplitPlayers();
 static RECT MonitorRect(HWND w) {
     if (g_tile.right > g_tile.left && g_tile.bottom > g_tile.top) return g_tile;      // split screen: this player's part of the screen
     struct Ctx { int want, n; RECT r; bool found; } c = { cfg.monitor, 0, {}, false };
@@ -46,9 +47,13 @@ static void Place() {
     if (cfg.windowMode == 1) {
         SetWindowLongPtrW(w, GWL_STYLE, (GetWindowLongPtrW(w, GWL_STYLE) & ~(WS_OVERLAPPEDWINDOW | WS_DLGFRAME)) | WS_POPUP | WS_VISIBLE);
         LONG_PTR ex = GetWindowLongPtrW(w, GWL_EXSTYLE) & ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE | WS_EX_TOPMOST);
-        if (SplitGuest()) ex |= WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+        ex &= ~(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+        if (SplitNoFocus()) ex |= WS_EX_NOACTIVATE;                 // split screen: the keyboard and mouse are another player's
+        if (SplitGuest()) ex |= WS_EX_TOOLWINDOW;                   // (and other players' copies stay out of the taskbar)
+        if (g_splitOnTop) ex |= WS_EX_TOPMOST;                      // player 1's cutscene covers every other player's part
         SetWindowLongPtrW(w, GWL_EXSTYLE, ex);
-        SetWindowPos(w, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW | async | (SplitGuest() ? SWP_NOACTIVATE : 0));
+        HWND after = g_splitOnTop ? HWND_TOPMOST : SplitPlayers() || SplitGuest() ? HWND_NOTOPMOST : HWND_TOP;
+        SetWindowPos(w, after, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW | async | (SplitNoFocus() || g_splitOnTop ? SWP_NOACTIVATE : 0));
     } else if (cfg.windowMode == 2 && s_bufW && s_bufH) {
         // a framed window whose inside is exactly the game's resolution (PCGamingWiki: the window size did not follow it)
         LONG st = (LONG)((GetWindowLongPtrW(w, GWL_STYLE) & ~WS_POPUP) | WS_OVERLAPPEDWINDOW | WS_VISIBLE);
@@ -93,7 +98,7 @@ static LRESULT CALLBACK Hook_WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (eaten) return r;
     switch (m) {
     case WM_SOR_PLACE: Place(); return 0;
-    case WM_MOUSEACTIVATE: if (SplitGuest()) return MA_NOACTIVATE; break;      // another player's copy never takes player 1's keyboard
+    case WM_MOUSEACTIVATE: if (SplitNoFocus()) return MA_NOACTIVATE; break;    // split screen: only the keyboard player's copy takes the focus
     case WM_ACTIVATEAPP:
         s_focus = w != 0; if (!s_focus) ClipCursor(nullptr);
         if (SplitGuest()) MuteProcess(true);         // split screen: player 1's copy plays the sound

@@ -45,6 +45,8 @@ static const Field kFields[] = {
     I("Controls", "MenuKey", menuKey, 1, 254), I("Controls", "ButtonPrompts", buttonPrompts, 0, 3),
     I("Multiplayer", "FollowHost", coopFollow, 0, 1), S("Multiplayer", "TestLaunchOptions", mpArgs),
     I("Multiplayer", "Network", netMode, 0, 2), I("Multiplayer", "PublicGame", mpPublic, 0, 1), I("Multiplayer", "UPnP", upnp, 0, 1),
+    S("Multiplayer", "Name", playerName), I("Multiplayer", "GameType", gameType, 0, 1),
+    S("SplitScreen", "Player2Name", splitName[2]), S("SplitScreen", "Player3Name", splitName[3]), S("SplitScreen", "Player4Name", splitName[4]),
     S("Advanced", "LaunchOptions", extraArgs), I("Advanced", "VerboseLog", verbose, 0, 1),
 };
 #undef I
@@ -106,14 +108,16 @@ static void PrepareCommandLine() {
     wchar_t* copy = (wchar_t*)calloc(wcslen(orig) + 2, sizeof(wchar_t)); wcscpy(copy, orig);
     s_saved = cfg;
     for (wchar_t* m; (m = wcsstr(copy, L" -sor_")) != nullptr;) {
-        wchar_t* v = m + 1; wchar_t arg[160] = L""; const wchar_t* sp = wcschr(v, L' ');
-        if (sp) { const wchar_t* a = sp; while (*a == L' ') a++; int k = 0; while (a[k] && a[k] != L' ' && k < 159) { arg[k] = a[k]; k++; } arg[k] = 0; }
+        wchar_t* v = m + 1; wchar_t arg[600] = L""; const wchar_t* sp = wcschr(v, L' ');
+        if (sp) { const wchar_t* a = sp; while (*a == L' ') a++; int k = 0; while (a[k] && a[k] != L' ' && k < 599) { arg[k] = a[k]; k++; } arg[k] = 0; }
         if (!wcsncmp(v, L"-sor_wait ", 10)) { TakeToken(copy, m, 2); }
         else if (!wcsncmp(v, L"-sor_window", 11)) { cfg.windowMode = 2; s_overridden = true; TakeToken(copy, m, 1); }
         else if (!wcsncmp(v, L"-sor_kbm", 8)) { cfg.inputMode = 3; s_overridden = true; TakeToken(copy, m, 1); }
         else if (!wcsncmp(v, L"-sor_dx11", 9)) { cfg.vulkan = 0; s_overridden = true; TakeToken(copy, m, 1); }
         else if (!wcsncmp(v, L"-sor_vulkan", 11)) { cfg.vulkan = 1; s_overridden = true; TakeToken(copy, m, 1); }
-        else if (!wcsncmp(v, L"-sor_player ", 12) || !wcsncmp(v, L"-sor_tile ", 10) || !wcsncmp(v, L"-sor_pad ", 9) || !wcsncmp(v, L"-sor_link ", 10) || !wcsncmp(v, L"-sor_code ", 10)) {
+        else if (!wcsncmp(v, L"-sor_seatkbm", 12)) { extern void SplitOption(const wchar_t*, const wchar_t*); SplitOption(L"-sor_seatkbm", L""); s_overridden = true; TakeToken(copy, m, 1); }
+        else if (!wcsncmp(v, L"-sor_player ", 12) || !wcsncmp(v, L"-sor_tile ", 10) || !wcsncmp(v, L"-sor_pad ", 9) || !wcsncmp(v, L"-sor_link ", 10) || !wcsncmp(v, L"-sor_code ", 10) ||
+                 !wcsncmp(v, L"-sor_padkey ", 12) || !wcsncmp(v, L"-sor_name ", 10)) {
             wchar_t nm[16] = L""; int k = 0; while (v[k] && v[k] != L' ' && k < 15) { nm[k] = v[k]; k++; } nm[k] = 0;
             extern void SplitOption(const wchar_t*, const wchar_t*); SplitOption(nm, arg); s_overridden = true; TakeToken(copy, m, 2); }
         else { Log("Unknown mod option ignored"); TakeToken(copy, m, 1); }
@@ -263,7 +267,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD why, LPVOID) {
     InstallD3D();
     InstallNet();
     extern void InstallLink(); InstallLink();
-    { extern void InstallSplit(); InstallSplit(); }
+    { extern void InstallSplit(); InstallSplit(); extern void InstallNames(); InstallNames(); }
     extern void InstallSaves(); InstallSaves();
     InstallMovies();
     InstallPads();

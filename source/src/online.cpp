@@ -11,6 +11,7 @@
 #include <string>
 #include <stdarg.h>
 #include <ctype.h>
+#include "json.h"
 
 static uint8_t* Base() { return (uint8_t*)g_exe; }
 template <class T> static T At(uint32_t rva) { return (T)(Base() + rva); }
@@ -148,9 +149,10 @@ static void MakeCode(char* out) {
 }
 // What other players see about this game on the world list.
 static void InfoJson(std::string& j, int players) {
-    char name[64] = "Sunset Overdrive"; DWORD nl = sizeof name; GetComputerNameA(name, &nl);
     char pub[64] = ""; bool up = cfg.netMode == 0 && NetUpnpState(pub, sizeof pub) && *pub;
-    char t[400]; snprintf(t, sizeof t, "{\"name\":\"%s\",\"players\":%d,\"world\":%s,\"v\":\"%s\"", name, players, InWorld() ? "true" : "false", SOR_VERSION); j = t;
+    extern int LinkMaxPlayers();
+    JOut o; o.Raw("{\"name\":"); o.Str(PlayerDisplayName()); j = o.Text();
+    char t[400]; snprintf(t, sizeof t, ",\"players\":%d,\"max\":%d,\"world\":%s,\"v\":\"%s\"", players, LinkMaxPlayers(), InWorld() ? "true" : "false", SOR_VERSION); j += t;
     if (up) { snprintf(t, sizeof t, ",\"addr\":\"%s:%d\"", pub, LinkPort()); j += t; }
     j += "}";
 }
@@ -180,6 +182,8 @@ void OnlineTick() {
     extern void CoopTick(bool guest); CoopTick(online && st == 9 && !host && !s_hosting);
     bool linkHost = LinkRole() == 1; int players = linkHost ? LinkPlayers() : 0;
     extern void LinkSetInWorld(bool); if (linkHost) LinkSetInWorld(InWorld());
+    {   static ULONGLONG nextPos = 0; ULONGLONG now = GetTickCount64();       // where this PC's hero is, for the names over heroes
+        if (LinkRole() && InWorld() && now >= nextPos) { nextPos = now + 250; float p[3]; extern bool CoopMyHeroPos(float*); extern void LinkSendPos(const float*); if (CoopMyHeroPos(p)) LinkSendPos(p); } }
     extern void SplitTick(bool); SplitTick(online && st >= 1);
     extern void WorldListTick(bool, int, bool, int, const char*); WorldListTick(linkHost, players, InWorld(), linkHost ? LinkPort() : 0, cfg.mpPublic ? "" : s_code);
     if (linkHost && cfg.netMode <= 1) {          // keep the world list entry up to date

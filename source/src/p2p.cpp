@@ -18,7 +18,7 @@ static HANDLE s_in = nullptr, s_proc = nullptr;           // the helper's input,
 static volatile LONG s_state = 0;                          // 0 not started, 1 starting, 2 running, -1 failed
 static char s_node[96], s_external[64], s_relay[128], s_error[200];
 static bool s_bootstrapped = false;
-struct P2pGame { char peer[96]; std::string addrs; char name[64]; int players; char direct[64]; char version[16]; bool inWorld; DWORD seen; };
+struct P2pGame { char peer[96]; std::string addrs; char name[64]; int players; int maxPlayers; char direct[64]; char version[16]; bool inWorld; DWORD seen; };
 static std::vector<P2pGame> s_games;
 static char s_searchId[16], s_inviteId[16], s_tunnelId[16];
 static volatile LONG s_inviteResult = 0;                   // 0 waiting, 1 found, -1 not found
@@ -39,7 +39,7 @@ static void FromJson(const JVal& v, P2pGame& g) {
     g.addrs = a.Text();
     const JVal* info = v.Get("info"); static JVal none;
     const JVal& in = info ? *info : none;
-    snprintf(g.name, sizeof g.name, "%s", in.S("name", "?")); g.players = (int)in.N("players", 1); snprintf(g.direct, sizeof g.direct, "%s", in.S("addr"));
+    snprintf(g.name, sizeof g.name, "%s", in.S("name", "?")); g.players = (int)in.N("players", 1); g.maxPlayers = (int)in.N("max", 4); snprintf(g.direct, sizeof g.direct, "%s", in.S("addr"));
     snprintf(g.version, sizeof g.version, "%s", in.S("v")); g.inWorld = in.B("world"); g.seen = GetTickCount();
 }
 static void OnEvent(const char* line) {
@@ -136,7 +136,7 @@ int P2pList(WorldListItem* out, int max, char (*peers)[96]) {
     Lock(); int k = 0; DWORD now = GetTickCount();
     for (auto& g : s_games) { if (now - g.seen > 200000 || k >= max) continue;
         memset(&out[k], 0, sizeof out[k]); snprintf(out[k].ip, sizeof out[k].ip, "%s", g.direct); snprintf(out[k].name, sizeof out[k].name, "%s", g.name);
-        out[k].players = g.players; out[k].inWorld = g.inWorld; snprintf(out[k].version, sizeof out[k].version, "%s", g.version);
+        out[k].players = g.players; out[k].maxPlayers = g.maxPlayers; out[k].inWorld = g.inWorld; snprintf(out[k].version, sizeof out[k].version, "%s", g.version);
         if (peers) snprintf(peers[k], 96, "%s", g.peer); k++; }
     Unlock(); return k;
 }

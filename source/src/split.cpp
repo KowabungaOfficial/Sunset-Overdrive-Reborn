@@ -1,51 +1,76 @@
 // Split screen: 2 to 4 players on one PC, one copy of the game per player (as in Iron Brigade Reborn).
 //
 // Sunset Overdrive draws one player's view and plays co-op only over its network code, so each extra player runs in a
-// copy of the game that player 1's copy starts. Every copy fills its own part of the screen (one above the other or side
-// by side for two players, quarters for three or four), reads only its own player's controller, keeps its own saves and
-// joins player 1's game through the link on this PC (link.cpp), as a friend over the internet would. Player 1's copy
-// plays the sound; the others are muted. Player 1 plays with the keyboard and mouse or the first controller; players
-// 2 to 4 with the next controllers, in the order they were plugged in.
+// copy of the game that player 1's copy starts. Every copy fills its own part of the screen (one above the other for
+// two players, quarters for three or four), reads only its own player's controller (or the keyboard and mouse), keeps
+// its own saves and joins player 1's game through the link on this PC (link.cpp), as a friend over the internet would.
+// Player 1's copy plays the sound; the others are muted.
 //
-// The other copies are started with "-sor_player <n> -sor_tile <x>,<y>,<w>,<h> -sor_pad <controller> -sor_link <port>".
+// Who plays with what is chosen on the join screen, as in Iron Brigade Reborn: each player presses A on their own
+// controller (or ENTER for the keyboard and mouse) and gets the next seat; START (or SPACE) begins. The controller is
+// handed to its player's copy by its device path, which is the same in every copy of the game. The keyboard and mouse
+// go to the window in front, so the copy of the player who has them is the one that takes the focus.
+//
+// Cutscenes: when player 1's hero is in a cutscene, player 1's copy covers the whole screen until it ends, so the
+// cutscene shows once, full screen, instead of in every player's part.
+//
+// The other copies are started with "-sor_player <n> -sor_tile <x>,<y>,<w>,<h> -sor_padkey <hex> | -sor_seatkbm
+// -sor_name <hex> -sor_link <port> -sor_code <code>".
 #include "common.h"
+#include "MinHook.h"
 #include <shlobj.h>
+#include <math.h>
 
 int g_player = 1;            // 1 the copy you started, 2-4 a copy started for another player
 RECT g_tile = {};            // this copy's part of the screen while split screen is on (empty: the whole screen)
 int g_padOnly = -1;          // -1 every controller, -2 none (keyboard and mouse), else the n-th controller only
+char g_padKey[200] = "";     // this player's controller (its device path), when set
+bool g_seatKbm = false;      // this copy's player plays with the keyboard and mouse
+bool g_splitOnTop = false;   // player 1's copy covers the screen (a cutscene)
+char g_splitName[32] = "";   // another player's copy: that player's name
 static int s_linkPort = 0; static char s_code[16];
 static HANDLE s_proc[5]; static HANDLE s_job;
 static volatile LONG s_players = 0;
+static bool s_kbmElsewhere = false;      // player 1's copy: another player has the keyboard and mouse
+static RECT s_tiles[5];
 
 bool SplitGuest() { return g_player > 1; }
 int SplitPlayers() { return s_players; }
+// This copy never takes the focus (another player's copy has the keyboard and mouse, or this one is a controller player's).
+bool SplitNoFocus() { return SplitGuest() ? !g_seatKbm : (s_players && s_kbmElsewhere); }
+static void FromHex(const wchar_t* h, char* out, size_t n) {
+    size_t k = 0; for (; h[0] && h[1] && k + 1 < n; h += 2) { unsigned v; if (swscanf(h, L"%2x", &v) != 1) break; out[k++] = (char)v; } out[k] = 0;
+}
+static void ToHex(const char* s, wchar_t* out, size_t n) { size_t k = 0; for (; *s && k + 3 < n; s++) k += _snwprintf(out + k, n - k, L"%02x", (unsigned char)*s); out[k] = 0; }
 // Command-line options of a copy started for another player (main.cpp hands them over).
 void SplitOption(const wchar_t* name, const wchar_t* value) {
     if (!wcscmp(name, L"-sor_player")) { int n = _wtoi(value); if (n >= 2 && n <= 4) g_player = n; }
     else if (!wcscmp(name, L"-sor_tile")) { int x, y, w, h; if (swscanf(value, L"%d,%d,%d,%d", &x, &y, &w, &h) == 4 && w > 100 && h > 100) g_tile = { x, y, x + w, y + h }; }
     else if (!wcscmp(name, L"-sor_pad")) g_padOnly = _wtoi(value);
+    else if (!wcscmp(name, L"-sor_padkey")) FromHex(value, g_padKey, sizeof g_padKey);
+    else if (!wcscmp(name, L"-sor_seatkbm")) { g_seatKbm = true; g_padOnly = -2; }
+    else if (!wcscmp(name, L"-sor_name")) FromHex(value, g_splitName, sizeof g_splitName);
     else if (!wcscmp(name, L"-sor_link")) s_linkPort = _wtoi(value);
     else if (!wcscmp(name, L"-sor_code")) WideCharToMultiByte(CP_UTF8, 0, value, -1, s_code, sizeof s_code, nullptr, nullptr);
 }
 // Settings of another player's copy: player 1's, in its part of the screen, running and silent in the background,
-// with only its own controller.
+// with only its own controller (or only the keyboard and mouse).
 void SplitSettings() {
     if (!SplitGuest()) return;
     cfg.windowMode = 1; cfg.resWidth = g_tile.right - g_tile.left; cfg.resHeight = g_tile.bottom - g_tile.top; cfg.renderScale = 100;
-    cfg.runInBackground = 1; cfg.muteInBackground = 0; cfg.clipCursor = 0; cfg.inputMode = 2; cfg.skipIntro = 1;
-    Log("Split screen: this copy is player %d's (%ldx%ld at %ld,%ld, controller %d)", g_player, g_tile.right - g_tile.left, g_tile.bottom - g_tile.top, g_tile.left, g_tile.top, g_padOnly + 1);
+    cfg.runInBackground = 1; cfg.muteInBackground = 0; cfg.clipCursor = g_seatKbm ? 1 : 0; cfg.inputMode = g_seatKbm ? 3 : 2; cfg.skipIntro = 1;
+    if (*g_splitName) snprintf(cfg.playerName, sizeof cfg.playerName, "%s", g_splitName);
+    Log("Split screen: this copy is player %d's (%ldx%ld at %ld,%ld, %s)", g_player, g_tile.right - g_tile.left, g_tile.bottom - g_tile.top, g_tile.left, g_tile.top,
+        g_seatKbm ? "keyboard and mouse" : *g_padKey ? "its own controller" : "a controller");
 }
 
 // ------------------------------------------------------------ the parts of the screen
-void SplitTiles(int players, int layout, RECT m, RECT* t /* [5] */) {
+// Two players: one above the other (the game's picture is 16:9 at most this tall, and the ultrawide fix widens it to
+// the half's shape). Three or four: quarters.
+void SplitTiles(int players, RECT m, RECT* t /* [5] */) {
     memset(t, 0, sizeof(RECT) * 5); LONG w = m.right - m.left, h = m.bottom - m.top, x = m.left, y = m.top;
     if (players <= 1) { t[1] = m; return; }
-    if (players == 2) {
-        if (layout == 1) { t[1] = { x, y, x + w / 2, y + h }; t[2] = { x + w / 2, y, x + w, y + h }; }
-        else { t[1] = { x, y, x + w, y + h / 2 }; t[2] = { x, y + h / 2, x + w, y + h }; }
-        return;
-    }
+    if (players == 2) { t[1] = { x, y, x + w, y + h / 2 }; t[2] = { x, y + h / 2, x + w, y + h }; return; }
     t[1] = { x, y, x + w / 2, y + h / 2 }; t[2] = { x + w / 2, y, x + w, y + h / 2 }; t[3] = { x, y + h / 2, x + w / 2, y + h }; t[4] = { x + w / 2, y + h / 2, x + w, y + h };
 }
 
@@ -87,59 +112,213 @@ static void PrepareSaves() {
     }
 }
 
+// ------------------------------------------------------------ the join screen (player 1's copy)
+struct Seat { int kind; char key[200]; char dev[80]; };        // kind: 1 keyboard and mouse, 2 a controller
+static Seat s_seat[5]; static int s_nSeats = 0;                // in the order they joined: seat 1 is player 1
+static volatile LONG s_join = 0;                               // the join screen is open
+static char s_joinNote[160];
+static SRWLOCK s_seatLock = SRWLOCK_INIT;
+static volatile LONG s_startReq = 0;
+bool SplitJoinOpen() { return s_join != 0; }
+const char* SplitNameOf(int p) {
+    static char b[5][32];
+    if (p == 1) snprintf(b[1], sizeof b[1], "%s", *cfg.playerName ? cfg.playerName : "Player 1");
+    else snprintf(b[p], sizeof b[p], "%s", *cfg.splitName[p] ? cfg.splitName[p] : (p == 2 ? "Player 2" : p == 3 ? "Player 3" : "Player 4"));
+    return b[p];
+}
+static int SeatOf(int kind, const char* key) { for (int i = 1; i <= s_nSeats; i++) if (s_seat[i].kind == kind && (kind == 1 || !strcmp(s_seat[i].key, key))) return i; return 0; }
+static void Leave(int i) { if (i < 1 || i > s_nSeats) return; memmove(&s_seat[i], &s_seat[i + 1], sizeof(Seat) * (s_nSeats - i)); s_nSeats--; }
+static void Join(int kind, const char* key, const char* dev) {
+    if (SeatOf(kind, key) || s_nSeats >= 4) return;
+    Seat& s = s_seat[++s_nSeats]; s.kind = kind; snprintf(s.key, sizeof s.key, "%s", key ? key : ""); snprintf(s.dev, sizeof s.dev, "%s", dev ? dev : "");
+    *s_joinNote = 0;
+}
+// What the join screen shows.
+int SplitSeats(int* kind, char (*dev)[80]) {
+    AcquireSRWLockShared(&s_seatLock); int n = s_nSeats;
+    for (int i = 1; i <= n; i++) { kind[i] = s_seat[i].kind; snprintf(dev[i], 80, "%s", s_seat[i].dev); }
+    ReleaseSRWLockShared(&s_seatLock); return n;
+}
+const char* SplitJoinNote() { return s_joinNote; }
+bool InWorld(); int LinkRole();
+static bool CanStartHere() { return !InWorld() || LinkRole() == 1; }
+void SplitJoinShow() {
+    if (SplitGuest()) return;
+    if (s_players) { OverlayNotify("Split screen is on: End split screen is on F10's Multiplayer page"); return; }
+    AcquireSRWLockExclusive(&s_seatLock); s_nSeats = 0; *s_joinNote = 0; ReleaseSRWLockExclusive(&s_seatLock);
+    if (!CanStartHere()) snprintf(s_joinNote, sizeof s_joinNote, "Split screen starts from the title screen: quit to the title screen first.");
+    InterlockedExchange(&s_join, 1); Log("Split screen: join screen open");
+}
+static void CloseJoin() { InterlockedExchange(&s_join, 0); }
+// A controller pressed something while the join screen is open (pad.cpp's thread).
+void SplitJoinPad(const char* key, const char* name, int kind, WORD pressed) {
+    (void)kind;
+    AcquireSRWLockExclusive(&s_seatLock);
+    int at = SeatOf(2, key);
+    if (pressed & 0x1000) { if (!at) Join(2, key, name); }                                  // A: join
+    else if (pressed & 0x2000) { if (at) Leave(at); else if (!s_nSeats) CloseJoin(); }      // B: leave (or back, with nobody in)
+    else if (pressed & 0x10) { if (at && s_nSeats >= 2) InterlockedExchange(&s_startReq, 1); }   // START: play
+    ReleaseSRWLockExclusive(&s_seatLock);
+}
+// A key while the join screen is open (the window thread, from the overlay). True: the key was the join screen's.
+bool SplitJoinKey(UINT vk) {
+    if (!s_join) return false;
+    AcquireSRWLockExclusive(&s_seatLock);
+    int at = SeatOf(1, nullptr);
+    if (vk == VK_RETURN) { if (!at) Join(1, "", "Keyboard and mouse"); }
+    else if (vk == VK_ESCAPE) { if (at) Leave(at); else CloseJoin(); }
+    else if (vk == VK_SPACE) { if (s_nSeats >= 2) InterlockedExchange(&s_startReq, 1); }
+    ReleaseSRWLockExclusive(&s_seatLock);
+    return true;
+}
+
 // ------------------------------------------------------------ player 1: start and end split screen
 static Settings s_before; static bool s_held = false;
 bool SplitHeld(Settings* out) { if (!s_held) return false; *out = s_before; return true; }
 void SplitHold(bool on) { static bool saved; if (!on) { saved = s_held; s_held = false; } else s_held = saved; }
 static RECT ScreenOf() { HWND w = GameWindow(); MONITORINFO mi = { sizeof mi }; GetMonitorInfoW(MonitorFromWindow(w ? w : GetDesktopWindow(), MONITOR_DEFAULTTOPRIMARY), &mi); return mi.rcMonitor; }
 int PadCount();
-uint16_t LinkPort(); int LinkRole();
-bool SplitStart(int players, int layout, bool p1Keyboard) {
-    if (SplitGuest() || players < 2 || players > 4) return false;
-    if (LinkRole() != 1) { OnlineHost(); for (int t = 0; t < 40 && LinkRole() != 1; t++) Sleep(50); }
-    if (LinkRole() != 1) { Log("Split screen: could not host the game the other players join"); return false; }
-    RECT scr = ScreenOf(), t[5]; SplitTiles(players, layout, scr, t);
+uint16_t LinkPort();
+static void UseTile(const RECT& r) { g_tile = r; cfg.resWidth = r.right - r.left; cfg.resHeight = r.bottom - r.top; DisplayApply(); ApplyResolution(); }
+static bool StartSeats() {
+    Seat seats[5]; int n;
+    AcquireSRWLockShared(&s_seatLock); n = s_nSeats; memcpy(seats, s_seat, sizeof seats); ReleaseSRWLockShared(&s_seatLock);
+    if (SplitGuest() || n < 2 || n > 4) return false;
+    if (!CanStartHere()) { snprintf(s_joinNote, sizeof s_joinNote, "Split screen starts from the title screen: quit to the title screen first."); return false; }
+    if (LinkRole() != 1) {        // split screen is a co-op game for up to 4: story co-op
+        if (cfg.gameType != 0) { cfg.gameType = 0; Log("Split screen: hosting a story co-op game (up to 4 players)"); }
+        OnlineHost(); for (int t = 0; t < 40 && LinkRole() != 1; t++) Sleep(50);
+    }
+    if (LinkRole() != 1) { snprintf(s_joinNote, sizeof s_joinNote, "Could not start: the game other players join could not be hosted (see the log)."); Log("Split screen: could not host the game the other players join"); return false; }
+    RECT scr = ScreenOf(); SplitTiles(n, scr, s_tiles);
     if (!s_job) { s_job = CreateJobObjectA(nullptr, nullptr); JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {}; li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         if (s_job) SetInformationJobObject(s_job, JobObjectExtendedLimitInformation, &li, sizeof li); }
-    int pads = PadCount(); int firstPad = p1Keyboard ? 0 : 1;      // which controller each other player gets
-    for (int n = 2; n <= players; n++) {
-        DWORD code; if (s_proc[n] && GetExitCodeProcess(s_proc[n], &code) && code == STILL_ACTIVE) continue;
-        if (s_proc[n]) { CloseHandle(s_proc[n]); s_proc[n] = nullptr; }
+    s_kbmElsewhere = false;
+    AllowSetForegroundWindow(ASFW_ANY);        // the copy of the player with the keyboard and mouse takes the focus
+    for (int p = 2; p <= n; p++) {
+        DWORD code; if (s_proc[p] && GetExitCodeProcess(s_proc[p], &code) && code == STILL_ACTIVE) continue;
+        if (s_proc[p]) { CloseHandle(s_proc[p]); s_proc[p] = nullptr; }
         wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH); wchar_t dir[MAX_PATH]; wcscpy(dir, exe); if (wchar_t* s = wcsrchr(dir, L'\\')) *s = 0;
-        wchar_t cmd[1024]; extern const char* OnlineCode(); wchar_t wcode[16] = L""; MultiByteToWideChar(CP_UTF8, 0, OnlineCode(), -1, wcode, 16);
-        _snwprintf(cmd, 1024, L"\"%ls\" -sor_player %d -sor_tile %ld,%ld,%ld,%ld -sor_pad %d -sor_link %d%ls%ls", exe, n, t[n].left, t[n].top, t[n].right - t[n].left, t[n].bottom - t[n].top,
-                   firstPad + n - 2, LinkPort(), *wcode ? L" -sor_code " : L"", wcode);
+        extern const char* OnlineCode(); wchar_t wcode[16] = L""; MultiByteToWideChar(CP_UTF8, 0, OnlineCode(), -1, wcode, 16);
+        wchar_t dev[420] = L"", name[80] = L"", hk[410];
+        if (seats[p].kind == 1) { wcscpy(dev, L" -sor_seatkbm"); s_kbmElsewhere = true; }
+        else { ToHex(seats[p].key, hk, 410); _snwprintf(dev, 420, L" -sor_padkey %ls", hk); }
+        ToHex(SplitNameOf(p), name, 80);
+        wchar_t cmd[1400];
+        _snwprintf(cmd, 1400, L"\"%ls\" -sor_player %d -sor_tile %ld,%ld,%ld,%ld%ls -sor_name %ls -sor_link %d%ls%ls", exe, p, s_tiles[p].left, s_tiles[p].top,
+                   s_tiles[p].right - s_tiles[p].left, s_tiles[p].bottom - s_tiles[p].top, dev, name, LinkPort(), *wcode ? L" -sor_code " : L"", wcode);
         STARTUPINFOW si = { sizeof si }; si.dwFlags = STARTF_USESHOWWINDOW; si.wShowWindow = SW_SHOWNOACTIVATE; PROCESS_INFORMATION pi = {};
-        if (!CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, dir, &si, &pi)) { Log("Split screen: player %d's copy could not start (error %lu)", n, GetLastError()); continue; }
+        if (!CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, dir, &si, &pi)) { Log("Split screen: player %d's copy could not start (error %lu)", p, GetLastError()); continue; }
         if (s_job) AssignProcessToJobObject(s_job, pi.hProcess);
-        ResumeThread(pi.hThread); CloseHandle(pi.hThread); s_proc[n] = pi.hProcess;
-        Log("Split screen: player %d's copy started (controller %d%s)", n, firstPad + n - 1, firstPad + n - 1 > pads ? ", not plugged in yet" : "");
+        ResumeThread(pi.hThread); CloseHandle(pi.hThread); s_proc[p] = pi.hProcess;
+        Log("Split screen: player %d's copy started (%s)", p, seats[p].kind == 1 ? "keyboard and mouse" : seats[p].dev);
     }
-    g_tile = t[1]; g_padOnly = p1Keyboard ? -2 : 0; InterlockedExchange(&s_players, players);
+    // Player 1's own device: only its controller, or only the keyboard and mouse.
+    if (seats[1].kind == 1) { g_padOnly = -2; *g_padKey = 0; } else { snprintf(g_padKey, sizeof g_padKey, "%s", seats[1].key); g_padOnly = 0; }
+    InterlockedExchange(&s_players, n);
     if (!s_held) { s_before = cfg; s_held = true; }
-    // Player 1's copy also becomes a borderless window on its part of the screen, drawn at that part's size, and keeps
-    // going while another copy's window is clicked. Ending split screen puts these back (and the INI keeps them).
-    cfg.windowMode = 1; cfg.resWidth = t[1].right - t[1].left; cfg.resHeight = t[1].bottom - t[1].top; cfg.renderScale = 100; cfg.runInBackground = 1;
-    DisplayApply(); ApplyResolution();
-    Log("Split screen started: %d players, %s", players, players == 2 ? (layout ? "side by side" : "one above the other") : "quarters");
-    OverlayNotify(players == 2 ? "Split screen: player 2's game is starting" : "Split screen: the other players' games are starting");
+    // Player 1's copy also becomes a borderless window on its part of the screen, drawn at that part's size, keeps going
+    // and keeps the sound while another copy's window has the focus. Ending split screen puts these back (and the INI
+    // keeps them meanwhile).
+    cfg.windowMode = 1; cfg.renderScale = 100; cfg.runInBackground = 1; cfg.muteInBackground = 0;
+    if (s_kbmElsewhere) cfg.inputMode = 2;
+    UseTile(s_tiles[1]);
+    Log("Split screen started: %d players, %s; player 1 plays with %s", n, n == 2 ? "one above the other" : "quarters", seats[1].kind == 1 ? "the keyboard and mouse" : seats[1].dev);
+    OverlayNotify(n == 2 ? "Split screen: player 2's game is starting" : "Split screen: the other players' games are starting");
     return true;
 }
 void SplitStop() {
     for (int n = 2; n <= 4; n++) if (s_proc[n]) { TerminateProcess(s_proc[n], 0); CloseHandle(s_proc[n]); s_proc[n] = nullptr; Log("Split screen: player %d's copy closed", n); }
-    if (s_players) { InterlockedExchange(&s_players, 0); g_tile = {}; g_padOnly = -1;
-        if (s_held) { cfg.windowMode = s_before.windowMode; cfg.resWidth = s_before.resWidth; cfg.resHeight = s_before.resHeight; cfg.renderScale = s_before.renderScale; cfg.runInBackground = s_before.runInBackground; s_held = false; }
+    if (s_players) { InterlockedExchange(&s_players, 0); g_tile = {}; g_padOnly = -1; *g_padKey = 0; s_kbmElsewhere = false; g_splitOnTop = false;
+        if (s_held) { cfg.windowMode = s_before.windowMode; cfg.resWidth = s_before.resWidth; cfg.resHeight = s_before.resHeight; cfg.renderScale = s_before.renderScale;
+            cfg.runInBackground = s_before.runInBackground; cfg.muteInBackground = s_before.muteInBackground; cfg.inputMode = s_before.inputMode; s_held = false; }
         DisplayApply(); ApplyResolution(); Log("Split screen ended"); }
 }
 int SplitRunning() { int k = 0; for (int n = 2; n <= 4; n++) { DWORD c; if (s_proc[n] && GetExitCodeProcess(s_proc[n], &c) && c == STILL_ACTIVE) k++; } return k; }
+// Developer test: seats without pressing anything ("kbm" or "pad<n>" for the n-th controller, in order), then start.
+bool SplitStart(int players, int layout, bool p1Keyboard) {
+    (void)layout; AcquireSRWLockExclusive(&s_seatLock); s_nSeats = 0;
+    for (int p = 1; p <= players && p <= 4; p++) { Seat& s = s_seat[++s_nSeats]; memset(&s, 0, sizeof s);
+        if (p == 1 && p1Keyboard) { s.kind = 1; snprintf(s.dev, sizeof s.dev, "Keyboard and mouse"); } else { s.kind = 2; snprintf(s.key, sizeof s.key, "none#%d", p); snprintf(s.dev, sizeof s.dev, "no controller"); } }
+    ReleaseSRWLockExclusive(&s_seatLock);
+    return StartSeats();
+}
 
-// ------------------------------------------------------------ the other copies: join player 1's game
-// Every game tick (OnlineTick): connect the link to player 1's copy, then, once player 1 is playing in the world, the
-// game's own join (the same way a friend joins). Tried again every 15 seconds until it worked.
+// ------------------------------------------------------------ cutscenes: full screen on player 1's copy
+// CinematicPlayerStateAction (0x453430 on, 0x453690 off) puts an actor into a cutscene; flag 8 hides the HUD (a real
+// cutscene). When it is this PC's hero, player 1's copy covers the screen until the cutscene lets go of the hero.
+static const uint32_t kCineOn = 0x453430, kCineOff = 0x453690, kOwnedHere = 0x17f0d80;
+typedef void (*Cine_t)(void* actor, const uint32_t* flags); static Cine_t o_CineOn, o_CineOff;
+static volatile LONG s_cine = 0;
+static bool Mine(void* actor) { return actor && ((bool (*)(void*))((uint8_t*)g_exe + kOwnedHere))(actor); }
+static void Hook_CineOn(void* actor, const uint32_t* flags) { if (flags && (*flags & 8) && Mine(actor)) { InterlockedExchange(&s_cine, 1); Log("Cutscene: started"); } o_CineOn(actor, flags); }
+static void Hook_CineOff(void* actor, const uint32_t* flags) { if (flags && (*flags & 8) && Mine(actor)) { InterlockedExchange(&s_cine, 0); Log("Cutscene: ended"); } o_CineOff(actor, flags); }
+bool InCutscene() { return s_cine != 0; }
+void DevCutscene(bool on) { InterlockedExchange(&s_cine, on ? 1 : 0); Log("dev: cutscene %s (pretend)", on ? "on" : "off"); }
+// The game draws its picture in a 16:9 rectangle of the window (0x1890f90 works it out into the viewport at 0x42aeea0:
+// full width and height at +0/+4, the rectangle at +8..+0x14), boxed with black bars at any other shape. Split screen's
+// parts are 32:9 (two players): there the picture fills the part, and the ultrawide fix widens the view to it.
+static const uint32_t kViewportFit = 0x1890f90, kViewportRect = 0x18912f0;
+// The window's size changed (0x17e3260): the game sets the rectangle with 0x18912f0(viewport, w, h, centred), a 16:9
+// box centred in the window. In a split screen part it gets the whole part instead.
+typedef void (*Rect_t)(uint8_t* vp, int w, int h, bool centred); static Rect_t o_Rect;
+static void Hook_Rect(uint8_t* vp, int w, int h, bool centred) {
+    if (centred && g_tile.right > g_tile.left && g_tile.bottom > g_tile.top) {
+        float a = (float)(g_tile.right - g_tile.left) / (float)(g_tile.bottom - g_tile.top);
+        if (fabsf(a - 16.0f / 9.0f) > 0.01f) { centred = false; static int told = 0; if (told++ < 3) Log("Split screen: the picture fills this player's part (not boxed to 16:9)"); }
+    }
+    o_Rect(vp, w, h, centred);
+}
+typedef bool (*Fit_t)(uint8_t* vp, void* params); static Fit_t o_Fit;
+static bool Hook_Fit(uint8_t* vp, void* params) {
+    bool r = o_Fit(vp, params);
+    if (vp && g_tile.right > g_tile.left && g_tile.bottom > g_tile.top) {
+        int w = *(int*)vp, h = *(int*)(vp + 4);
+        if (w > 0 && h > 0 && (*(int*)(vp + 0x10) != w || *(int*)(vp + 0x14) != h)) {
+            *(int*)(vp + 8) = 0; *(int*)(vp + 0xc) = 0; *(int*)(vp + 0x10) = w; *(int*)(vp + 0x14) = h;
+            static int told = 0; if (told++ < 3) Log("Split screen: the picture fills this player's part (%dx%d, not boxed to 16:9)", w, h);
+        }
+    }
+    return r;
+}
+static bool Matches(uint32_t rva, const char* hex) {
+    uint8_t* p = (uint8_t*)g_exe + rva; MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT) return false;
+    for (size_t i = 0; hex[i * 2] && hex[i * 2 + 1]; i++) { unsigned v; sscanf(hex + i * 2, "%2x", &v); if (p[i] != (uint8_t)v) return false; }
+    return true;
+}
+void InstallCutsceneWatch() {
+    if (!g_exe) return;
+    if (Matches(kCineOn, "40574883ec5048c7442420feffffff") && Matches(kCineOff, "48895c24084889742410574883ec208b") &&
+        MH_CreateHook((uint8_t*)g_exe + kCineOn, (void*)Hook_CineOn, (void**)&o_CineOn) == MH_OK && MH_CreateHook((uint8_t*)g_exe + kCineOff, (void*)Hook_CineOff, (void**)&o_CineOff) == MH_OK &&
+        MH_EnableHook((uint8_t*)g_exe + kCineOn) == MH_OK && MH_EnableHook((uint8_t*)g_exe + kCineOff) == MH_OK) Log("Cutscenes: watched (split screen shows them full screen)");
+    else Log("Cutscenes: code not as expected (split screen keeps them in player 1's part)");
+    if (Matches(kViewportFit, "48895c2410574883ec60488bd9488bfa") && MH_CreateHook((uint8_t*)g_exe + kViewportFit, (void*)Hook_Fit, (void**)&o_Fit) == MH_OK && MH_EnableHook((uint8_t*)g_exe + kViewportFit) == MH_OK)
+        Log("Split screen: pictures fill each player's part");
+    if (Matches(kViewportRect, "4584c974238b012bc2895110") && MH_CreateHook((uint8_t*)g_exe + kViewportRect, (void*)Hook_Rect, (void**)&o_Rect) == MH_OK && MH_EnableHook((uint8_t*)g_exe + kViewportRect) == MH_OK)
+        Log("Split screen: resized pictures fill each player's part");
+}
+
+// ------------------------------------------------------------ every game tick
+// Player 1: the join screen's START, and the cutscene cover. Another player's copy: connect the link to player 1's
+// copy, then, once player 1 is playing in the world, the game's own join (the way a friend joins), again every
+// 15 seconds until it worked.
 bool LinkJoin(const char* host, uint16_t port, const char* secret); bool LinkHostInWorld();
-bool InWorld();
 void SplitTick(bool inSession) {
-    if (!SplitGuest() || !s_linkPort) return;
+    if (!SplitGuest()) {
+        if (InterlockedExchange(&s_startReq, 0) && s_join) { if (StartSeats()) CloseJoin(); }
+        if (s_players) {
+            static ULONGLONG outSince = 0;          // a cutscene that never let go (the world was unloaded): not after 5 s out of the world
+            if (InWorld()) outSince = 0; else if (!outSince) outSince = GetTickCount64(); else if (s_cine && GetTickCount64() - outSince > 5000) InterlockedExchange(&s_cine, 0);
+            bool cover = s_cine != 0;
+            if (cover != g_splitOnTop) { g_splitOnTop = cover; UseTile(cover ? ScreenOf() : s_tiles[1]); Log("Split screen: %s", cover ? "cutscene, full screen" : "back to player 1's part"); }
+            if (SplitRunning() == 0) { static ULONGLONG gone = 0; if (!gone) gone = GetTickCount64(); else if (GetTickCount64() - gone > 5000) { gone = 0; Log("Split screen: the other players' games have all closed"); SplitStop(); } }
+        }
+        return;
+    }
+    if (!s_linkPort) return;
+    static bool focused = false;
+    if (g_seatKbm && !focused) { HWND w = GameWindow(); if (w && IsWindowVisible(w)) { focused = true; SetForegroundWindow(w); Log("Split screen: this player has the keyboard and mouse: window in front (%s)", GetForegroundWindow() == w ? "yes" : "Windows refused"); } }
     static ULONGLONG next = 0; ULONGLONG now = GetTickCount64(); if (now < next) return;
     int role = LinkRole();
     if (role == 0) { next = now + 3000; LinkJoin("127.0.0.1", (uint16_t)s_linkPort, s_code); return; }

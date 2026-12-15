@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 1.5
+Sunset Overdrive Reborn 1.6
 ===========================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -39,12 +39,16 @@ What it does
   - Your saves are backed up every time the game starts (SunsetOverdriveReborn\SaveBackups, the last 10)
 
 Playing together (experimental)
-  Up to 4 players (you and 3 friends) in the host's world: free roam and the host's story together.
+  Game type (chosen by the host on the Multiplayer page):
+    Story co-op (default)       up to 4 players (you and 3 friends): free roam and the host's story
+    Free roam and Chaos Squad   up to 8 players: free roam only, story missions do not start
   The host keeps every cutscene and their own progress; friends tag along. While you are a guest,
   the game's saves go to SunsetOverdriveReborn\GuestSaves, so a friend's world never overwrites your
   story. A friend who falls more than 75 m behind the host is brought next to them ("Follow the host",
   and "Go to the host" on the Multiplayer page).
-  Everyone needs this mod (1.5) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (1.6) and the same Steam version of the game. No VPN needed.
+  Your name: "Your name" on the Multiplayer page. It shows in the world list, to the other players
+  and over your hero in their game (empty: your Steam name).
 
   How players connect (MULTIPLAYER on the title screen, or F10 > Multiplayer):
     Internet          the host's game is the server (a listen server); the router is asked to open
@@ -61,11 +65,13 @@ Playing together (experimental)
   sync or crash. Chaos Squad matches themselves are not playable yet.
 
 Split screen (2 to 4 players on one PC)
-  Each extra player gets a copy of the game in their part of the screen, their own controller and
-  their own saves (SunsetOverdriveReborn\SplitScreen\Player N, a copy of yours the first time).
-  On the title screen: F10 > Multiplayer > Split screen, choose the players (and for two, one above
-  the other or side by side), Start split screen, then Continue Game or Load Game: the others join.
-  Plug in a controller per extra player first. Each copy uses its own memory and graphics power.
+  Each extra player gets a copy of the game in their part of the screen and their own saves
+  (SunsetOverdriveReborn\SplitScreen\Player N, a copy of yours the first time).
+  On the title screen choose SPLIT SCREEN. On the join screen each player presses A on their
+  controller, or ENTER for the keyboard and mouse (one player, any number); B or ESC leaves.
+  START or SPACE starts, then Continue Game or Load Game: the others join.
+  2 players: one above the other; 3 or 4: quarters. Cutscenes play on player 1's whole screen.
+  Names for players 2 to 4: F10 > Multiplayer. Each copy uses its own memory and graphics power.
 
 Files
   SunsetOverdriveReborn.ini   your settings (the menu writes it)

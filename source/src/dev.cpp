@@ -4,6 +4,7 @@
 //   key <F10|ENTER|ESC|SPACE|TAB|UP|DOWN|LEFT|RIGHT|W|A|S|D|E|Q|R|F|1-9|vk number> [ms] | shot <name> | shotui <name>
 //   set <IniKey> <value> | menu | page <n> | info | launch <arguments> | restart | kill
 #include "common.h"
+volatile LONG g_devDumpMovies = 0;
 #include <tlhelp32.h>
 #ifdef SOR_DEV
 void DevPad(int buttons, int lx, int ly, int rx, int ry, int lt, int rt);
@@ -175,6 +176,42 @@ static void Run(char* line) {
     else if (IEquals(cmd, "net") && a1) { extern void NetDev(const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1, a2 ? a2 : ""); NetDev(w); Sleep(300); }
     else if (IEquals(cmd, "menurow") && a1 && a2) { extern void DevMenuRow(const char*, int); DevMenuRow(a1, atoi(a2)); Sleep(400); }
     else if (IEquals(cmd, "vjoy")) { extern void DevVirtualJoystick(const char*); DevVirtualJoystick(a1); Sleep(500); }
+    else if (IEquals(cmd, "memfind") && a1) {     // memfind <text>: where a text is in memory (ASCII and UTF-16), with the region it is in
+        char t8[128]; snprintf(t8, sizeof t8, "%s", a1); size_t l8 = strlen(t8); wchar_t t16[128]; MultiByteToWideChar(CP_UTF8, 0, t8, -1, t16, 128); size_t l16 = wcslen(t16) * 2;
+        SYSTEM_INFO si; GetSystemInfo(&si); uint8_t* p = (uint8_t*)si.lpMinimumApplicationAddress; uint8_t* end = (uint8_t*)si.lpMaximumApplicationAddress;
+        int found = 0, regions = 0; unsigned long long bytes = 0; MEMORY_BASIC_INFORMATION mi;
+        ULONGLONG stopAt = GetTickCount64() + 45000;        // at most 20 s (reading memory the game has not touched yet costs it memory)
+        while (p < end && found < 40 && GetTickCount64() < stopAt) {
+            if (!VirtualQuery(p, &mi, sizeof mi)) { p += 0x10000; continue; }
+            uint8_t* b = (uint8_t*)mi.BaseAddress; size_t n = mi.RegionSize; uint8_t* next = b + n; if (next <= p) next = p + 0x1000;
+            DWORD pr = mi.Protect & 0xff;
+            if (mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE)) && mi.Type != MEM_MAPPED &&
+                (pr == PAGE_READWRITE || pr == PAGE_READONLY || pr == PAGE_WRITECOPY || pr == PAGE_EXECUTE_READWRITE) && n < ((size_t)1 << 31)) {
+                regions++; bytes += n;
+                for (size_t i = 0; i + l8 <= n && found < 40; i++) {
+                    if (b[i] != (uint8_t)t8[0]) continue;
+                    bool a = !memcmp(b + i, t8, l8), w = i + l16 <= n && !memcmp(b + i, t16, l16);
+                    if (a || w) { found++; char nm[MAX_PATH] = ""; HMODULE m = nullptr;
+                        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)(b + i), &m) && m) GetModuleFileNameA(m, nm, sizeof nm);
+                        Log("dev: \"%s\" (%s) at %p, region %p size %llx type %lx %s", t8, a ? "text" : "UTF-16", (void*)(b + i), mi.BaseAddress, (unsigned long long)n, mi.Type, nm); i += l8; }
+                }
+            }
+            p = next;
+        }
+        Log("dev: memfind done (%d found in %d regions, %llu MB)", found, regions, bytes >> 20); }
+    else if (IEquals(cmd, "moviedump") && a1) { extern volatile LONG g_devDumpMovies; InterlockedExchange(&g_devDumpMovies, atoi(a1)); Log("dev: menu files %s written to dev_movies", atoi(a1) ? "are" : "are no longer"); }
+    else if (IEquals(cmd, "cine") && a1) { extern void DevCutscene(bool); DevCutscene(atoi(a1) != 0); Sleep(200); }
+    else if (IEquals(cmd, "splitjoin")) { extern void SplitJoinShow(); SplitJoinShow(); Sleep(300); }
+    else if (IEquals(cmd, "splitkey") && a1) { extern bool SplitJoinKey(UINT); SplitJoinKey((UINT)Vk(a1)); Sleep(200); }
+    else if (IEquals(cmd, "splitpad") && a1) { extern void SplitJoinPad(const char*, const char*, int, WORD); SplitJoinPad(a1, a2 ? a2 : "Test controller", 2, (WORD)(a3 ? strtol(a3, nullptr, 16) : 0x1000)); Sleep(200); }
+    else if (IEquals(cmd, "fakejoin") && a1) { extern void LinkFakeJoin(int); LinkFakeJoin(atoi(a1)); }
+    else if (IEquals(cmd, "missiontest")) {      // 8-player game only: ask the game to start its first mission (the guard should refuse)
+        extern int LinkRole(); extern int LinkMaxPlayers();
+        if (LinkRole() != 1 || LinkMaxPlayers() != 8) Log("dev: missiontest needs an 8-player hosted game");
+        else { uint8_t* ms = *(uint8_t**)((uint8_t*)g_exe + 0x41fb948); uint8_t* arr = ms ? *(uint8_t**)(ms + 0x20) : nullptr; int cnt = ms ? *(int*)(ms + 0x28) : 0;
+            void* def = nullptr; for (int i = 0; i < cnt && !def; i++) { uint8_t* obj = *(uint8_t**)(arr + i * 0x30); if (obj) def = *(void**)(obj + 0x18); }
+            Log("dev: mission state %p, %d missions, first %p", (void*)ms, cnt, def);
+            if (ms && def) ((void (*)(void*, void*, bool))((uint8_t*)g_exe + 0x1244e00))(ms, def, false); } }
     else if (IEquals(cmd, "split")) {   // split <players> [layout] [kbm] | split stop
         extern bool SplitStart(int, int, bool); extern void SplitStop(); extern int SplitRunning();
         if (a1 && IEquals(a1, "stop")) SplitStop();

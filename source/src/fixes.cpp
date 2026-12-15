@@ -241,6 +241,7 @@ void InstallFixes() {
     else o_NetUpdate = nullptr;
     InstallAnimSetFix();
     extern void InstallOnline(); InstallOnline();
+    extern void InstallCutsceneWatch(); InstallCutsceneWatch(); extern void InstallMissionGuard(); InstallMissionGuard(); extern void InstallPoiNames(); InstallPoiNames();
     InstallMenu();
     InstallResolution();
 }

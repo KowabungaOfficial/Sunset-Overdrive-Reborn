@@ -226,6 +226,20 @@ static void RunJob(void*) {
     if (now < s_runEnd) RunOnGameThread(RunJob, nullptr);
     else { char l[64]; snprintf(l, sizeof l, "speed run %.0f m/s, %.0f m", s_runSpeed, s_runDist); FrameTimesStop(l); s_runLast = 0; s_runEnd = 0; }
 }
+#ifdef SOR_DEV
+// Dev: what a HUD marker's data holds, beside the heroes (to find how a friend's marker points at its hero).
+void CoopDumpMarker(const uint8_t* data) {
+    static const uint8_t* seen[24]; static int nSeen = 0; static int dumps = 0;
+    for (int i = 0; i < nSeen; i++) if (seen[i] == data) return;
+    if (nSeen >= 24 || dumps >= 24) return; seen[nSeen++] = data; dumps++;
+    Hero h[16]; int n = Heroes(h, 16);
+    const float* at = (const float*)(data + 0xc); float best = 1e9f; int bi = -1;
+    for (int i = 0; i < n; i++) { float dx = h[i].m[12] - at[0], dy = h[i].m[13] - at[1], dz = h[i].m[14] - at[2], d = sqrtf(dx * dx + dy * dy + dz * dz); if (d < best) { best = d; bi = i; } }
+    Log("dev: marker %p at %.1f %.1f %.1f flags %08x text \"%.32s\"; nearest hero %d (%s) %.1f m: comp %p actor %p", data, at[0], at[1], at[2], *(uint32_t*)(data + 0x18), (const char*)(data + 0x40),
+        bi, bi >= 0 && h[bi].mine ? "mine" : "other", best, bi >= 0 ? h[bi].comp : nullptr, bi >= 0 ? (void*)h[bi].actor : nullptr);
+    char line[200]; for (int r = 0; r < 0x1a0; r += 32) { int k = snprintf(line, sizeof line, "  +%03x", r); for (int j = 0; j < 32; j += 8) k += snprintf(line + k, sizeof line - k, " %016llx", *(unsigned long long*)(data + r + j)); Log("%s", line); }
+}
+#endif
 void CoopDev(const char* what) {
     if (what && !strncmp(what, "speed", 5)) { s_runSpeed = (float)atof(what + 5); if (s_runSpeed <= 0) s_runSpeed = 30; s_runEnd = GetTickCount64() + 45000; s_runLast = 0;
         if (!RunOnGameThread(RunJob, nullptr)) Log("dev: not in the game world"); return; }
@@ -247,6 +261,12 @@ void CoopDev(const char* what) {
     if (!RunOnGameThread(fn, nullptr)) Log("Co-op: not in the game world");
 }
 #endif
+// This PC's hero's position (game thread only): the link tells the other players, so the names over heroes are right.
+bool CoopMyHeroPos(float* xyz) {
+    Hero h[16]; int n = Heroes(h, 16);
+    for (int i = 0; i < n; i++) if (h[i].mine) { xyz[0] = h[i].m[12]; xyz[1] = h[i].m[13]; xyz[2] = h[i].m[14]; return true; }
+    return false;
+}
 void InstallCoop() {
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
     if (!Matches(kWarpInit, "4c8bdc49895b08574881eca0000000") || !Matches(kWarpFree, "48895c2408574883ec208bda488bf9") ||

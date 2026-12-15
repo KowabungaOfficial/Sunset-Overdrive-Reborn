@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "1.5"
+#define SOR_VERSION "1.6"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
@@ -52,6 +52,9 @@ struct Settings {
     int   netMode = 0;           // 0 Internet (listen server, P2P when the router port can't be opened), 1 P2P only, 2 your own network only
     int   mpPublic = 0;          // list the game on the world list (else invite code only)
     int   coopFollow = 1;        // a friend in the host's game is brought along when they fall far behind
+    char  playerName[32] = "";   // the name other players see (empty: the Steam name)
+    int   gameType = 0;          // hosting: 0 story co-op (up to 4 players), 1 free roam and Chaos Squad (up to 8, no story missions)
+    char  splitName[5][32] = {}; // split screen: the names of players 2 to 4 (empty: "Player 2" and so on)
     char  mpArgs[256] = "";      // extra engine options for the multiplayer launch
     // Advanced
     char  extraArgs[512] = "";   // extra engine launch options, every launch
@@ -139,7 +142,8 @@ void NetGetStatus(NetStatus* s);
 // online.cpp: playing together (the game's own LAN session layer, driven by the mod)
 struct OnlineInfo { bool ready, inWorld; int phase; int members; };   // phase: 0 offline, 1 hosting, 2 looking, 3 joining, 4 joined
 OnlineInfo OnlineGetInfo();
-struct WorldListItem { char ip[48]; char name[64]; int players; bool inWorld; char version[16]; int port; char code[16]; char peer[96]; bool lan; };
+struct WorldListItem { char ip[48]; char name[64]; int players; bool inWorld; char version[16]; int port; char code[16]; char peer[96]; bool lan; int maxPlayers; };
+const char* PlayerDisplayName();     // names.cpp: the name other players see
 int WorldListGet(WorldListItem* out, int max);      // games hosted on this network (worldlist.cpp)
 void WorldListStart();
 void OnlineHost();

@@ -1,0 +1,179 @@
+// Players: the name other players see, and how many players a game takes.
+//
+// Names. The game names a player with Steam's persona name (ISteamFriends::GetPersonaName, the first function of the
+// SteamFriends015 interface the game gets through SteamInternal_ContextInit). With the mod, a name of your own
+// (Multiplayer > Your name) replaces it everywhere the game shows it, and the mod uses it too: in the link (link.cpp),
+// in the list of games on your network (worldlist.cpp) and on the internet world list (p2p.cpp). In split screen,
+// player 1 names the other players and each copy gets its player's name. Nothing on disk changes (steam_emu.ini and the
+// Steam files are left alone): the name is swapped in memory.
+//
+// Player limit. Story co-op takes up to 4 players, as the game's story was made for. A game hosted as "Free roam and
+// Chaos Squad" takes up to 8 (Chaos Squad's own size; the game's session has room for 16), and there story missions
+// do not start: MissionState::StartMission (0x1244e00) refuses them on the host, except when Chaos Squad's own code
+// starts one of its missions (0x5a5390).
+#include "common.h"
+#include <math.h>
+#include "MinHook.h"
+
+// ------------------------------------------------------------ names
+typedef void* (__cdecl *ContextInit_t)(void*); static ContextInit_t o_ContextInit;
+typedef const char* (*PersonaName_t)(void* self); static PersonaName_t o_PersonaName; static void* s_friends;
+typedef const char* (*FriendName_t)(void* self, uint64_t id); static FriendName_t o_FriendName;
+static uint64_t s_mySteamId = 0;
+uint64_t PlayerSteamId() { return s_mySteamId; }
+const char* LinkNameOfSteam(uint64_t id);
+// Another player's name: the game asks Steam for it by that player's Steam ID (GetFriendPersonaName, the friends
+// interface's eighth function). The players in the game told the link their Steam IDs and names.
+static const char* Hook_FriendName(void* self, uint64_t id) {
+    const char* r = o_FriendName ? o_FriendName(self, id) : "";
+    const char* mine = id && id == s_mySteamId ? PlayerDisplayName() : LinkNameOfSteam(id);
+    static int told = 0; if (told < 12) { told++; Log("Names: the game asks for the name of %016llx: Steam says \"%s\"%s%s%s", (unsigned long long)id, r ? r : "", mine ? ", shown as \"" : "", mine ? mine : "", mine ? "\"" : ""); }
+    return mine && *mine ? mine : r;
+}
+static char s_steamName[64];
+static const char* Hook_PersonaName(void* self) {
+    const char* steam = o_PersonaName ? o_PersonaName(self) : "";
+    if (steam && *steam && !*s_steamName) snprintf(s_steamName, sizeof s_steamName, "%s", steam);
+    return *cfg.playerName ? cfg.playerName : steam;
+}
+static bool Exec(void* p) { MEMORY_BASIC_INFORMATION mi; return p && VirtualQuery(p, &mi, sizeof mi) && mi.State == MEM_COMMIT && (mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)); }
+static bool Readable(void* p, size_t n) { MEMORY_BASIC_INFORMATION mi; return p && VirtualQuery(p, &mi, sizeof mi) && mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && (uint8_t*)p + n <= (uint8_t*)mi.BaseAddress + mi.RegionSize; }
+// The game's Steam context (client, user, friends, utils, matchmaking...): the friends interface's first function is
+// the persona name. Its table is swapped once, in memory.
+static void* __cdecl Hook_ContextInit(void* data) {
+    void* ctx = o_ContextInit(data);
+    if (!s_friends && Readable(ctx, 0x18)) {
+        void* friends = ((void**)ctx)[2];
+        if (Readable(friends, 8)) {
+            void** vt = *(void***)friends;
+            if (Readable(vt, 8) && Exec(vt[0]) && vt[0] != (void*)Hook_PersonaName) {
+                DWORD old; if (VirtualProtect(vt, sizeof(void*), PAGE_READWRITE, &old)) {
+                    o_PersonaName = (PersonaName_t)vt[0]; vt[0] = (void*)Hook_PersonaName; VirtualProtect(vt, sizeof(void*), old, &old);
+                    if (Exec(vt[7]) && VirtualProtect(&vt[7], sizeof(void*), PAGE_READWRITE, &old)) { o_FriendName = (FriendName_t)vt[7]; vt[7] = (void*)Hook_FriendName; VirtualProtect(&vt[7], sizeof(void*), old, &old); }
+                    // this PC's Steam ID: ISteamUser::GetSteamID (third function; the ID comes back through a pointer)
+                    void* user = ((void**)ctx)[1];
+                    if (Readable(user, 8)) { void** uvt = *(void***)user; if (Readable(uvt, 24) && Exec(uvt[2])) { uint64_t id = 0; ((void (*)(void*, uint64_t*))uvt[2])(user, &id); s_mySteamId = id; } }
+                    s_friends = friends;
+                    const char* steam = o_PersonaName(friends); if (steam) snprintf(s_steamName, sizeof s_steamName, "%s", steam);
+                    Log("Names: Steam name \"%s\" (Steam ID %016llx)%s%s%s", s_steamName, (unsigned long long)s_mySteamId, *cfg.playerName ? ", shown as \"" : "", cfg.playerName, *cfg.playerName ? "\"" : "");
+                }
+            }
+        }
+    }
+    return ctx;
+}
+const char* PlayerDisplayName() {
+    static char computer[64];
+    if (*cfg.playerName) return cfg.playerName;
+    if (*s_steamName) return s_steamName;
+    if (!*computer) { DWORD k = sizeof computer; if (!GetComputerNameA(computer, &k)) snprintf(computer, sizeof computer, "Player"); }
+    return computer;
+}
+// ------------------------------------------------------------ The names over other players' heroes
+// The game updates each HUD marker with 0x12a0760(marker, data, index). data+0 is the marker's kind (2 = a friend's hero)
+// and data+0xc where it points in the world (1.9 m above the hero). Inside, it calls the HUD (0x1954400, "UpdatePOI",
+// 10 values: the marker's number, then what POIAlly.Update gets). The HUD runs its script later, on its own, so the
+// place is matched to the call by the screen position it was given: each friend's marker is noted here with the
+// player whose hero is there, and POIAlly.Update (patched, menu_patch_data.h) asks for the name with that position.
+static const uint32_t kPoiUpdate = 0x12a0760, kHudCall = 0x1954400;
+typedef void (*PoiUpdate_t)(void* poi, uint8_t* data, int index); static PoiUpdate_t o_PoiUpdate;
+typedef bool (*HudCall_t)(void* hud, const char* name, uint8_t* values, uint32_t count, void* a5, float a6, int a7, void* a8); static HudCall_t o_HudCall;
+static thread_local const uint8_t* t_poi = nullptr;
+struct NamedMark { double x, y; char name[40]; ULONGLONG at; };
+static NamedMark s_marks[32]; static int s_markNext; static SRWLOCK s_markLock = SRWLOCK_INIT;
+const char* LinkNameNear(const float* xyz, float maxDist);
+static void Hook_PoiUpdate(void* poi, uint8_t* data, int index) {
+#ifdef SOR_DEV
+    { extern void CoopDumpMarker(const uint8_t*); extern bool InWorld(); if (data && InWorld()) CoopDumpMarker(data); }
+#endif
+    const uint8_t* was = t_poi; t_poi = data;
+    o_PoiUpdate(poi, data, index);
+    t_poi = was;
+}
+static bool Hook_HudCall(void* hud, const char* name, uint8_t* v, uint32_t count, void* a5, float a6, int a7, void* a8) {
+    if (t_poi && *(const uint32_t*)t_poi == 2 && v && count >= 4 && name && !strcmp(name, "UpdatePOI")) {
+        // a value: +0x18 its kind (5 = number), +0x20 the number
+        uint32_t tx = *(uint32_t*)(v + 0x30 * 2 + 0x18) & 0x8f, ty = *(uint32_t*)(v + 0x30 * 3 + 0x18) & 0x8f;
+#ifdef SOR_DEV
+        { static int said = 0; if (said < 4) { said++; char line[400]; int k = 0;
+            for (uint32_t i = 0; i < count && i < 10; i++) { uint32_t t = *(uint32_t*)(v + 0x30 * i + 0x18); k += snprintf(line + k, sizeof line - k, " [%u] %x:", i, t);
+                if ((t & 0x8f) == 5) k += snprintf(line + k, sizeof line - k, "%g", *(double*)(v + 0x30 * i + 0x20)); else if ((t & 0x8f) == 6) k += snprintf(line + k, sizeof line - k, "\"%.20s\"", *(const char**)(v + 0x30 * i + 0x20)); }
+            Log("dev: friend's marker to the HUD:%s", line); } }
+#endif
+        if (tx == 5 && ty == 5) {
+            const float* at = (const float*)(t_poi + 0xc); float hero[3] = { at[0], at[1] - 1.9f, at[2] };
+            if (const char* nm = LinkNameNear(hero, 15.0f)) {
+                AcquireSRWLockExclusive(&s_markLock);
+                NamedMark& m = s_marks[s_markNext++ & 31];
+                m.x = *(double*)(v + 0x30 * 2 + 0x20); m.y = *(double*)(v + 0x30 * 3 + 0x20); snprintf(m.name, sizeof m.name, "%s", nm); m.at = GetTickCount64();
+                ReleaseSRWLockExclusive(&s_markLock);
+            }
+        }
+    }
+    return o_HudCall(hud, name, v, count, a5, a6, a7, a8);
+}
+static bool NameAtMark(double x, double y, char* out, size_t n) {
+    bool ok = false; ULONGLONG now = GetTickCount64(), best = 0;
+    AcquireSRWLockShared(&s_markLock);
+    for (auto& m : s_marks) if (m.at && now - m.at < 3000 && fabs(m.x - x) < 0.01 && fabs(m.y - y) < 0.01 && m.at >= best) { best = m.at; snprintf(out, n, "%s", m.name); ok = true; }
+    ReleaseSRWLockShared(&s_markLock);
+    return ok;
+}
+// The name over another player's hero. The HUD's POIAlly marker asks with what the game gave it:
+// "<5th>|<name>|<8th>|<x>|<y>". The game has no name for them on PC: the link's names are used.
+int LinkNames(char (*out)[40], int max); int LinkPlayers();
+const char* AllyName(const char* args) {
+    static char ring[8][48]; static volatile LONG at = 0; char* b = ring[InterlockedIncrement(&at) & 7];
+    char f[5][64] = {}; const char* p = args;
+    for (int i = 0; i < 5 && p; i++) { const char* q = strchr(p, '|'); size_t n = q ? (size_t)(q - p) : strlen(p); snprintf(f[i], sizeof f[i], "%.*s", (int)(n < 63 ? n : 63), p); p = q ? q + 1 : nullptr; }
+    static int told = 0; if (told < 8) { told++; Log("Names: a friend's marker asks for a name (\"%s\", \"%s\", %s, at %s %s)", f[0], f[1], f[2], f[3], f[4]); }
+    if (*f[1] && strcmp(f[1], "null")) { snprintf(b, 48, "%s", f[1]); return b; }        // the game had a name
+    if (*f[3] && *f[4] && NameAtMark(strtod(f[3], nullptr), strtod(f[4], nullptr), b, 48)) {
+        static int said = 0; if (said < 4) { said++; Log("Names: the friend's marker at %s %s is %s's", f[3], f[4], b); }
+        return b;
+    }
+    char names[8][40]; int n = LinkNames(names, 8);                                    // one other player: it is theirs
+    const char* me = PlayerDisplayName(); const char* other = nullptr; int others = 0;
+    for (int i = 0; i < n; i++) if (strcmp(names[i], me)) { other = names[i]; others++; }
+    snprintf(b, 48, "%s", others == 1 ? other : "");
+    return b;
+}
+void NameChanged() { static DWORD last; if (GetTickCount() - last > 2000) { last = GetTickCount(); Log("Names: now \"%s\"", PlayerDisplayName()); } }
+void InstallNames() {
+    if (!HookExport("steam_api64.dll", "SteamInternal_ContextInit", (void*)Hook_ContextInit, (void**)&o_ContextInit)) Log("Names: Steam's context not found (the Steam name is used)");
+}
+
+// ------------------------------------------------------------ 8 players: no story missions
+static const uint32_t kStartMission = 0x1244e00, kCsStartLo = 0x5a5390, kCsStartHi = 0x5a54f4, kFromNetwork = 0x4d6a6;
+typedef void (*StartMission_t)(void* ms, void* def, bool flag); static StartMission_t o_StartMission;
+int LinkRole(); int LinkMaxPlayers(); int LinkPlayers();
+static void Hook_StartMission(void* ms, void* def, bool flag) {
+    uintptr_t from = (uintptr_t)__builtin_return_address(0) - (uintptr_t)g_exe;
+    bool byNetwork = ms && ((uint8_t*)ms)[kFromNetwork];
+    if (LinkRole() == 1 && LinkMaxPlayers() == 8 && !byNetwork && !(from >= kCsStartLo && from < kCsStartHi)) {
+        Log("Missions: a story mission did not start (free roam game for up to 8 players; called from +0x%llx)", (unsigned long long)from);
+        OverlayNotify("Story missions are off in a free roam game for 8 players: host a story co-op game (up to 4) for them");
+        return;
+    }
+    o_StartMission(ms, def, flag);
+}
+static bool Matches(uint32_t rva, const char* hex) {
+    uint8_t* p = (uint8_t*)g_exe + rva; MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT) return false;
+    for (size_t i = 0; hex[i * 2] && hex[i * 2 + 1]; i++) { unsigned v; sscanf(hex + i * 2, "%2x", &v); if (p[i] != (uint8_t)v) return false; }
+    return true;
+}
+void InstallPoiNames() {
+    uint8_t* t = (uint8_t*)g_exe + kPoiUpdate; uint8_t* h = (uint8_t*)g_exe + kHudCall;
+    if (!Matches(kPoiUpdate, "488bc4448940185556574154415541564157") || !Matches(kHudCall, "488bc44154415641574881ec60020000")) { Log("Names: this Sunset.exe is different (the names over heroes are not matched)"); return; }
+    if (MH_CreateHook(t, (void*)Hook_PoiUpdate, (void**)&o_PoiUpdate) == MH_OK && MH_CreateHook(h, (void*)Hook_HudCall, (void**)&o_HudCall) == MH_OK &&
+        MH_EnableHook(t) == MH_OK && MH_EnableHook(h) == MH_OK)
+        Log("Names: the names over other players' heroes follow their heroes");
+}
+void InstallMissionGuard() {
+    uint8_t* t = (uint8_t*)g_exe + kStartMission;
+    if (Matches(kStartMission, "40555641544881ec80040000") && MH_CreateHook(t, (void*)Hook_StartMission, (void**)&o_StartMission) == MH_OK && MH_EnableHook(t) == MH_OK)
+        Log("Missions: 8-player games keep story missions off");
+    else Log("Missions: code not as expected (8-player games stay off)");
+}
+bool MissionGuardOk() { return o_StartMission != nullptr; }

@@ -4,6 +4,14 @@ Sunset Overdrive on PC, fixed up. The PCGamingWiki issues are fixed, and you get
 slider up to 120, an ultrawide fix, post-processing switches the game never had, a frame rate cap of your choice,
 support for almost every controller, and a modern in-game menu that works with mouse, keyboard or controller.
 
+**New in 1.6: your own name, your own controller, and 8 players in free roam.** Set **Your name** on the
+Multiplayer page: it shows in the world list, to the other players and over your hero in their game (where the game
+used to show its leftover "BashUrFace"). **Split screen** starts with a join screen like Iron Brigade Reborn's: each
+player presses A on the controller they want, or ENTER to play with the keyboard and mouse. Two players are now always
+one above the other, each picture fills its half, and **cutscenes play on player 1's whole screen**, not in every
+part. A **free roam and Chaos Squad** game takes **up to 8 players** (story missions are off in it); story co-op still
+takes 4. And **EXIT TO DESKTOP** is back at the bottom of the title screen, under the new **SPLIT SCREEN** item.
+
 **New in 1.5: play over the internet with no VPN, up to 4 players, and split screen.** Choose how players connect
 the way Iron Brigade Reborn does it: **Internet** (a listen server: the host's game is the server), **P2P** (through
 both routers, or a relay) or **your own network**, with a world list and invite codes; a VPN still works but is never
@@ -50,7 +58,7 @@ works offline.
 Installation
 -------
 
-1. Download `Sunset-Overdrive-Reborn-1.5.zip` from the [Releases](../../releases) page.
+1. Download `Sunset-Overdrive-Reborn-1.6.zip` from the [Releases](../../releases) page.
 2. Copy everything in it into the folder that contains `Sunset.exe`.
 3. Start the game. The mod's settings are in the game's Options menu; **F10** (or **Back + Start** on a controller)
    opens the mod's own menu with every option and its explanation.
@@ -83,11 +91,12 @@ Features
   three times farther before they fade out; **Level of Detail** (High, Very High, Maximum) makes the texture streamer
   load sharper textures for distant surfaces sooner. How buildings switch to simpler models in the distance is not
   changed yet.
-- **Play together (experimental):** up to 4 players in the host's world, over the internet with no VPN (listen server
-  or P2P), or on your own network. Host or join from MULTIPLAYER on the title screen: a world list, invite codes or an
+- **Play together (experimental):** up to 4 players in the host's story, or up to 8 in free roam, over the internet
+  with no VPN (listen server or P2P), or on your own network, each with the name they choose. Host or join from MULTIPLAYER on the title screen: a world list, invite codes or an
   address. See [Playing together](#playing-together).
 - **Split screen:** 2 to 4 players on one PC. Each extra player gets a copy of the game in their part of the screen
-  (halves or quarters), their own controller and their own saves, and joins player 1's game by itself. See
+  (halves one above the other, or quarters), the controller or keyboard and mouse they pick on the join screen, and
+  their own saves, and joins player 1's game by itself. Cutscenes play on player 1's whole screen. See
   [Split screen](#split-screen).
 - **Ultrawide:** on 21:9 and 32:9 screens the game cropped the top and bottom of the picture; now it shows more at
   the sides instead (Hor+).
@@ -133,7 +142,7 @@ PCGamingWiki issues
 | Weapon-switch keybinds swap, and do not stick | Fixed. The game bound the Next Weapon row's key to "previous" and the other way round, so the two swapped whenever you applied; and a change only took once you left the menu. Both are fixed: what you set is what you get, right away |
 | Textures and shadows flicker on Windows 7 below 1080p | Not reproduced (Windows 11). Keep the game at 1080p or more and use **Render Scale** for a lighter load |
 | The game does not start, or crashes on New Game | Not reproduced in 1.5 (a dozen cold starts and a new game). An antivirus that blocks `Sunset.exe` can cause it |
-| No multiplayer on PC | Back, experimental: up to 4 players in the host's world over the internet (no VPN), P2P or your own network, and split screen (see [Playing together](#playing-together)); Chaos Squad matches not yet |
+| No multiplayer on PC | Back, experimental: up to 4 players in the host's story (8 in free roam) over the internet (no VPN), P2P or your own network, and split screen (see [Playing together](#playing-together)); Chaos Squad matches not yet |
 | Button prompts are always Xbox | PlayStation and Nintendo pictures, chosen by the controller in use (Options > Gameplay > Button Prompts) |
 | No vibration on the Steam version | Not yet: the Steam build sends no vibration to XInput |
 
@@ -142,8 +151,15 @@ Playing together
 -------
 
 **Experimental.** Sunset Overdrive on PC still has Insomniac's own LAN network code, unused since Chaos Squad's
-Xbox servers shut down. The mod brings it back for co-op in the host's world, for up to **4 players** (the host and 3
-friends):
+Xbox servers shut down. The mod brings it back for co-op in the host's world. The host chooses the kind of game
+(**Game type** on the Multiplayer page, before hosting):
+
+| Game type | Players | What you can do |
+| --- | --- | --- |
+| **Story co-op** (default) | Up to **4** (the host and 3 friends) | The host's story, missions and cutscenes, with friends tagging along |
+| **Free roam and Chaos Squad** | Up to **8** | Free roam in the host's world, and Chaos Squad when it is playable. Story missions do not start in this game |
+
+In a story co-op game:
 
 - **The host** plays their own save: the story, every cutscene, their progress.
 - **Friends who join** tag along in the host's world. You see each other, free roam together and fight the same
@@ -153,7 +169,11 @@ friends):
   it is far. **Go to the host** on the Multiplayer page does it at once, and **Follow the host** turns the automatic
   part off for free roaming on your own. When the host dies, the checkpoint restart brings everyone back anyway.
 
-Everyone needs the same version of Sunset Overdrive Reborn (1.5) and the same Steam version of the game.
+Everyone needs the same version of Sunset Overdrive Reborn (1.6) and the same Steam version of the game.
+
+**Your name:** type it in **Your name** on the Multiplayer page (title screen, **MULTIPLAYER**, or F10). It is what
+the world list, the join screen and the other players see, and the name over your hero in their game. Left empty, your
+Steam name is used. It is saved as `Name=` under `[Multiplayer]` in `SunsetOverdriveReborn.ini`.
 
 The title screen keeps single player and multiplayer apart, the way co-op games such as Saints Row do: **Continue
 Game**, **New Game** and **Load Game** are single player, and **MULTIPLAYER** opens the Multiplayer page. The same page
@@ -174,7 +194,7 @@ Game as usual. The page shows your **invite code** (8 letters and digits, with a
 the world list** to let anyone find it; otherwise friends join with the code. Friends can join while you play.
 
 **To join:** title screen, **MULTIPLAYER**. The list shows games on your network and public games on the internet,
-with their player count: press **Join** next to one (**Refresh the world list** looks again). Or type the host's
+with their player count and kind of game: press **Join** next to one (**Refresh the world list** looks again). Or type the host's
 invite code, or an address (`192.168.1.20`, `203.0.113.7:39750`), and press **Join**. The game loads the host's world.
 
 Under the hood: the game's network code only ever spoke to addresses on one network, and it drops any packet that
@@ -206,25 +226,29 @@ Split screen
 2 to 4 players on one PC, the way Iron Brigade Reborn does it: the game draws one player's view, so each extra player
 gets **a copy of the game of their own**, in their part of the screen, and it joins player 1's game by itself.
 
-1. Plug in a controller for each extra player (player 1 can use the keyboard and mouse, or a controller too).
-2. On the title screen, F10, **Multiplayer**, **Split screen (one PC)**: choose the number of players and, for two,
-   **One above the other** or **Side by side**. Press **Start split screen**.
-3. Press Continue Game or Load Game. The other players' games join as soon as you are in the world.
+1. Plug in a controller for each player who wants one.
+2. On the title screen, choose **SPLIT SCREEN** (or F10, **Multiplayer**, **Choose players**). The join screen opens.
+3. Each player presses **A** on the controller they will play with, or **ENTER** on the keyboard to play with the
+   keyboard and mouse. Players are numbered in the order they join. **B** or **ESC** leaves.
+4. When everyone is in, press **START** or **SPACE**. The other players' games start in their parts of the screen.
+5. Press Continue Game or Load Game. The other players' games join as soon as you are in the world.
 
-- **Screen layout:** 2 players one above the other or side by side, 3 or 4 players in quarters. The game draws a 16:9
-  picture at most this tall, so side by side shows bars above and below; one above the other fills the screen
-  (the ultrawide fix widens each half).
-- **Controllers:** player 2 gets the first controller (the second if player 1 uses one), and so on, in the order they
-  were plugged in. A player's game only reads their own controller, and never takes the keyboard from player 1.
+- **Screen layout:** 2 players one above the other, 3 or 4 players in quarters. Each picture fills its part (wider
+  than 16:9, the way the ultrawide fix does it); the HUD stays in the middle.
+- **Controls:** each player plays with what they chose on the join screen, and a game only reads its own player's
+  controller. One player can have the keyboard and mouse: any player, not only player 1.
+- **Cutscenes** play on player 1's whole screen, on top of the other parts, and the parts come back when it ends.
+- **Names:** player 1 uses **Your name**; players 2 to 4 can be named on the Multiplayer page (F10), under Split
+  screen. Each name shows over that player's hero.
 - **Saves:** each extra player's game keeps its saves in `SunsetOverdriveReborn\SplitScreen\Player N` (a copy of
   player 1's the first time), and never writes to player 1's.
 - **Sound** comes from player 1's game only.
-- **End split screen** (same page) closes the other games and gives player 1 the whole screen back; closing player 1's
-  game closes them too.
+- Split screen hosts a story co-op game (up to 4), so friends on the internet can join too.
+- **End split screen** (F10, Multiplayer) closes the other games and gives player 1 the whole screen back; closing
+  player 1's game closes them too.
 - Every copy of the game uses memory and graphics power of its own: 4 players need a strong PC (tested on a Radeon
   RX 9070 XT at 3840x2160).
-- Hosting starts from the title screen: from inside a single-player game, quit to the title screen first.
-
+- Split screen starts from the title screen: from inside a single-player game, quit to the title screen first.
 
 Tested
 -------
@@ -257,6 +281,15 @@ card, so whether it is gone on the drivers that showed it is for you to tell me.
 was not available (the test router refused), so the Internet choice was tested through its P2P fallback. Real
 controllers, ultrawide screens and players on two different PCs over the internet are not tested yet: report what you
 find.
+In 1.6: the title screen with all seven items (EXIT TO DESKTOP shows again and asks before quitting); the split screen
+join screen (player 1 on the keyboard and a test controller for player 2, and the other way round) and two players one
+above the other, both pictures filling their halves, in the host's world; the names over the heroes ("Player 2" in the
+host's game and the host's name in player 2's, matched to each hero by where it is on screen); a cutscene in split
+screen (the game's cutscene signal set by hand) taking player 1's game to the whole screen and back; the player limits
+with test connections (a story co-op host let in 4 and turned the 5th away, a free roam host let in 8 and turned the
+9th away); and a story mission asked for in a free roam game for 8 (it did not start, and the notice showed). Not
+tested in 1.6: eight real copies of the game in one world, 3 or 4 players in split screen, and a real story cutscene
+during split screen.
 
 
 Supported game versions

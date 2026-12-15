@@ -274,7 +274,9 @@ class Patch:
         s.swap_wheel_icons()
         return s
 
-    # ---- the title screen (ui/export/lobby/title.gfx): a MULTIPLAYER item after the single player ones
+    # ---- the title screen (ui/export/lobby/title.gfx): MULTIPLAYER and SPLIT SCREEN after the single player ones.
+    # The list shows 5 rows (itemsToShow): the two new items pushed the game's own EXIT TO DESKTOP out of sight, so it
+    # shows 7 now (CONTINUE GAME, NEW GAME, LOAD GAME, MULTIPLAYER, SPLIT SCREEN, OPTIONS, EXIT TO DESKTOP).
     def build_title(s):
         a = s.a
         s.pubns = next(i for i, ns in enumerate(a.nss) if ns and ns[0] == 0x16 and a.s(ns[1]) == '')
@@ -282,29 +284,67 @@ class Patch:
         ci = s.find_class('TitleMenu', 'Menu'); s.ci = ci
         m = s.method_of(ci, 'UpdatePlayAsData')
         tb = s.P.bodies[s.method_of(ci, 'ToOptions')]
-        # the new method: SorMultiplayer() { ExternalInterface.call('localize', 'SOR_OPEN_MULTIPLAYER') }
-        A = Asm(); A.op('getlocal0'); A.op('pushscope')
-        A.op('getlex', s.harvest_any('getlex', 'ExternalInterface')); A.op('pushstring', s.string('localize'))
-        A.op('pushstring', s.string('SOR_OPEN_MULTIPLAYER')); A.op('callpropvoid', s.harvest_any('callpropvoid', 'call'), 2)
-        A.op('returnvoid'); code = A.build()
-        mi = s.P.methods[1] + len(s.new_methods)
-        s.new_methods.append(u30b(0) + u30b(0) + u30b(s.string('SorMultiplayer')) + bytes([0]))
-        s.new_bodies.append(u30b(mi) + u30b(3) + u30b(1) + u30b(tb['isd']) + u30b(tb['msd']) + u30b(len(code)) + code + u30b(0) + u30b(0))
-        tname = s.qname('SorMultiplayer')
-        s.class_traits[ci] = [u30b(tname) + bytes([0x01]) + u30b(0) + u30b(mi)]
-        # the list item, where the "has saves" and "no saves" branches meet (the jump's target), before OPTIONS
+        traits = []; items = b''
+        for method, request, label in (('SorMultiplayer', 'SOR_OPEN_MULTIPLAYER', 'SOR_TITLE_MULTIPLAYER'),
+                                       ('SorSplitScreen', 'SOR_OPEN_SPLITSCREEN', 'SOR_TITLE_SPLITSCREEN')):
+            # the new method: <method>() { ExternalInterface.call('localize', '<request>') }
+            A = Asm(); A.op('getlocal0'); A.op('pushscope')
+            A.op('getlex', s.harvest_any('getlex', 'ExternalInterface')); A.op('pushstring', s.string('localize'))
+            A.op('pushstring', s.string(request)); A.op('callpropvoid', s.harvest_any('callpropvoid', 'call'), 2)
+            A.op('returnvoid'); code = A.build()
+            mi = s.P.methods[1] + len(s.new_methods)
+            s.new_methods.append(u30b(0) + u30b(0) + u30b(s.string(method)) + bytes([0]))
+            s.new_bodies.append(u30b(mi) + u30b(3) + u30b(1) + u30b(tb['isd']) + u30b(tb['msd']) + u30b(len(code)) + code + u30b(0) + u30b(0))
+            tname = s.qname(method)
+            traits.append(u30b(tname) + bytes([0x01]) + u30b(0) + u30b(mi))
+            # the list item: { label: Localize('<label>'), externMethodName: null, func: this.<method> }
+            B = Asm(); B.op('getlocal2')
+            B.op('pushstring', s.string('label'))
+            B.op('findpropstrict', s.harvest(s.method_of(ci, 'Intro'), 'findpropstrict', 'Localize'))
+            B.op('pushstring', s.string(label))
+            B.op('callproperty', s.harvest(s.method_of(ci, 'Intro'), 'callproperty', 'Localize'), 1)
+            B.op('pushstring', s.string('externMethodName')); B.op('pushnull')
+            B.op('pushstring', s.string('func')); B.op('getlocal0'); B.op('getproperty', tname)
+            B.op('newobject', 3); B.op('callpropvoid', s.harvest(m, 'callpropvoid', 'push'), 1)
+            items += B.build()
+        s.class_traits[ci] = traits
+        # where the "has saves" and "no saves" branches meet (the jump's target), before OPTIONS
         ins = instrs(a, s.code(m))
         jumps = [(at, ln, ops) for at, c, ops, ln in ins if c == 0x10]
         at, ln, ops = jumps[0]; join = at + ln + ops[0]
-        B = Asm(); B.op('getlocal2')
-        B.op('pushstring', s.string('label'))
-        B.op('findpropstrict', s.harvest(m if False else s.method_of(ci, 'Intro'), 'findpropstrict', 'Localize'))
-        B.op('pushstring', s.string('SOR_TITLE_MULTIPLAYER'))
-        B.op('callproperty', s.harvest(s.method_of(ci, 'Intro'), 'callproperty', 'Localize'), 1)
-        B.op('pushstring', s.string('externMethodName')); B.op('pushnull')
-        B.op('pushstring', s.string('func')); B.op('getlocal0'); B.op('getproperty', tname)
-        B.op('newobject', 3); B.op('callpropvoid', s.harvest(m, 'callpropvoid', 'push'), 1)
-        s.patch_body(m, [(join, B.build())], 1)
+        s.patch_body(m, [(join, items)], 1)
+        # itemsToShow 5 -> 7 where the stage sets up playAsList (pushbyte 5; setproperty itemsToShow after getproperty playAsList)
+        n = 0
+        for mm, b in s.P.bodies.items():
+            ii = instrs(a, s.code(mm))
+            for k in range(2, len(ii)):
+                at, c, ops, ln = ii[k - 1]
+                if c == 0x24 and ops[0] == 5 and ii[k][1] == 0x61 and a.mn(ii[k][2][0]) == 'itemsToShow' and \
+                   ii[k - 2][1] == 0x66 and a.mn(ii[k - 2][2][0]) == 'playAsList':
+                    s.edits.append((b['code_off'] + at + 1, 1, bytes([7]))); n += 1
+        assert n == 1, 'playAsList itemsToShow found %d times' % n
+        return s
+
+    # ---- the HUD's markers (ui/export/HUD/POIs.gfx): the name over another player's hero. The game gives POIAlly.Update
+    # the name to show (its sixth argument), but on PC it has none and the marker kept its placeholder text. Before the
+    # name is compared, it is passed through the mod: name = localize("SOR_ALLY|" + <5th> + "|" + <6th> + "|" + <8th>).
+    def build_pois(s):
+        a = s.a
+        s.pubns = next(i for i, ns in enumerate(a.nss) if ns and ns[0] == 0x16 and a.s(ns[1]) == '')
+        s.class_traits = {}
+        ci = s.find_class('POIAlly', 'POI')
+        m = s.method_of(ci, 'Update')
+        ins = instrs(a, s.code(m))
+        at = next(at for at, c, ops, ln in ins if c == 0x60 and a.mn(ops[0]) == '_text')       # getlex _text
+        A = Asm()
+        A.op('getlex', s.harvest_any('getlex', 'ExternalInterface')); A.op('pushstring', s.string('localize'))
+        A.op('pushstring', s.string('SOR_ALLY|')); A.op('getlocal', 5); A.op('add')
+        A.op('pushstring', s.string('|')); A.op('add'); A.op('getlocal', 6); A.op('add')
+        A.op('pushstring', s.string('|')); A.op('add'); A.op('getlocal', 8); A.op('add')
+        A.op('pushstring', s.string('|')); A.op('add'); A.op('getlocal', 2); A.op('add')       # where the HUD put it
+        A.op('pushstring', s.string('|')); A.op('add'); A.op('getlocal', 3); A.op('add')
+        A.op('callproperty', s.harvest_any('callproperty', 'call'), 2); A.op('coerce_s'); A.op('setlocal', 6)
+        s.patch_body(m, [(at, A.build())], 4)
         return s
 
     def swap_wheel_icons(s):
@@ -545,9 +585,9 @@ def apply(data, edits):
     out += data[cur:]
     return bytes(out)
 
-def make(path, wheel_only=False, title=False):
+def make(path, wheel_only=False, title=False, pois=False):
     data = open(path, 'rb').read()
-    p = Patch(data).build_title() if title else Patch(data).build(wheel_only)
+    p = Patch(data).build_pois() if pois else Patch(data).build_title() if title else Patch(data).build(wheel_only)
     edits = p.finish()
     new = apply(data, edits)
     # check: the result parses and the new code disassembles cleanly
@@ -567,6 +607,7 @@ def main():
     pause, lobby, out = sys.argv[1:4]
     root = sys.argv[4] if len(sys.argv) > 4 else None      # ui/export/uimanageras3.swf
     title = sys.argv[5] if len(sys.argv) > 5 else None     # ui/export/lobby/title.gfx
+    pois = sys.argv[6] if len(sys.argv) > 6 else None      # ui/export/HUD/POIs.gfx
     lines = ['// Generated by source/tools/menupatch.py from the game\'s own Options menu files. Do not edit.',
              '// Each entry: the file it fits (size, CRC-32) and the edits (offset, bytes removed, bytes inserted).',
              '#pragma once', '#include <stdint.h>', '',
@@ -574,8 +615,8 @@ def main():
              'struct MenuPatch { const char* name; uint32_t size, crc, newSize; int edits; const MenuEdit* list; };',
              'struct MenuRow { const char* group; const char* key; const char* title; int values; const char* const* labels; };', '']
     patches = []
-    for name, path in (('pause', pause), ('lobby', lobby)) + ((('root', root),) if root else ()) + ((('title', title),) if title else ()):
-        data, edits, new = make(path, name == 'root', name == 'title')
+    for name, path in (('pause', pause), ('lobby', lobby)) + ((('root', root),) if root else ()) + ((('title', title),) if title else ()) + ((('pois', pois),) if pois else ()):
+        data, edits, new = make(path, name == 'root', name == 'title', name == 'pois')
         for i, (o, l, n) in enumerate(edits):
             lines.append('static const uint8_t k_%s_%d[] = { %s };' % (name, i, cbytes(n) or '0'))
         lines.append('static const MenuEdit k_%s_edits[] = {' % name)
