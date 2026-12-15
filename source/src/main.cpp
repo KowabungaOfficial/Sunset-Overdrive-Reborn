@@ -45,7 +45,7 @@ static const Field kFields[] = {
     I("Controls", "MenuKey", menuKey, 1, 254), I("Controls", "ButtonPrompts", buttonPrompts, 0, 3),
     I("Multiplayer", "FollowHost", coopFollow, 0, 1), S("Multiplayer", "TestLaunchOptions", mpArgs),
     I("Multiplayer", "Network", netMode, 0, 2), I("Multiplayer", "PublicGame", mpPublic, 0, 1), I("Multiplayer", "UPnP", upnp, 0, 1),
-    S("Multiplayer", "Name", playerName), I("Multiplayer", "GameType", gameType, 0, 1),
+    S("Multiplayer", "Name", playerName), I("Multiplayer", "GameType", gameType, 0, 2),
     S("SplitScreen", "Player2Name", splitName[2]), S("SplitScreen", "Player3Name", splitName[3]), S("SplitScreen", "Player4Name", splitName[4]), I("SplitScreen", "GuestsLoadOwnSave", splitOwnSave, 0, 1), I("Multiplayer", "NameChosen", nameChosen, 0, 1),
     S("Advanced", "LaunchOptions", extraArgs), I("Advanced", "VerboseLog", verbose, 0, 1),
 };

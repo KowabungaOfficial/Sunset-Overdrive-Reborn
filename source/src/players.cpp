@@ -7,10 +7,10 @@
 // player 1 names the other players and each copy gets its player's name. Nothing on disk changes (steam_emu.ini and the
 // Steam files are left alone): the name is swapped in memory.
 //
-// Player limit. Story co-op takes up to 4 players, as the game's story was made for. A game hosted as "Free roam and
-// Chaos Squad" takes up to 8 (Chaos Squad's own size; the game's session has room for 16), and there story missions
-// do not start: MissionState::StartMission (0x1244e00) refuses them on the host, except when Chaos Squad's own code
-// starts one of its missions (0x5a5390).
+// Player limit. Story co-op takes up to 4 players, as the game's story was made for. A free roam or Chaos Squad game
+// takes up to 8 (Chaos Squad's own size; the game's session has room for 16). In free roam story missions do not start:
+// MissionState::StartMission (0x1244e00) refuses them on the host, except the crafting system's Night Defense missions
+// (0x5a5390). In a Chaos Squad match (game mode 1, chaos.cpp) every mission starts: they are the match's riot missions.
 #include "common.h"
 #include <math.h>
 #include "MinHook.h"
@@ -151,7 +151,9 @@ int LinkRole(); int LinkMaxPlayers(); int LinkPlayers();
 static void Hook_StartMission(void* ms, void* def, bool flag) {
     uintptr_t from = (uintptr_t)__builtin_return_address(0) - (uintptr_t)g_exe;
     bool byNetwork = ms && ((uint8_t*)ms)[kFromNetwork];
-    if (LinkRole() == 1 && LinkMaxPlayers() == 8 && !byNetwork && !(from >= kCsStartLo && from < kCsStartHi)) {
+    int gameMode = ((int (*)())((uint8_t*)g_exe + 0x12aa140))();       // 1: Chaos Squad, whose missions always start
+    static int csShown = 0; if (gameMode == 1 && csShown++ < 20) Log("Missions: Chaos Squad starts a mission (called from +0x%llx)", (unsigned long long)from);
+    if (gameMode != 1 && LinkRole() == 1 && LinkMaxPlayers() == 8 && !byNetwork && !(from >= kCsStartLo && from < kCsStartHi)) {
         Log("Missions: a story mission did not start (free roam game for up to 8 players; called from +0x%llx)", (unsigned long long)from);
         OverlayNotify("Story missions are off in a free roam game for 8 players: host a story co-op game (up to 4) for them");
         return;

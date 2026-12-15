@@ -227,11 +227,25 @@ static void RunJob(void*) {
     else { char l[64]; snprintf(l, sizeof l, "speed run %.0f m/s, %.0f m", s_runSpeed, s_runDist); FrameTimesStop(l); s_runLast = 0; s_runEnd = 0; }
 }
 #ifdef SOR_DEV
+// Dev: "coop warp x,y,z" puts this PC's hero there (with the loading screen when far).
+static float s_warpTo[3];
+static void WarpJob(void*) {
+    Hero h[32]; int n = Heroes(h, 32); Hero* me = nullptr; for (int i = 0; i < n; i++) if (h[i].mine) { me = &h[i]; break; }
+    if (!me) { Log("dev: warp: no hero of this PC"); return; }
+    alignas(16) float m[16]; memcpy(m, me->m, sizeof m); m[12] = s_warpTo[0]; m[13] = s_warpTo[1]; m[14] = s_warpTo[2]; m[3] = m[7] = m[11] = 0; m[15] = 1;
+    float dx = me->m[12] - m[12], dy = me->m[13] - m[13], dz = me->m[14] - m[14]; float d = sqrtf(dx * dx + dy * dy + dz * dz);
+    typedef void (*Warp_t)(void* comp, const float* mat, uint8_t flags, void* lookAt, int extra);
+    ((Warp_t)(Base() + kWarp))(me->comp, m, d > kFadeDistance ? 0x80 : 0, nullptr, 0);
+    Log("dev: warp to %.1f %.1f %.1f (%.0f m)", m[12], m[13], m[14], d);
+}
 // Dev: what a HUD marker's data holds, beside the heroes (to find how a friend's marker points at its hero).
+static volatile LONG s_markReset = 0, s_markBrief = 0;
 void CoopDumpMarker(const uint8_t* data) {
     static const uint8_t* seen[24]; static int nSeen = 0; static int dumps = 0;
+    if (InterlockedExchange(&s_markReset, 0)) { nSeen = 0; dumps = 0; }
     for (int i = 0; i < nSeen; i++) if (seen[i] == data) return;
     if (nSeen >= 24 || dumps >= 24) return; seen[nSeen++] = data; dumps++;
+    if (s_markBrief) { const float* at = (const float*)(data + 0xc); Log("dev: mark %.1f,%.1f,%.1f kind %u text \"%.16s\"", at[0], at[1], at[2], *(uint32_t*)data, (const char*)(data + 0x40)); return; }
     Hero h[16]; int n = Heroes(h, 16);
     const float* at = (const float*)(data + 0xc); float best = 1e9f; int bi = -1;
     for (int i = 0; i < n; i++) { float dx = h[i].m[12] - at[0], dy = h[i].m[13] - at[1], dz = h[i].m[14] - at[2], d = sqrtf(dx * dx + dy * dy + dz * dz); if (d < best) { best = d; bi = i; } }
@@ -256,11 +270,47 @@ void CoopDev(const char* what) {
         s_group = atoi(what + 6);
         CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(1000); RunOnGameThread(GroupJob, nullptr); return 0; }, nullptr, 0, nullptr)); return; }
     if (what && !strncmp(what, "group", 5)) { s_group = atoi(what + 5); if (!RunOnGameThread(GroupJob, nullptr)) Log("zones: not in the world"); return; }
+    if (what && !strcmp(what, "waitzones")) { RunOnGameThread([](void*) {   // the zones the world load (state 12, 0x1261d92) still waits for
+        uint8_t* w = Base() + 0x3adef80; uint8_t* lvl = *(uint8_t**)(w + 0x10); int n = lvl ? *(int*)(lvl + 0x48) : 0;
+        Log("dev: world load state %d, busy flag %d, %d zones", *(int*)(w + 0x1833c), w[0x173f8], n);
+        typedef bool (*Loaded_t)(int); typedef const char* (*Name_t)(void*, int); int shown = 0;
+        for (int z = 0; z < n && z < 0x1000; z++) {
+            uint32_t bit = 1u << (z & 31); int word = (0xfff - z) >> 5;
+            bool wanted = (*(uint32_t*)(w + 0x218 + word * 4) & bit) != 0, skip = (*(uint32_t*)(w + 0xe18 + word * 4) & bit) != 0;
+            if (!wanted || skip) continue;
+            bool loaded = ((Loaded_t)(Base() + 0x1858490))(z + 3);
+            if (!loaded && shown++ < 40) Log("dev:   waiting for zone %d %s", z, ((Name_t)(Base() + 0x1941b60))(lvl, z));
+        }
+        Log("dev: %d zone(s) not loaded", shown); }, nullptr); return; }
+    if (what && !strcmp(what, "makeheroes")) { RunOnGameThread([](void*) { Log("dev: make heroes now"); ((bool (*)(void*))(Base() + 0x48e680))(Base() + 0x316bd50); }, nullptr); return; }
+    if (what && !strcmp(what, "marks")) { InterlockedExchange(&s_markBrief, 1); InterlockedExchange(&s_markReset, 1); return; }
+    if (what && !strncmp(what, "warp", 4)) { if (sscanf(what + 4, "%f,%f,%f", &s_warpTo[0], &s_warpTo[1], &s_warpTo[2]) == 3 && !RunOnGameThread(WarpJob, nullptr)) Log("dev: not in the world"); return; }
     if (what && !strncmp(what, "dist", 4)) { kFollowDistance = (float)atof(what + 4); Log("Co-op: follow distance %.0f m", kFollowDistance); return; }
     void (*fn)(void*) = what && !strcmp(what, "goto") ? GotoHostJob : what && !strcmp(what, "zones") ? ZonesJob : InfoJob;
     if (!RunOnGameThread(fn, nullptr)) Log("Co-op: not in the game world");
 }
 #endif
+// Puts this PC's hero at a place (game thread only), with the loading screen that waits for the world there (flag 0x80).
+bool CoopWarpMe(const float* at) {
+    Hero h[32]; int n = Heroes(h, 32); Hero* me = nullptr; for (int i = 0; i < n; i++) if (h[i].mine) { me = &h[i]; break; }
+    if (!me) return false;
+    alignas(16) float m[16]; memcpy(m, me->m, sizeof m); m[12] = at[0]; m[13] = at[1] + 0.3f; m[14] = at[2]; m[3] = m[7] = m[11] = 0; m[15] = 1;
+    typedef void (*Warp_t)(void* comp, const float* mat, uint8_t flags, void* lookAt, int extra);
+    ((Warp_t)(Base() + kWarp))(me->comp, m, 0x80, nullptr, 0);
+    return true;
+}
+// Another player's hero (the oldest one this PC sees: the host's), game thread only.
+bool CoopOtherHeroPos(float* xyz) {
+    Hero h[16]; int n = Heroes(h, 16);
+    for (int i = 0; i < n; i++) if (!h[i].mine) { xyz[0] = h[i].m[12]; xyz[1] = h[i].m[13]; xyz[2] = h[i].m[14]; return true; }
+    return false;
+}
+// Whether an actor is a hero in the world: where it is and whether it is this PC's (game thread only).
+bool CoopHeroOfActor(const void* actor, float* xyz, bool* mine) {
+    Hero h[16]; int n = Heroes(h, 16);
+    for (int i = 0; i < n; i++) if (h[i].actor == actor) { xyz[0] = h[i].m[12]; xyz[1] = h[i].m[13]; xyz[2] = h[i].m[14]; *mine = h[i].mine; return true; }
+    return false;
+}
 // This PC's hero's position (game thread only): the link tells the other players, so the names over heroes are right.
 bool CoopMyHeroPos(float* xyz) {
     Hero h[16]; int n = Heroes(h, 16);
@@ -274,6 +324,9 @@ void InstallCoop() {
     if (MH_CreateHook(Base() + kWarpInit, (void*)Hook_WarpInit, (void**)&o_WarpInit) != MH_OK || MH_EnableHook(Base() + kWarpInit) != MH_OK ||
         MH_CreateHook(Base() + kWarpFree, (void*)Hook_WarpFree, (void**)&o_WarpFree) != MH_OK || MH_EnableHook(Base() + kWarpFree) != MH_OK) { Log("Co-op: could not hook the hero warp"); return; }
     s_ok = true; Log("Co-op: following the host is ready");
+#ifdef SOR_DEV
+    extern void RiotDevHooks(); RiotDevHooks();
+#endif
 }
 
 #ifdef SOR_DEV
@@ -282,6 +335,44 @@ void InstallCoop() {
 // starts one the way the voting screen does (0x54e310): the riot component (type 0x3c67d40) on the actor 0x1290680
 // gives, then 0x5a5390(component, ID, phase, false). Needs the Chaos Squad mode (coop mode1, coop recheck) first.
 static int s_chaosStart = -1, s_chaosPhase = 0;
+// Logs of GameManagerRiotSquad: activation (vtable slot 7, 0x5590d0), its host start (0x55f650) and the game manager
+// spawn at world load (0x12a9fd0, which picks the actor by the game mode).
+typedef void (*Riot1_t)(void*); static Riot1_t o_RiotAct, o_RiotHostStart;
+static void Hook_RiotAct(void* m) { Log("dev: riot: GameManagerRiotSquad %p activates", m); o_RiotAct(m); }
+static void Hook_RiotHostStart(void* m) { Log("dev: riot: host start %p", m); o_RiotHostStart(m); }
+// The game manager's "spawn me" request (message 0): sent by a player's game with 0x12ab180, handled by the owner's
+// game manager in 0x12aac10.
+typedef void* (*Any4_t)(void*, void*, void*, void*); static Any4_t o_SpawnSend, o_SpawnRecv;
+static void* Hook_SpawnSend(void* m, void* a, void* b, void* c) {
+    Log("dev: spawn request sent by game manager %p (vtable +0x%llx, net byte %d)", m, m ? (unsigned long long)(*(uintptr_t*)m - (uintptr_t)Base()) : 0ull, m ? ((uint8_t*)m)[0x6e] : -1);
+    return o_SpawnSend(m, a, b, c);
+}
+static void* Hook_SpawnRecv(void* m, void* a, void* b, void* c) {
+    Log("dev: spawn request received by game manager %p (vtable +0x%llx)", m, m ? (unsigned long long)(*(uintptr_t*)m - (uintptr_t)Base()) : 0ull);
+    return o_SpawnRecv(m, a, b, c);
+}
+// Where heroes are made: HeroSystem (vtable 0x24a87e0) slot 13 (0x48e680) runs 0x12902f0, which asks the game manager
+// (vtable slot 17, riot 0x559160) for each local player's spawn point and makes the hero with 0x1290160.
+typedef void* (*Any6_t)(void*, void*, void*, void*, void*, void*); static Any6_t o_HeroSys13, o_SpawnAll, o_SpawnHero, o_RiotSpawnPt;
+static void* Hook_HeroSys13(void* a, void* b, void* c, void* d, void* e, void* f) {
+    void* stack[12]; USHORT k = RtlCaptureStackBackTrace(0, 12, stack, nullptr); char chain[256] = ""; size_t l = 0;
+    for (USHORT i = 0; i < k && l < sizeof chain - 16; i++) { uintptr_t v = (uintptr_t)stack[i]; if (v >= (uintptr_t)Base() && v < (uintptr_t)Base() + 0x5000000) l += snprintf(chain + l, sizeof chain - l, " +%llx", (unsigned long long)(v - (uintptr_t)Base())); }
+    Log("dev: hero system: make heroes, called from%s", chain); void* r = o_HeroSys13(a, b, c, d, e, f); Log("dev: hero system: make heroes -> %d", (int)(uintptr_t)r & 0xff); return r; }
+static void* Hook_SpawnAll(void* a, void* b, void* c, void* d, void* e, void* f) { Log("dev: spawn all players"); return o_SpawnAll(a, b, c, d, e, f); }
+static void* Hook_SpawnHero(void* a, void* b, void* c, void* d, void* e, void* f) { Log("dev: make a hero for player %u", (unsigned)(uintptr_t)b); return o_SpawnHero(a, b, c, d, e, f); }
+static void* Hook_RiotSpawnPt(void* a, void* b, void* c, void* d, void* e, void* f) {
+    void* r = o_RiotSpawnPt(a, b, c, d, e, f); const float* m = (const float*)c;
+    Log("dev: riot spawn point %.1f %.1f %.1f", m ? m[12] : 0, m ? m[13] : 0, m ? m[14] : 0); return r;
+}
+void RiotDevHooks() {
+    struct { uint32_t rva; void* fn; void** o; } g[] = { {0x48e680, (void*)Hook_HeroSys13, (void**)&o_HeroSys13}, {0x12902f0, (void*)Hook_SpawnAll, (void**)&o_SpawnAll},
+        {0x1290160, (void*)Hook_SpawnHero, (void**)&o_SpawnHero} };
+    for (auto& x : g) if (MH_CreateHook(Base() + x.rva, x.fn, x.o) == MH_OK) MH_EnableHook(Base() + x.rva);
+    struct { uint32_t rva; void* fn; void** o; } h[] = { {0x5590d0, (void*)Hook_RiotAct, (void**)&o_RiotAct},
+        {0x55f650, (void*)Hook_RiotHostStart, (void**)&o_RiotHostStart}, {0x12ab180, (void*)Hook_SpawnSend, (void**)&o_SpawnSend},
+        {0x12aac10, (void*)Hook_SpawnRecv, (void**)&o_SpawnRecv} };
+    for (auto& x : h) if (MH_CreateHook(Base() + x.rva, x.fn, x.o) == MH_OK) MH_EnableHook(Base() + x.rva);
+}
 static void* GetComp(uint8_t* actor, uint32_t type) {
     uint8_t* B = Base();
     if (*(uint16_t*)(actor + 0x88)) return ((void* (*)(void*, void*))(B + 0x198b8c0))(actor + 0x80, B + type);
@@ -307,7 +398,40 @@ static void ChaosJob(void*) {
     }
     s_chaosStart = -1;
 }
+// "riot info": the current game manager (0x12aa0d0: the component of the actor 0x12a9fd0 spawned for the game mode when
+// the world loaded: GameManagerCampaign, vtable 0x24c0180, or GameManagerRiotSquad, vtable 0x24c0278) and, for Chaos
+// Squad's, its fields.
+static int s_riotAct = 0; static char s_riotArea[32] = "Area1";
+static void RiotInfoJob(void*) {
+    uint8_t* B = Base();
+    uint8_t* gm = ((uint8_t* (*)())(B + 0x12aa0d0))();
+    int mode = ((int (*)())(B + 0x12aa140))();
+    uintptr_t vt = gm ? *(uintptr_t*)gm - (uintptr_t)B : 0;
+    Log("dev: riot: game mode %d, game manager %p (vtable +0x%llx: %s)", mode, gm, (unsigned long long)vt,
+        vt == 0x24c0278 ? "GameManagerRiotSquad" : vt == 0x24c0180 ? "GameManagerCampaign" : "?");
+    int na = 0; uint8_t* gs = ((uint8_t* (*)())(B + 0x12a3230))();
+    uint32_t* a = gs ? ((uint32_t* (*)(void*, int*))(B + 0x12a3240))(gs, &na) : nullptr;
+    char list[160] = ""; for (int i = 0; i < na && a && i < 16; i++) { size_t l = strlen(list); snprintf(list + l, sizeof list - l, " %08x", a[i]); }
+    Log("dev: riot: %d area(s):%s", na, list);
+    if (gm && vt == 0x24c0278 && s_riotAct == 1) { Log("dev: riot: host start again"); ((void (*)(void*))(B + 0x55f650))(gm); }
+    if (gs && s_riotAct == 2) {   // set the area list to one area by name (Area1..Area6, HorrorNight)
+        const char* names[1] = { s_riotArea };
+        ((void (*)(void*, const char**, int))(B + 0x12a49d0))(gs, names, 1);
+        ((void (*)(void*, const char**, int))(B + 0x12a4ea0))(gs, names, 1);
+        Log("dev: riot: area list set to %s", s_riotArea);
+    }
+    s_riotAct = 0;
+    if (gm && vt == 0x24c0278) {
+        for (int o = 0x60; o < 0x318; o += 0x20) {
+            uint32_t* d = (uint32_t*)(gm + o);
+            Log("dev: riot +%03x: %08x %08x %08x %08x %08x %08x %08x %08x", o, d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
+        }
+    }
+}
 void ChaosDev(const char* what, const char* a, const char* b) {
+    if (what && !strcmp(what, "host")) { s_riotAct = 1; what = "info"; }
+    if (what && !strncmp(what, "area", 4) && what[4]) { snprintf(s_riotArea, sizeof s_riotArea, "%s", what + 4); s_riotAct = 2; what = "info"; }
+    if (what && !strcmp(what, "info")) { if (!RunOnGameThread(RiotInfoJob, nullptr)) Log("dev: not in the world"); return; }
     s_chaosStart = what && !strcmp(what, "start") && a ? atoi(a) : -1; s_chaosPhase = b ? atoi(b) : 0;
     if (!RunOnGameThread(ChaosJob, nullptr)) Log("dev: not in the world");
 }

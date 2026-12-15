@@ -11,6 +11,8 @@ static wchar_t s_root[MAX_PATH];    // the game's Saves folder under AppData Loc
 static size_t s_rootLen = 0;
 static wchar_t s_guest[MAX_PATH];   // the GuestSaves folder in the mod folder, with the trailing backslash
 static volatile LONG s_isGuest = 0;
+static wchar_t s_chaosDir[MAX_PATH];  // ChaosSquadSaves\Copy N in the mod folder, with the trailing backslash
+static volatile LONG s_chaos = 0;     // a Chaos Squad match is on: its saves go to s_chaosDir
 
 bool SavesGuest() { return s_isGuest != 0; }
 bool SplitGuest();
@@ -26,10 +28,26 @@ static void MakeDirs(const wchar_t* path) {     // every folder in path up to it
     for (wchar_t* s = p + 3; *s; s++) if (*s == L'\\') { *s = 0; CreateDirectoryW(p, nullptr); *s = L'\\'; }
 }
 // A path inside the save folder -> the same path inside GuestSaves (false when it is not a save path).
+// The game names a save file two ways: a plain path (writing) and one with the long path prefix \\?\ (deleting an old
+// autosave, through 0x1e4f1b0), sometimes with forward slashes. Both are matched, so neither reaches the real file.
 static bool GuestPath(const wchar_t* in, wchar_t* out) {
-    if (!in || !s_rootLen || _wcsnicmp(in, s_root, s_rootLen)) return false;
-    _snwprintf(out, MAX_PATH, L"%ls%ls", s_guest, in + s_rootLen); out[MAX_PATH - 1] = 0;
+    if (!in || !s_rootLen) return false;
+    if (in[0] == L'\\' && in[1] == L'\\' && (in[2] == L'?' || in[2] == L'.') && in[3] == L'\\') in += 4;
+    size_t n = wcslen(in); if (n <= s_rootLen || n >= MAX_PATH) return false;
+    for (size_t i = 0; i < s_rootLen; i++) {
+        wchar_t a = in[i] == L'/' ? L'\\' : in[i], b = s_root[i];
+        if (towlower(a) != towlower(b)) return false;
+    }
+    _snwprintf(out, MAX_PATH, L"%ls%ls", s_isGuest ? s_guest : s_chaosDir, in + s_rootLen); out[MAX_PATH - 1] = 0;
+    for (wchar_t* c = out; *c; c++) if (*c == L'/') *c = L'\\';
     return true;
+}
+// A Chaos Squad match (src/chaos.cpp): the game saves the match's world like a story world, so while one is on its saves
+// go to ChaosSquadSaves and the player's story save is never changed by it.
+void SavesSetChaos(bool on) {
+    if (InterlockedExchange(&s_chaos, on ? 1 : 0) != (on ? 1 : 0))
+        Log(on ? "Saves: a Chaos Squad match: the game's saves now go to ChaosSquadSaves, your story saves are left alone"
+               : "Saves: the Chaos Squad match is over: saves go to your own save folder again");
 }
 
 typedef HANDLE (WINAPI *CreateFileW_t)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
@@ -40,11 +58,11 @@ static CreateFileW_t o_CreateFileW; static DeleteFileW_t o_DeleteFileW; static M
 
 static HANDLE WINAPI Hook_CreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags, HANDLE tmpl) {
     wchar_t g[MAX_PATH];
-    if (s_isGuest && GuestPath(name, g)) {
+    if ((s_isGuest || s_chaos) && GuestPath(name, g)) {
         bool writes = (access & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE)) || disp == CREATE_ALWAYS || disp == CREATE_NEW || disp == TRUNCATE_EXISTING;
         if (writes || GetFileAttributesW(g) != INVALID_FILE_ATTRIBUTES) {   // reads go to the guest copy once there is one
             if (writes) MakeDirs(g);
-            static int shown = 0; if (writes && shown++ < 20) Log("Saves: guest save written to GuestSaves (%ls)", name + s_rootLen);
+            static int shown = 0; if (writes && shown++ < 20) Log("Saves: save written to %ls (%ls)", s_isGuest ? L"GuestSaves" : L"ChaosSquadSaves", g + wcslen(s_isGuest ? s_guest : s_chaosDir));
             return o_CreateFileW(g, access, share, sa, disp, flags, tmpl);
         }
     }
@@ -52,12 +70,13 @@ static HANDLE WINAPI Hook_CreateFileW(LPCWSTR name, DWORD access, DWORD share, L
 }
 static BOOL WINAPI Hook_DeleteFileW(LPCWSTR name) {
     wchar_t g[MAX_PATH];
-    if (s_isGuest && GuestPath(name, g)) { Log("Saves: the game deleted a save while you were a guest: only the GuestSaves copy was removed (%ls)", name + s_rootLen); o_DeleteFileW(g); return TRUE; }
+    if ((s_isGuest || s_chaos) && GuestPath(name, g)) { Log("Saves: the game deleted a save while you were a guest or in a Chaos Squad match: only the copy in %ls was removed (%ls)", s_isGuest ? L"GuestSaves" : L"ChaosSquadSaves", g + wcslen(s_isGuest ? s_guest : s_chaosDir)); o_DeleteFileW(g); return TRUE; }
+    if (GuestPath(name, g)) { static int shown = 0; if (shown++ < 20) Log("Saves: the game deleted %ls from the save folder", g + wcslen(s_isGuest ? s_guest : s_chaosDir)); }
     return o_DeleteFileW(name);
 }
 static BOOL WINAPI Hook_MoveFileExW(LPCWSTR from, LPCWSTR to, DWORD fl) {
     wchar_t a[MAX_PATH], b[MAX_PATH];
-    if (s_isGuest && (GuestPath(from, a) || GuestPath(to, b))) {
+    if ((s_isGuest || s_chaos) && (GuestPath(from, a) || GuestPath(to, b))) {
         const wchar_t* f = GuestPath(from, a) ? a : from; const wchar_t* t = to && GuestPath(to, b) ? b : to;
         if (t) MakeDirs(t);
         return o_MoveFileExW(f, t, fl);
@@ -66,7 +85,7 @@ static BOOL WINAPI Hook_MoveFileExW(LPCWSTR from, LPCWSTR to, DWORD fl) {
 }
 static BOOL WINAPI Hook_ReplaceFileW(LPCWSTR repl, LPCWSTR with, LPCWSTR backup, DWORD fl, LPVOID e, LPVOID r) {
     wchar_t a[MAX_PATH], b[MAX_PATH], c[MAX_PATH];
-    if (s_isGuest && (GuestPath(repl, a) || GuestPath(with, b))) {
+    if ((s_isGuest || s_chaos) && (GuestPath(repl, a) || GuestPath(with, b))) {
         const wchar_t* x = GuestPath(repl, a) ? a : repl; const wchar_t* y = GuestPath(with, b) ? b : with; const wchar_t* z = backup && GuestPath(backup, c) ? c : backup;
         MakeDirs(x);
         return o_ReplaceFileW(x, y, z, fl, e, r);
@@ -187,6 +206,7 @@ void InstallSaves() {
     else if (GetEnvironmentVariableW(L"LOCALAPPDATA", la, MAX_PATH)) { _snwprintf(s_root, MAX_PATH, L"%ls\\Sunset\\Saves\\", la); s_rootLen = wcslen(s_root); }
     wchar_t mod[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, ModDir(), -1, mod, MAX_PATH);
     _snwprintf(s_guest, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\GuestSaves\\", mod);
+    _snwprintf(s_chaosDir, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\ChaosSquadSaves\\Copy %d\\", mod, g_instance);
     if (!s_rootLen) { Log("Saves: the save folder was not found"); return; }
     const char* kb = GetModuleHandleA("kernelbase.dll") ? "kernelbase.dll" : "kernel32.dll";
     HookExport(kb, "CreateFileW", (void*)Hook_CreateFileW, (void**)&o_CreateFileW);
