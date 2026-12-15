@@ -2,15 +2,12 @@
 
 Sunset Overdrive is back on PC, fixed up and playable together again. Now with Vulkan through DXVK, any resolution your monitor offers, a FOV slider up to 120, an ultrawide fix, a borderless window, a frame rate cap of your choice, post-processing switches the game never had, draw distance and detail settings the engine really uses, support for almost every controller with matching button pictures and vibration, split screen for up to four players on one PC, online co-op that players host themselves (listen server or P2P, with a world list and invite codes), Chaos Squad matches, and saves that are never lost. All of it in the game's own menus.
 
-<!-- Screenshots: put your pictures in an images folder as screenshot(1).png to screenshot(4).png, then delete this line and the two arrows below.
-<h2 align="center">Screenshots</h2>
+
+<h2 align="center">Screenshot (Split Screen and Co-Op)</h2>
 <p align="center">
-  <img src="images/screenshot(1).png" width="49%">
-  <img src="images/screenshot(2).png" width="49%">
-  <img src="images/screenshot(3).png" width="49%">
-  <img src="images/screenshot(4).png" width="49%">
+  <img src="images/Splitscreen.jpg" width="49%">
+  <img src="images/Co-op.jpg" width="49%">
 </p>
--->
 
 > [!WARNING]
 > Claude Opus 5.5 was used to do a lot of this work.
