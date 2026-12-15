@@ -253,8 +253,9 @@ static bool StartSeats() {
     if (SplitGuest() || n < 2 || n > 8) return false;
     if (!CanStartHere()) { snprintf(s_joinNote, sizeof s_joinNote, "Split screen starts from the title screen: quit to the title screen first."); return false; }
     if (LinkRole() != 1) {        // split screen is a co-op game for up to 4: story co-op
-        int want = n > 4 ? 1 : 0;     // more than 4 (developer tests): a free roam game for up to 8
+        int want = cfg.gameType == 2 ? 2 : n > 4 ? 1 : 0;     // a Chaos Squad match as chosen; more than 4 (developer tests): free roam for up to 8
         if (cfg.gameType != want) { cfg.gameType = want; Log("Split screen: hosting %s", want ? "a free roam game (up to 8 players)" : "a story co-op game (up to 4 players)"); }
+        if (want == 2) Log("Split screen: hosting a Chaos Squad match");
         OnlineHost(); for (int t = 0; t < 40 && LinkRole() != 1; t++) Sleep(50);
     }
     if (LinkRole() != 1) { snprintf(s_joinNote, sizeof s_joinNote, "Could not start: the game other players join could not be hosted (see the log)."); Log("Split screen: could not host the game the other players join"); return false; }

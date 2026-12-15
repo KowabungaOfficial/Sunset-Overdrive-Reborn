@@ -404,3 +404,64 @@ the host is in the world. Player 1 becomes a borderless window on its own tile f
   ready state goes over the link (kind 3).
 - **Memory.** Each copy of the game commits about 4 GB at the title screen; on a 32 GB PC, 4 copies left about 6 GB of
   commit, so 8 copies on one PC need more memory (or a larger page file) than the test PC had.
+
+## Mod 1.9: Chaos Squad matches
+
+The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, its areas and riot missions, and the
+`riotSquad/` screens. What is missing is the part the Xbox One servers did: setting the game mode and the areas.
+`src/chaos.cpp` does that on the host and gets friends into the match.
+
+- **Game mode.** `[0x12a70f0() + 0x260]` (getter 0x12aa140): 0 story, 1 Chaos Squad. Loading a save sets it back to
+  0. 0x12a9fd0 makes the game manager actor for the mode: `GameManagerCampaign` (vtable 0x24c0180) or
+  `GameManagerRiotSquad` (vtable 0x24c0278). The mod sets the mode to 1 in a hook of 0x12a9fd0 when the host hosts
+  with Game Type 2 (Chaos Squad), and on a friend's game when the host's kind of game is Chaos Squad (the link's world
+  state message is now 2 bytes: in the world, and the host's game type). A friend's game makes its game manager from its
+  own mode, so both sides need it.
+- **Areas and the start.** The riot manager's activation is vtable slot 7 (0x5590d0); its start is 0x55f650. It takes
+  the first area of the game state's area list (field 13 at +0x4f4, read with 0x12a3240), starts the area's mission
+  through the MissionSystem (`[0x41fb948]` vtable +0xd8) and keeps its handle at +0xa8. The list is filled by
+  0x32b090(load system), which picks areas by the world's phase (load system +0x19c: 0 `HorrorNight`, 1 `Area1`, 2
+  `Area1`..`Area4`; name lists at 0x3140f38, counts at 0x3140f50), but only when the game state's level (+0x48) is the
+  city, which it is not yet at world load: the list stays empty and the start does nothing. Once the world is in, the
+  mod runs 0x32b090 again (or sets the phase's areas with 0x12a49d0 and sends them with 0x12a4ea0) and then 0x55f650.
+- **The host's start place.** The riot manager's spawn point is vtable slot 17 (0x559160; the hero system calls it
+  from 0x12902f0 at 0x1290410). The mod calls it for the host's own player (0x12a8f50(0x3539700) gives the first local
+  player's ID, 0x12a7100(ID) the player record) and moves the host's hero there with the hero warp 0x4afb30 (flag 0x80:
+  the loading screen that waits for the world there).
+- **Missions.** On an area's mission start marker the HUD shows "Y <mission>"; Y starts a "Mission Starting In"
+  countdown, then the mission, on every player's game. At its end the game opens
+  `riotSquad/RiotObjectiveCompleteMenu.gfx`, then `riotSquad/RiotObjectiveVotingMenu.gfx`; when the vote closes, the
+  riot manager starts the next mission (0x55fd57 on the host; 0x123db49 on a friend's game) and respawns everyone. The
+  free roam mission blocker (`src/players.cpp`) lets missions through while the game mode is 1.
+- **A friend's world load.** `GameLoadSystem` (vtable 0x247db38) is a static at 0x3adef80; its state is at +0x1833c
+  (0x13 in the game). State 0xb picks the zones to ask for (0x125d930) around a start place from 0x125dd20 (the load
+  system's start places: a map at +0x17400, looked up with 0x287440, the call at 0x125ddca); state 0xc waits until the
+  wanted zones (+0x218) are in; state 0xf calls the hero system (global 0x316bd50, vtable 0x24a87e0, slot 13 0x48e680,
+  which runs 0x12902f0 "spawn all" and 0x1290160 "make a hero"). In a match the start place was nowhere near the host,
+  so the zones around the host were never asked for and the load waited in state 0xc forever. The mod answers the
+  start place lookup with the host's position (from the link, at most 10 s old).
+- **Streaming focus.** 0x1258230 gives the place the city streams around, by the game state's +0x610: 0 the local
+  hero, 1 an actor (+0x608), 2 a place (+0x5f8). A friend's game with no hero of its own (loading, or between
+  missions) had no focus at all; the mod uses the host's hero then.
+- **Where a friend's hero appears.** A friend's game asks the host for a hero with message 0 (sent with 0x12ab180;
+  the host's game manager owner handles it in 0x12aac10 and calls slot 17 at 0x12aace7). The riot spawn place is in
+  the match's area, which the friend's game has not streamed in: the hero fell through the world and came back at the
+  same place again and again until the game crashed. In a match the mod puts a friend's hero on a 2 m circle round
+  the host's hero, on the friend's game (0x1290410) and in the host's answer (0x12aace7; not for the host's own player).
+  Between missions the host respawns at the next area after the friends do, so friends arrive at the host's old place
+  and "Follow the host" brings them along a few seconds later, with a loading screen.
+- **Names on the Chaos Squad screens.** The score screen after a mission (`PopupRiotObjectiveCompleteUI`, rows filled
+  at 0x4ea0xx: the players from the player list 0x3539700, each player object's +0x10 a handle of its profile object)
+  and the other screens that list players read a gamer tag inline at the profile's +0x48 with 0x4dd3f0 (8 callers).
+  The Xbox One servers set it; on PC it stays a leftover name ("jaumeUSA" for every player). The mod hooks 0x4dd3f0:
+  this PC's profile (0x12a8f50 for the local player's ID, then its player object's +0x10) gets the player's own name,
+  and with one other player in the game the other profile gets theirs. The profiles' actors have no world ID (0x17f0990
+  gives 0) and no place, so with three players or more the others are not told apart yet.
+- **Saves, and a fix for guests too.** During a match the game's saves go to
+  `SunsetOverdriveReborn\ChaosSquadSaves\Copy N`. Found while testing: the game deletes its oldest autosave through a
+  `\\?\` path (built by 0x1e4f1b0; `DeleteFileW` and `MoveFileExW` are imported at 0x497f8a0 and 0x497fad8). The save
+  redirect only knew plain paths, so a delete made while redirected reached the real save folder (on the test PC it
+  removed the story save; it was put back from `SaveBackups`). The redirect now strips `\\?\` and `\\.\` and treats `/`
+  as `\`, and every delete in the save folder is logged. Guests in earlier versions had the same gap.
+- **Testing on AMD's Vulkan driver** (amdvlk64): two copies of the game hung at split screen start and the driver
+  crashed, so 1.9 was tested in DirectX 11 (one copy runs on Vulkan as before).

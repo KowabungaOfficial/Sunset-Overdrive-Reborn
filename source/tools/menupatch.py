@@ -60,7 +60,7 @@ ROWS_GAMEPLAY = [
     ('name',       'Your Name',                None),
     ('netmode',    'Multiplayer: How Players Connect', ['Internet', 'P2P', 'Your Own Network Only']),
     ('mppublic',   'Multiplayer: Show My Game on the World List', ['Off', 'On']),
-    ('gametype',   'Multiplayer: Host a', ['Story Co-op (up to 4)', 'Free Roam and Chaos Squad (up to 8)']),
+    ('gametype',   'Multiplayer: Host a', ['Story Co-op (up to 4)', 'Free Roam (up to 8)', 'Chaos Squad (up to 8)']),
     ('splitown',   "Split Screen: Players' Own Saves", ['Off', 'On']),
 ]
 # Video page (after Brightness). A row whose values are None asks the mod for its list when the menu opens

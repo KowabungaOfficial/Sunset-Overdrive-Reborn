@@ -4,6 +4,17 @@ Sunset Overdrive on PC, fixed up. The PCGamingWiki issues are fixed, and you get
 slider up to 120, an ultrawide fix, post-processing switches the game never had, a frame rate cap of your choice,
 support for almost every controller, and a modern in-game menu that works with mouse, keyboard or controller.
 
+**New in 1.9: Chaos Squad matches are playable.** Choose **Chaos Squad (up to 8)** as the Game Type on the
+Multiplayer page, host, then Continue Game or Load Game: your world becomes a Chaos Squad match, the riot squad mode
+from the Xbox One that the PC release still had inside but never started. The host is sent to the match's area, the
+HUD shows the next mission ("Start the 'Supply Drop!' mission"), and standing on its marker and pressing **Y** starts a
+countdown and then the mission for every player. When a mission ends the game shows its own results screen and the
+**vote** for the next mission, then starts it. Friends who join (online or in split screen) load straight into the
+match and appear next to the host, and the score screen shows the players' own names. A match never touches your story save: its saves go to
+`SunsetOverdriveReborn\ChaosSquadSaves`. Also fixed: the game deletes old saves through a kind of path the mod's save
+redirect did not know, so while you were a guest the game could delete an old save from your real save folder. It
+cannot now, and every save the game deletes is written in the log.
+
 **New in 1.8: shared collectables, a new game with everyone's own character, names, TAA and every setting in the
 game's menus.** In any game together (online co-op, free roam, split screen), **whatever one player collects every
 player gets**: Fizzie balloons, Fizzco security cameras, smelly shoes, toilet paper, Overcharge hologram signs and the
@@ -153,7 +164,8 @@ Features
   you switch windows), PNG screenshots with F12, and full CPU speed (no efficiency cores on Windows 11).
 - **Save safety:** your saves are backed up every time the game starts (the last 10, in
   `SunsetOverdriveReborn\SaveBackups`), and while you are a guest in a friend's game the game's saves go to
-  `SunsetOverdriveReborn\GuestSaves`, so their world can never overwrite your story. Files in the save folder that are
+  `SunsetOverdriveReborn\GuestSaves` (in a Chaos Squad match, to `SunsetOverdriveReborn\ChaosSquadSaves`), so their
+  world can never overwrite your story. Files in the save folder that are
   not saves (Steam Cloud's `steam_autocloud.vdf`) no longer make the game say your saves are corrupted.
 
 
@@ -173,7 +185,7 @@ PCGamingWiki issues
 | Weapon-switch keybinds swap, and do not stick | Fixed. The game bound the Next Weapon row's key to "previous" and the other way round, so the two swapped whenever you applied; and a change only took once you left the menu. Both are fixed: what you set is what you get, right away |
 | Textures and shadows flicker on Windows 7 below 1080p | Not reproduced (Windows 11). Keep the game at 1080p or more and use **Render Scale** for a lighter load |
 | The game does not start, or crashes on New Game | Not reproduced in 1.5 (a dozen cold starts and a new game). An antivirus that blocks `Sunset.exe` can cause it |
-| No multiplayer on PC | Back, experimental: up to 4 players in the host's story (8 in free roam) over the internet (no VPN), P2P or your own network, and split screen (see [Playing together](#playing-together)); Chaos Squad matches not yet |
+| No multiplayer on PC | Back, experimental: up to 4 players in the host's story (8 in free roam) over the internet (no VPN), P2P or your own network, and split screen (see [Playing together](#playing-together)), and Chaos Squad matches (1.9) |
 | Button prompts are always Xbox | PlayStation and Nintendo pictures, chosen by the controller in use (Options > Gameplay > Button Prompts) |
 | No vibration on the Steam version | Not yet: the Steam build sends no vibration to XInput |
 
@@ -188,7 +200,8 @@ Xbox servers shut down. The mod brings it back for co-op in the host's world. Th
 | Game type | Players | What you can do |
 | --- | --- | --- |
 | **Story co-op** (default) | Up to **4** (the host and 3 friends) | The host's story, missions and cutscenes, with friends tagging along |
-| **Free roam and Chaos Squad** | Up to **8** | Free roam in the host's world, and Chaos Squad when it is playable. Story missions do not start in this game |
+| **Free roam** | Up to **8** | Free roam in the host's world. Story missions do not start in this game |
+| **Chaos Squad** | Up to **8** | A Chaos Squad match in the host's world: its riot missions, one after another, with the vote for the next one (see below) |
 
 In a story co-op game:
 
@@ -200,7 +213,22 @@ In a story co-op game:
   it is far. **Go to the host** on the Multiplayer page does it at once, and **Follow the host** turns the automatic
   part off for free roaming on your own. When the host dies, the checkpoint restart brings everyone back anyway.
 
-Everyone needs the same version of Sunset Overdrive Reborn (1.8) and the same Steam version of the game.
+In a Chaos Squad match:
+
+- **The host** chooses Game Type **Chaos Squad**, hosts, then picks Continue Game or Load Game. Use a save that is out
+  in the city: the match's areas follow how far the save is in the story (Horror Night only at the very start, all
+  four areas later on). The world becomes the match: the host is taken to the match's area with a loading screen, and
+  the HUD shows the mission to start.
+- **Missions:** go to the mission's marker and press **Y**. After a "Mission Starting In" countdown the mission
+  starts for every player. When it ends the game shows its results, then the **vote** for the next mission (it closes
+  by itself when its timer runs out), then starts that mission and brings everyone back in.
+- **Friends** join the usual way (world list, invite code, or split screen with the Game Type set to Chaos Squad) and
+  appear next to the host. When the next mission starts they first come back where the host was and are brought along
+  to the host a few seconds later, with a loading screen.
+- **Saves:** while the match is on, the game's saves go to `SunsetOverdriveReborn\ChaosSquadSaves`, so your story
+  save never changes. Going back to the title screen ends the match.
+
+Everyone needs the same version of Sunset Overdrive Reborn (1.9) and the same Steam version of the game.
 
 **Your name:** the first time the game starts, the mod asks for it (type one, or **Use the default**: your Steam name);
 a controller types on the on-screen keyboard (D-pad and A, then **Use this name**), a keyboard just types (ENTER when
@@ -251,10 +279,9 @@ What to expect:
 
 - It is early: the game's network code was written for 2014's Chaos Squad, not for the story, and things can go out
   of sync or crash, mostly for the players who join. The mod already fixes the crashes found so far.
-- Your own story is safe while you are a guest (see Save safety above).
-- Chaos Squad itself (its lobby, missions and voting) is not playable yet. Every Chaos Squad mission is still in the PC
-  game's data, as extra zones of the city, and in a developer build the mod can switch the game into Chaos Squad mode
-  and load the Chaos Squad base zone (RS_GLOBAL). The notes below have the details.
+- Your own story is safe while you are a guest or in a Chaos Squad match (see Save safety above).
+- Chaos Squad has no matchmaking or Chaos Squad lobby (on Xbox One the servers did that): the host's world is the
+  match, and friends join it like any other game. The notes below have the details.
 
 How it works, with the code addresses, is in [`source/CHAOS-SQUAD-NOTES.md`](source/CHAOS-SQUAD-NOTES.md). In short:
 the PC build never calls the session's Host function, it encrypts every message with an Xbox Live key it does not
@@ -382,6 +409,19 @@ has the memory); the game's **TAA** did not stay on when chosen and applied in i
 SMAA), so TAA Sharpness could not be seen working; the **Wardrobe** in a split screen player's game (the character
 creator, which is the Wardrobe's own screen, was used by both players); idle animations are still not kept the same
 between players; real controllers.
+In 1.9 (developer build test hooks again; host and split screen player 2 on one PC, DirectX 11): a **Chaos Squad
+match** from Continue Game with Game Type Chaos Squad: the riot game manager made instead of the story's, the match's 4
+areas set, the host taken to the match's area, and the HUD showing "Start the 'Supply Drop!' mission"; alone, the
+Supply Drop! mission started with Y ("Deliver supplies to the boat 0/9"). With **two players**: player 2's game loaded
+into the match around the host and its hero appeared beside the host's (both games saw 2 heroes, no falling or
+respawning in a loop), and each game showed the other's name over their hero. Both players went to the "Trolley Ride"
+marker, the host pressed Y, and both screens showed the countdown, "Mission Started" and its objective ("Clear
+barricades from the tracks"). When it ended, both games opened the game's Chaos Squad results screen and then the
+vote, and the vote started the next mission ("Clean the Sewage Plant") on both; player 2 was brought to the host
+after the respawn. Every save the match made went to `ChaosSquadSaves`, and every delete the game made there was kept
+out of the real save folder (the log says so for each one). Not done in 1.9: a match played to its very end, friends
+joining a match over the network from another PC (the same code path as split screen player 2, which joins through
+the network code too), 8 players in a match, Vulkan with two copies (see Not there yet).
 
 
 Supported game versions
@@ -401,9 +441,14 @@ Not there yet
   buildings keep switching at the game's own distance. The code stays in the developer build, off.
 - **A few button pictures** in some pause and crafting menus (the big A/B/X/Y on splatters) are still Xbox; the
   pictures from the game's main button set (the one the Options menu and most prompts use) follow the setting.
-- **Chaos Squad matches.** The missions are in the game's files and a developer build can switch the game into Chaos
-  Squad mode (its base zone loads), but its menus, voting and matches do not start yet. The way to start one of its
-  missions is not found yet (see `source/CHAOS-SQUAD-NOTES.md`).
+- **Chaos Squad:** no matchmaking and no Chaos Squad lobby (the host's world is the match). A whole match played to
+  its end (past the last mission of the last area) has not been tested, nor its end screens, nor a match with a save
+  at the very start of the story (Horror Night). Between missions, friends get a short loading screen as they are
+  brought to the host. On the Chaos Squad screens (the score after a mission) your own name is always right, and with
+  one friend theirs too; with three players or more the others still show the game's leftover name.
+- **Split screen on AMD's Vulkan driver:** in the 1.9 tests two copies of the game on Vulkan hung when split screen
+  started (the driver crashed), so 1.9 was tested in DirectX 11. If split screen hangs, choose DirectX 11 on the
+  Display page.
 - **TAA:** the game's own temporal anti-aliasing (SMAA 2x) went back to SMAA when applied on the test PC; TAA Sharpness
   is ready for when it is on.
 - **Flicker on Windows 7 below 1080p** is not reproduced on Windows 11 (see the table above).

@@ -225,6 +225,7 @@ static void Run(char* line) {
     else if (IEquals(cmd, "mem")) { MEMORYSTATUSEX m = { sizeof m }; GlobalMemoryStatusEx(&m); PROCESS_MEMORY_COUNTERS pc = { sizeof pc }; GetProcessMemoryInfo(GetCurrentProcess(), &pc, sizeof pc);
         Log("dev: memory: %llu MB of %llu MB free (%lu%% used), page file %llu MB free; this copy %llu MB", m.ullAvailPhys >> 20, m.ullTotalPhys >> 20, m.dwMemoryLoad, m.ullAvailPageFile >> 20, (unsigned long long)(pc.WorkingSetSize >> 20)); }
     else if (IEquals(cmd, "collect")) { extern void CollectDev(const char*, const char*); CollectDev(a1, a2); Sleep(300); }
+    else if (IEquals(cmd, "riot")) { extern void ChaosDev(const char*, const char*, const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1 ? a1 : "info", a2 ? a2 : ""); ChaosDev(w, nullptr, nullptr); Sleep(300); }
     else if (IEquals(cmd, "chaos")) { extern void ChaosDev(const char*, const char*, const char*); ChaosDev(a1, a2, a3); Sleep(300); }
     else if (IEquals(cmd, "coop")) { extern void CoopDev(const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1 ? a1 : "", a2 ? a2 : ""); CoopDev(w); Sleep(300); }
     else if (IEquals(cmd, "uitex")) { extern void RequestUiTextureCapture(const char*); RequestUiTextureCapture(a1); Sleep(2500); }

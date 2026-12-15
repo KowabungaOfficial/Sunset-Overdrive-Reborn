@@ -171,6 +171,9 @@ void OnlineHost() {
 // they stop being one once they are back at the main menu with no online game.
 void SavesSetGuest(bool on); bool SavesGuest();
 static int s_lastPlayers = -1; static bool s_lastWorld = false; static ULONGLONG s_lastInfo = 0;
+static volatile LONG s_inFriends = 0;
+// This game is joining or playing in another player's game session (the world it loads now is the host's).
+bool OnlineInFriendsGame() { return s_inFriends != 0; }
 void OnlineTick() {
     if (!s_ok) return;
     uint8_t* gs = *At<uint8_t**>(kGameNet); if (!gs) return;
@@ -190,8 +193,9 @@ void OnlineTick() {
         ULONGLONG now = GetTickCount64();
         if ((players != s_lastPlayers || InWorld() != s_lastWorld) && now - s_lastInfo > 10000) { s_lastPlayers = players; s_lastWorld = InWorld(); s_lastInfo = now; std::string info; InfoJson(info, players); P2pInfo(info.c_str()); }
     }
-    if (host || s_hosting || s_hostWait) { if (SavesGuest()) SavesSetGuest(false); return; }
     bool joining = (css >= 4 && css <= 7) || (online && st >= 1 && st <= 9);
+    InterlockedExchange(&s_inFriends, !(host || s_hosting || s_hostWait) && joining ? 1 : 0);
+    if (host || s_hosting || s_hostWait) { if (SavesGuest()) SavesSetGuest(false); return; }
     if (joining) SavesSetGuest(true);
     else if (SavesGuest() && !online && !InWorld()) SavesSetGuest(false);
 }

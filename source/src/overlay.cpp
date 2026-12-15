@@ -291,11 +291,12 @@ static void PageMultiplayer() {
              "Only players on this network (or on a VPN such as Tailscale, ZeroTier or Radmin VPN, which also still works with the other two).");
         if (cfg.netMode <= 1) Toggle("Show my game on the world list", &cfg.mpPublic, "Anyone can see and join it. Off: friends join with your invite code.");
         Section("Host a game");
-        static const char* types[] = { "Story co-op: up to 4 players", "Free roam and Chaos Squad: up to 8 players" };
+        static const char* types[] = { "Story co-op: up to 4 players", "Free roam: up to 8 players", "Chaos Squad: up to 8 players" };
         ImGui::SetNextItemWidth(560 * s_scale);
-        if (ImGui::Combo("##type", &cfg.gameType, types, 2)) s_dirty = true;
+        if (ImGui::Combo("##type", &cfg.gameType, types, 3)) s_dirty = true;
         Note(cfg.gameType == 0 ? "You play your story with every cutscene; up to 3 friends tag along." :
-             "Up to 7 friends in your world for free roam (and Chaos Squad once it works). Story missions don't start in this kind of game: they are for up to 4 players.");
+             cfg.gameType == 1 ? "Up to 7 friends in your world for free roam. Story missions don't start in this kind of game: they are for up to 4 players." :
+             "Host, then Continue or Load Game: your world becomes a Chaos Squad match, and your friends join it. The match never changes your story save.");
         ImGui::BeginDisabled(o.inWorld);
         if (ImGui::Button("Host a game", ImVec2(260 * s_scale, 0))) OnlineHost();
         ImGui::EndDisabled();
@@ -362,8 +363,13 @@ static void PageMultiplayer() {
         }
     }
     Section("Chaos Squad");
-    Note("Not playable yet. The Chaos Squad missions are still in the game's files, and the mod can already switch the game into "
-         "Chaos Squad mode in a developer build; its menus and matches come next.");
+    {
+        extern bool ChaosMatch();
+        if (ChaosMatch()) ImGui::TextColored(kGood, "A Chaos Squad match is on: its saves go to SunsetOverdriveReborn\\ChaosSquadSaves");
+        Note("To play a match: Game type Chaos Squad above, host, then Continue Game or Load Game with a save out in the city. "
+             "Stand on a mission's marker and press Y to start it for everyone; after each mission the game shows the score and the vote for the next one. "
+             "Friends join the usual way, or with split screen, and appear next to the host. Your story save never changes.");
+    }
     Section("While playing together");
     Toggle("Follow the host", &cfg.coopFollow, "When you have joined a friend's game and are more than 75 m behind the host for a few seconds (a cutscene, a mission start or fast travel moved them), you are brought next to them.");
     Toggle("Keep running in the background", &cfg.runInBackground, "The game does not pause when you switch to another window, so friends are not left waiting.");

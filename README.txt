@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 1.8
+Sunset Overdrive Reborn 1.9
 ===========================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -42,13 +42,15 @@ What it does
 
 Playing together (experimental)
   Game type (chosen by the host on the Multiplayer page):
-    Story co-op (default)       up to 4 players (you and 3 friends): free roam and the host's story
-    Free roam and Chaos Squad   up to 8 players: free roam only, story missions do not start
+    Story co-op (default)   up to 4 players (you and 3 friends): free roam and the host's story
+    Free roam               up to 8 players: free roam only, story missions do not start
+    Chaos Squad             up to 8 players: a Chaos Squad match (see below)
   The host keeps every cutscene and their own progress; friends tag along. While you are a guest,
   the game's saves go to SunsetOverdriveReborn\GuestSaves, so a friend's world never overwrites your
-  story. A friend who falls more than 75 m behind the host is brought next to them ("Follow the host",
+  story (1.9 also stops the game deleting an old save from your real save folder while you are a
+  guest). A friend who falls more than 75 m behind the host is brought next to them ("Follow the host",
   and "Go to the host" on the Multiplayer page).
-  Everyone needs this mod (1.8) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (1.9) and the same Steam version of the game. No VPN needed.
   Your name: asked the first time the game starts (type one or keep your Steam name; a controller
   uses the on-screen keyboard). Change it in Options > Gameplay > Your Name, on the Multiplayer
   page or in F10. It shows in the world list, to the other players and over your hero in their
@@ -70,7 +72,19 @@ Playing together (experimental)
          address (192.168.1.20 or 203.0.113.7:39750) and press Join.
 
   It is early: the network code was made for Chaos Squad, not the story, and things can go out of
-  sync or crash. Chaos Squad matches themselves are not playable yet.
+  sync or crash.
+
+Chaos Squad (new in 1.9)
+  Host with Game Type "Chaos Squad", then Continue Game or Load Game with a save out in the city
+  (the match's areas follow how far the save is in the story). Your world becomes a Chaos Squad
+  match: you are taken to the match's area and the HUD shows the mission to start. Stand on its
+  marker and press Y: after a countdown the mission starts for every player. At the end the game
+  shows the score and the vote for the next mission, then starts it. Friends join the usual way
+  (or with SPLIT SCREEN while the Game Type is Chaos Squad) and appear next to the host.
+  While a match is on, the game's saves go to SunsetOverdriveReborn\ChaosSquadSaves: your story
+  save never changes. Back on the title screen the match is over.
+  The score screen shows your own name, and with one friend theirs too (with 3 players or more
+  the others still show the game's leftover name).
 
 Split screen (2 to 4 players on one PC)
   Each extra player gets a copy of the game in their part of the screen and their own saves
@@ -97,7 +111,7 @@ HUD
 Files
   SunsetOverdriveReborn.ini   your settings (the menu writes it)
   SunsetOverdriveReborn.log   what the mod found and did; send it with any bug report
-  SunsetOverdriveReborn\      save backups, guest saves, split-screen saves
+  SunsetOverdriveReborn\      save backups, guest saves, Chaos Squad saves, split-screen saves
   SunsetOverdriveReborn\p2p\  sor_p2p.exe and ibr_net.dll (from Iron Brigade Reborn): P2P and the world list
   dxvk\                       DXVK 3.2.1 (zlib licence)
 

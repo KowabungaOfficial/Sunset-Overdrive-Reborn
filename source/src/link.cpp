@@ -62,8 +62,9 @@ static char s_secret[16];                        // host: the invite code a play
 static std::vector<uint16_t> s_myListen;         // the game's own listening ports
 static volatile LONG s_bytesIn = 0, s_bytesOut = 0;
 static volatile LONG s_mail = 0;                 // packets waiting for the game (a quick check without the lock)
+static volatile LONG s_hostType = 0;     // guests: the host's kind of game
 static volatile LONG s_hostInWorld = 0;          // client: the host is playing in the world (split screen joins then)
-static volatile LONG s_max = 4;                  // host: players allowed (4 story co-op; 8 free roam and Chaos Squad)
+static volatile LONG s_max = 4;                  // host: players allowed (4 story co-op; 8 free roam or Chaos Squad)
 int LinkMaxPlayers() { return s_role == 1 ? (int)s_max : cfg.gameType ? 8 : 4; }
 
 int LinkRole() { return s_role; }
@@ -170,7 +171,7 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         Member m = {}; m.v = v; strncpy(m.name, name, 39); m.conn = ci; if (n >= 90) memcpy(&m.steam, p + 82, 8); s_members.push_back(m);
         NumberNames();
         std::string w; Put32(w, s_me); Queue(ci, Frame(tWelcome, w));
-        { std::string st(1, s_hostInWorld ? 1 : 0); Queue(ci, Frame(tState, st)); }
+        { std::string st; st.push_back(s_hostInWorld ? 1 : 0); st.push_back((char)cfg.gameType); Queue(ci, Frame(tState, st)); }
         for (auto& x : s_members) Queue(ci, Frame(tMember, MemberBody(x)));
         Broadcast(Frame(tMember, MemberBody(s_members.back())), ci);
         char ip[24]; IpText(v, ip, sizeof ip); Log("Link: %s joined (as %s), %d player(s)", name, ip, (int)s_members.size());
@@ -212,7 +213,7 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         uint64_t key = ((uint64_t)opener << 32) | id; auto it = s_streams.find(key); if (it == s_streams.end()) break;
         if (type == tClose) CloseStream(key, false); else { it->second.out.append(p + 13, n - 13); }
         break; }
-    case tState: if (n >= 1 && s_role >= 2) InterlockedExchange(&s_hostInWorld, p[0] ? 1 : 0); break;
+    case tState: if (n >= 1 && s_role >= 2) { InterlockedExchange(&s_hostInWorld, p[0] ? 1 : 0); if (n >= 2) InterlockedExchange(&s_hostType, (uint8_t)p[1]); } break;
     case tPos: {                                      // a player's hero is here (for the names over heroes)
         if (n < 16) return; uint32_t v = Get32(p);
         if (s_role == 1 && v != c.v) return;
@@ -382,9 +383,11 @@ bool LinkJoin(const char* host, uint16_t port, const char* secret) {
 // Host: tells every player whether the host is playing in the world. Client: whether the host is.
 void LinkSetInWorld(bool on) {
     if (s_role != 1 || (s_hostInWorld != 0) == on) return;
-    EnterCriticalSection(&s_cs); InterlockedExchange(&s_hostInWorld, on ? 1 : 0); std::string st(1, on ? 1 : 0); Broadcast(Frame(tState, st), -1); LeaveCriticalSection(&s_cs);
+    EnterCriticalSection(&s_cs); InterlockedExchange(&s_hostInWorld, on ? 1 : 0); std::string st; st.push_back(on ? 1 : 0); st.push_back((char)cfg.gameType); Broadcast(Frame(tState, st), -1); LeaveCriticalSection(&s_cs);
 }
 bool LinkHostInWorld() { return s_hostInWorld != 0; }
+// The kind of game: the host's own setting, or what the host told this player (0 story co-op, 1 free roam, 2 Chaos Squad).
+int LinkHostGameType() { return s_role == 1 ? cfg.gameType : (int)s_hostType; }
 // This PC's hero's position, every half second while playing (OnlineTick).
 void LinkSendPos(const float* xyz) {
     if (!s_role) return;
@@ -394,6 +397,13 @@ void LinkSendPos(const float* xyz) {
     if (s_role == 1) Broadcast(Frame(tPos, b), -1); else Queue(0, Frame(tPos, b));
     LeaveCriticalSection(&s_cs);
 }
+// Guests: where the host's hero is (told 4 times a second while the host plays), if it was told in the last 10 seconds.
+bool LinkHostPos(float* xyz) {
+    if (s_role < 2) return false;
+    EnterCriticalSection(&s_cs); bool ok = false;
+    if (Member* m = FindMember(s_hostV)) if (m->posAt && GetTickCount64() - m->posAt < 10000) { memcpy(xyz, m->pos, 12); ok = true; }
+    LeaveCriticalSection(&s_cs); return ok;
+}
 // Something this player did that every player gets (kind 1: a collectable): the host passes it on to everybody.
 void LinkShare(int kind, const void* d, size_t n) {
     if (s_role != 1 && s_role != 3) return;
@@ -402,6 +412,27 @@ void LinkShare(int kind, const void* d, size_t n) {
     if (s_role == 1) Broadcast(Frame(tShare, b), -1); else Queue(0, Frame(tShare, b));
     LeaveCriticalSection(&s_cs);
 }
+// The name this PC's player is shown with (numbered when two players have the same name); null when not in a game.
+const char* LinkMyName() {
+    static char out[40]; const char* r = nullptr;
+    EnterCriticalSection(&s_cs);
+    for (auto& m : s_members) if (m.v == s_me && *m.name) { memcpy(out, m.name, 40); out[39] = 0; r = out; }
+    LeaveCriticalSection(&s_cs); return r;
+}
+// The other player's name when exactly one other player is in the game.
+const char* LinkOnlyOtherName() {
+    static char out[40]; int n = 0;
+    EnterCriticalSection(&s_cs);
+    for (auto& m : s_members) if (m.v != s_me) { memcpy(out, m.name, 40); out[39] = 0; n++; }
+    LeaveCriticalSection(&s_cs); return n == 1 && *out ? out : nullptr;
+}
+#ifdef SOR_DEV
+void LinkLogMembers() {
+    EnterCriticalSection(&s_cs);
+    for (auto& m : s_members) Log("dev: link member %08x \"%s\"%s steam %016llx", m.v, m.name, m.v == s_me ? " (this PC)" : "", (unsigned long long)m.steam);
+    LeaveCriticalSection(&s_cs);
+}
+#endif
 // The name of the other player whose hero is nearest this place (within maxDist metres, told in the last 3 seconds).
 const char* LinkNameNear(const float* xyz, float maxDist) {
     static char out[40]; const char* r = nullptr; float best = maxDist * maxDist; ULONGLONG now = GetTickCount64();
