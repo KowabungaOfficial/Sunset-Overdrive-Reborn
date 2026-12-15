@@ -465,3 +465,35 @@ The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, i
   as `\`, and every delete in the save folder is logged. Guests in earlier versions had the same gap.
 - **Testing on AMD's Vulkan driver** (amdvlk64): two copies of the game hung at split screen start and the driver
   crashed, so 1.9 was tested in DirectX 11 (one copy runs on Vulkan as before).
+
+## Mod 1.10
+
+- **Saves are never deleted** (`src/saves.cpp`). Each time the game saves it writes a new file (a new date in its
+  name) and then deletes the one before through a `\\?\` path; the Load Game menu deletes too. Every `.save` (not the
+  `userprefs` settings save) the game deletes, moves away or writes over in the real save folder is moved or copied to
+  `SunsetOverdriveReborn\OldSaves\` (`Split screen copy N\` for a split screen player's copy), the last 500 kept.
+  Steam forum reports of saves gone after a crash fit this pattern. The start-up backup now compares a fingerprint
+  of the save folder (names, sizes, times) with the newest backup and skips an identical one, and before an old
+  backup is removed any save found nowhere else is copied to OldSaves.
+- **Vulkan: the driver lost the device.** On the test PC (AMD Radeon RX 9070 XT, DXVK 3.2.1) both copies froze at split
+  screen start, and later one copy froze on the title screen. All of DXVK's threads were waiting on its own locks and
+  the render thread was in `ID3D11DeviceContext::Map` (vtable +0x70, called at 0x18a8e87: a read-back that waits for
+  the GPU); DXVK's log had `DxvkSubmissionQueue: Command submission failed: VK_ERROR_DEVICE_LOST`. In one run with
+  vsync off, the host crashed (a call to address 0 from DXVK's d3d11 at +0x10bcb) at the very moment player 2's copy
+  failed to find a Vulkan GPU (`EnumAdapters1` 80004005). The same PC ran four copies on Vulkan earlier that day, and
+  DirectX 11 never lost its device, so this is the driver's state, not the game. `src/d3d.cpp` watches for it (no
+  frame for 6 s and DXVK's log naming the device loss) and restarts the game with `-sor_dx11`; a second loss within a
+  day turns Vulkan off. `[SplitScreen] OthersRenderer=1` starts the other players' copies with DirectX 11.
+- **Loading** (`src/io.cpp`). The data files are `assets_archive\g00s000` .. `g05s000` (about 28 GB, plus `toc` and
+  `dag`, opened buffered with `FILE_FLAG_SEQUENTIAL_SCAN` from 0x1e676ee). A streaming thread keeps a ring of 8
+  overlapped reads (slots of 72 bytes at 0x44de470, `ReadFile` at 0x1956827, `GetOverlappedResult(wait)` for the
+  oldest at 0x195689b). There is also an unbuffered async reader (`CreateFileW` at 0x119c782 with
+  `FILE_FLAG_NO_BUFFERING | OVERLAPPED | SEQUENTIAL_SCAN`, `ReadFileEx` at 0x119c520) that no load used in the tests.
+  The world load system's state (0x3adef80 + 0x1833c): a Continue spends about 0.8-1.4 s in state 10 (about 266 MB)
+  and 0.45-0.9 s in state 11 (about 363 MB), reads of up to 680 KB, with 0.01 s of waiting for reads in total: on an
+  NVMe SSD loading is bound by the work on the data, not the drive.
+- **Memory per copy** (for running more copies on one PC). About 4.5 GB committed at the title screen (1.4 GB in RAM)
+  and 5.6 GB in the world (2 GB in RAM). The game's own allocator commits its pools in pieces inside reserved space
+  (0x1e4da9e, 0x1e4db62, 0x1e4dc4f: 596, 256, 200, 180 MB and smaller, about 1.6 GB in blocks of 16 MB or more); the
+  rest is smaller blocks and the graphics driver. On a 32 GB PC with a small page file (34 GB commit limit), eight
+  copies in the world (about 45 GB committed, about 16 GB in RAM) need a larger page file.

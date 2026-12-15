@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "1.9"
+#define SOR_VERSION "1.10"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
@@ -26,6 +26,7 @@ struct Settings {
     int   clipCursor = 1;        // keep the mouse inside the game window while playing
     int   fov = 0;               // 0 the game's own, else the horizontal field of view in degrees at 16:9 (60..120)
     int   vulkan = 1;            // render through Vulkan (DXVK) instead of DirectX 11
+    int   splitRenderer = 0;     // split screen, the other players' copies: 0 the same as player 1's, 1 DirectX 11
     int   fixKeybinds = 1;       // correct the keybind screen's Apply (weapon next/previous swap, changes that do not stick)
     int   fixSaveList = 1;       // only .save files in the game's save list (no "corrupted save" from steam_autocloud.vdf)
     int   fixDofGreen = 1;       // clean up depth of field's output (the green glow and green flicker)

@@ -1,5 +1,5 @@
-Sunset Overdrive Reborn 1.9
-===========================
+Sunset Overdrive Reborn 1.10
+============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
 
@@ -38,7 +38,12 @@ What it does
   - Keyboard/mouse and controller stop fighting each other ("Last used wins")
   - Sharp on screens with Windows scaling above 100%
   - Skip the intro video, mute or keep running in the background, PNG screenshots with F12
-  - Your saves are backed up every time the game starts (SunsetOverdriveReborn\SaveBackups, the last 10)
+  - No save is ever deleted: every save the game deletes (each autosave deletes the one before; the
+    Load Game menu deletes) or writes over is kept in SunsetOverdriveReborn\OldSaves (the last 500)
+  - Your saves are backed up when the game starts and they changed (SunsetOverdriveReborn\SaveBackups,
+    the last 10)
+  - Vulkan: if the graphics driver resets the GPU (DXVK's log says VK_ERROR_DEVICE_LOST) and the game
+    freezes, it restarts with DirectX 11 by itself; the second time in a day Vulkan is turned off
 
 Playing together (experimental)
   Game type (chosen by the host on the Multiplayer page):
@@ -50,7 +55,7 @@ Playing together (experimental)
   story (1.9 also stops the game deleting an old save from your real save folder while you are a
   guest). A friend who falls more than 75 m behind the host is brought next to them ("Follow the host",
   and "Go to the host" on the Multiplayer page).
-  Everyone needs this mod (1.9) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (1.10) and the same Steam version of the game. No VPN needed.
   Your name: asked the first time the game starts (type one or keep your Steam name; a controller
   uses the on-screen keyboard). Change it in Options > Gameplay > Your Name, on the Multiplayer
   page or in F10. It shows in the world list, to the other players and over your hero in their
@@ -111,7 +116,7 @@ HUD
 Files
   SunsetOverdriveReborn.ini   your settings (the menu writes it)
   SunsetOverdriveReborn.log   what the mod found and did; send it with any bug report
-  SunsetOverdriveReborn\      save backups, guest saves, Chaos Squad saves, split-screen saves
+  SunsetOverdriveReborn\      save backups, old saves, guest saves, Chaos Squad saves, split-screen saves
   SunsetOverdriveReborn\p2p\  sor_p2p.exe and ibr_net.dll (from Iron Brigade Reborn): P2P and the world list
   dxvk\                       DXVK 3.2.1 (zlib licence)
 

@@ -4,6 +4,22 @@ Sunset Overdrive on PC, fixed up. The PCGamingWiki issues are fixed, and you get
 slider up to 120, an ultrawide fix, post-processing switches the game never had, a frame rate cap of your choice,
 support for almost every controller, and a modern in-game menu that works with mouse, keyboard or controller.
 
+**New in 1.10: no save is ever deleted, Vulkan recovers from a driver reset, and every reported issue checked.** The
+game deletes a save every time it saves (it writes a new file and deletes the one before), and the Load Game menu
+deletes too: each of those saves is now moved to `SunsetOverdriveReborn\OldSaves` instead (the last 500 kept), and
+one the game would write over is copied there first, so a crash in the middle of a save, a bug or a slip in a menu can
+never lose your game. The backup at each start is only made when your saves changed, so starting the game again and
+again no longer pushes older backups out, and a save that exists only in a backup about to go is kept in OldSaves
+first. **Vulkan:** the freeze seen with split screen on an AMD Radeon RX 9070 XT turned out to be the graphics driver
+resetting the GPU (DXVK's log: `VK_ERROR_DEVICE_LOST`), even with one copy sitting on the title screen; after that the
+game waits forever. The mod now notices it within seconds and restarts the game with DirectX 11 (Vulkan stays on for
+the next start; the second time in a day it is turned off), and split screen can run the other players' copies on
+DirectX 11 (`OthersRenderer=1`). **Loading:** measured on an NVMe SSD, the game loads a save in about 2 seconds and
+never waits for the drive (it keeps 8 reads in flight), and crossing the city at 45 m/s gave no frame over 23 ms, so
+fast drives are used in full and there is no reason to move the game to a hard drive (PCGamingWiki's dubious tip);
+the log now says which kind of drive the game is on. The issues players report on Steam and elsewhere are in the new
+[Reported online](#reported-online) table.
+
 **New in 1.9: Chaos Squad matches are playable.** Choose **Chaos Squad (up to 8)** as the Game Type on the
 Multiplayer page, host, then Continue Game or Load Game: your world becomes a Chaos Squad match, the riot squad mode
 from the Xbox One that the PC release still had inside but never started. The host is sent to the match's area, the
@@ -162,8 +178,10 @@ Features
   not changed: the pictures are swapped in memory when the game loads its own.
 - **Quality of life:** skip the intro video, mute in the background, keep running in the background (no pause when
   you switch windows), PNG screenshots with F12, and full CPU speed (no efficiency cores on Windows 11).
-- **Save safety:** your saves are backed up every time the game starts (the last 10, in
-  `SunsetOverdriveReborn\SaveBackups`), and while you are a guest in a friend's game the game's saves go to
+- **Save safety:** the game never deletes a save: every save it deletes (each autosave deletes the one before, and
+  the Load Game menu deletes) or writes over is moved or copied to `SunsetOverdriveReborn\OldSaves` (the last 500).
+  Your saves are backed up when the game starts and they changed since the last backup (the last 10, in
+  `SunsetOverdriveReborn\SaveBackups`; a save found only in a backup about to go is kept in OldSaves). While you are a guest in a friend's game the game's saves go to
   `SunsetOverdriveReborn\GuestSaves` (in a Chaos Squad match, to `SunsetOverdriveReborn\ChaosSquadSaves`), so their
   world can never overwrite your story. Files in the save folder that are
   not saves (Steam Cloud's `steam_autocloud.vdf`) no longer make the game say your saves are corrupted.
@@ -179,7 +197,8 @@ PCGamingWiki issues
 | Only 16:9 resolutions, from a short list | Any resolution the monitor offers, plus render scale (Options > Video) |
 | Fixed 16:9: ultrawide is zoomed in | Ultrawide fix (Hor+) and FOV slider |
 | Keyboard/mouse and controller fight (weapon wheel, camera, prompts) | Input: **Last used wins** (default), or controller only / keyboard + mouse only. **Controller only** takes over only once you press something on a connected controller, so the keyboard and mouse never stop working with no controller plugged in |
-| Stutter while moving through the city | Vulkan (DXVK), above-normal priority and no power-saving cores. Measured in 1.5 at a 120 fps cap: no frame over 20 ms standing still or crossing the city at 30 and 45 m/s |
+| Stutter while moving through the city | Vulkan (DXVK), above-normal priority and no power-saving cores. Measured in 1.5 at a 120 fps cap: no frame over 20 ms standing still or crossing the city at 30 and 45 m/s. In 1.10 (DirectX 11, NVMe SSD): 2 km at 45 m/s, 99.9% of frames under 18.6 ms, worst 22.4 ms |
+| "Install on a hard drive, not an SSD" (stutter said to be worse on NVMe; marked dubious) | Not needed: measured in 1.10 on an NVMe SSD, a save loads in about 2 s and the game's streaming thread almost never waits for the drive (it keeps 8 reads of up to 680 KB in flight; 0.01 s of waiting in a whole load), and moving through the city does not stutter (row above). The log says which drive the game is on (NVMe SSD, SSD or hard drive) |
 | Green glow and flickering corruption with depth of field | The depth of field passes are checked as they run: any pixel that is not a number (what drew the green blocks on some drivers) is replaced by its neighbours. Depth of field can stay on |
 | "Save files have been corrupted" when they are not | Fixed: the game read every file in its save folder as a save, so Steam Cloud's `steam_autocloud.vdf` came out as a corrupted one. Only real saves reach the game now (no Steam Cloud changes or read-only files needed). The same file was behind crashes in the save menus |
 | Weapon-switch keybinds swap, and do not stick | Fixed. The game bound the Next Weapon row's key to "previous" and the other way round, so the two swapped whenever you applied; and a change only took once you left the menu. Both are fixed: what you set is what you get, right away |
@@ -189,6 +208,28 @@ PCGamingWiki issues
 | Button prompts are always Xbox | PlayStation and Nintendo pictures, chosen by the controller in use (Options > Gameplay > Button Prompts) |
 | No vibration on the Steam version | Not yet: the Steam build sends no vibration to XInput |
 
+
+Reported online
+-------
+
+What players report on the game's Steam forum and elsewhere (checked in December 2026), and what the mod does about
+each. Mission bugs in the game's own scripts are listed with the players' workarounds: the mod does not change how
+missions run.
+
+| Report | What the mod does |
+| --- | --- |
+| "Save files have been corrupted" at every start; crash when that save is deleted in the menu; instant crash with Steam Cloud on | Fixed since 1.5: Steam Cloud's `steam_autocloud.vdf` is kept out of the game's save list, so there is no false corrupted save to delete. Steam Cloud can stay on |
+| "Game crashed and my save is gone" (after hours of play, sometimes at a menu) | Fixed in 1.10: the game deletes the previous save each time it saves; now every save it deletes or writes over is kept in `SunsetOverdriveReborn\OldSaves`, and the backups at each start keep older states. Copy one back into `%LOCALAPPDATA%\Sunset\Saves\<id>` to restore it |
+| Random crashes "every 30 minutes" for some players | Not reproduced in hours of play on the test PC. The mod fixes the crashes it found (save list, Steam Cloud, multiplayer) and writes any crash with its call stack to `SunsetOverdriveReborn.log`, so one can be tracked down |
+| Won't launch, or crashes at New Game | Usually an antivirus blocking `Sunset.exe` (the developers' pinned post); add an exception. Not reproduced otherwise |
+| Weapon-switch keys swap; Mouse feels wrong | Keybinds fixed (see the table above). The mouse acceleration of the 2018 release was patched by the developers; the mod's input modes stop the mouse and a controller from fighting |
+| Only 16:9 / can't pick 1080p or 4K; no FOV option | Any resolution the monitor offers, ultrawide fix and an FOV slider up to 120 |
+| Stutter, "how bad is the SSD stuttering?" | Measured: none on an NVMe SSD (see the table above) |
+| Freeze or black screen with Vulkan on an AMD card | The driver resetting the GPU (`VK_ERROR_DEVICE_LOST`); the game restarts with DirectX 11 on its own (1.10) |
+| "Monster's Ball" (Dawn of the Rise of the Fallen Machines): Fiona never answers after the giant ball charge | A mission script that can stall at unlimited frame rates; the player who reported it got past by setting 60 FPS before restarting the mission. With the mod, set the frame rate cap to 60 (Options or F10, Display) for that mission |
+| Hepcat's VAT upgrade mission will not finish | The game's own mission bug; players finished it after the other side missions shown at the time (or after the story) |
+| Third base's tower defence ended early | The game's own mission script; not reproduced |
+| Polish text bug, a bugged achievement | Not reproduced (English, no achievement tracking on the test copy) |
 
 Playing together
 -------
@@ -228,7 +269,7 @@ In a Chaos Squad match:
 - **Saves:** while the match is on, the game's saves go to `SunsetOverdriveReborn\ChaosSquadSaves`, so your story
   save never changes. Going back to the title screen ends the match.
 
-Everyone needs the same version of Sunset Overdrive Reborn (1.9) and the same Steam version of the game.
+Everyone needs the same version of Sunset Overdrive Reborn (1.10) and the same Steam version of the game.
 
 **Your name:** the first time the game starts, the mod asks for it (type one, or **Use the default**: your Steam name);
 a controller types on the on-screen keyboard (D-pad and A, then **Use this name**), a keyboard just types (ENTER when
@@ -425,6 +466,25 @@ out of the real save folder (the log says so for each one). Not done in 1.9: a m
 joining a match over the network from another PC (the same code path as split screen player 2, which joins through
 the network code too), 8 players in a match, Vulkan with two copies (see Not there yet).
 
+In 1.10 (developer build): the game's autosave on loading a save "deleted" the save before it twice, and both times
+the file was moved to `OldSaves` (the log says so); a start with unchanged saves made no new backup, and one after a
+save did. Vulkan, on the test PC's AMD Radeon RX 9070 XT: two copies froze at split screen start (both waiting in a
+`Map` that read a result back from the GPU, no thread in the driver), and so did one copy left on the title screen;
+DXVK's log showed `VK_ERROR_DEVICE_LOST` each time. With vsync off in split screen the host crashed instead, at the
+moment player 2's copy found no usable Vulkan GPU. The watch was tested with a pretend device loss: 7 seconds later
+the game restarted with DirectX 11 on its own, and Vulkan stayed on in the settings. Loading (DirectX 11, NVMe SSD,
+the new developer trace): Continue loaded in about 1.7 to 2.3 s, reading about 630 MB (the streaming thread waited
+0.01 s for its reads), and a 45 m/s run over 2 km had 2 frames over 20 ms (worst 22.4 ms). Memory: one copy commits
+about 4.5 GB at the title screen and 5.6 GB in the world (2 GB of it in RAM).
+**Chaos Squad with 8 players** (DirectX 11): copies were added one at a time while watching Windows' memory. Five
+copies at the title screen left 2.9 GB of the PC's 34 GB commit limit (32 GB of RAM and a page file that does not
+grow), so a sixth copy, or five in a match, would have run Windows out of memory; four copies in a match left 1.5 GB.
+So the match had 4 real copies and 4 test players (connections that join the host's game and stay in it, now
+answering its pings): the host counted 8 players for the whole match, the 3 other copies loaded into it beside the
+host (4 heroes in the world), and when the host started "Urban Jungle Gym I" all 4 copies started it at the same
+moment (the same save and cutscene in each copy's log). Eight real copies on one PC need about 45 GB of commit: a
+page file of about 16 GB or more on a 32 GB PC.
+
 
 Supported game versions
 -------
@@ -448,9 +508,12 @@ Not there yet
   at the very start of the story (Horror Night). Between missions, friends get a short loading screen as they are
   brought to the host. On the Chaos Squad screens (the score after a mission) your own name is always right, and with
   one friend theirs too; with three players or more the others still show the game's leftover name.
-- **Split screen on AMD's Vulkan driver:** in the 1.9 tests two copies of the game on Vulkan hung when split screen
-  started (the driver crashed), so 1.9 was tested in DirectX 11. If split screen hangs, choose DirectX 11 on the
-  Display page.
+- **Vulkan on the test PC's AMD Radeon RX 9070 XT:** the graphics driver resets the GPU now and then under Vulkan
+  (`VK_ERROR_DEVICE_LOST` in `dxvk\Sunset_d3d11.log`), alone or in split screen, at times within minutes, while
+  DirectX 11 ran for hours without it. Four copies on Vulkan had worked on the same PC earlier the same day, so it
+  looks like the driver's state rather than the game (a restart of the PC or a driver update may clear it). The mod
+  cannot stop a driver reset; it restarts the game with DirectX 11 when one happens (see New in 1.10). If it keeps
+  happening, use DirectX 11 (Display page), or `OthersRenderer=1` under `[SplitScreen]` for split screen.
 - **TAA:** the game's own temporal anti-aliasing (SMAA 2x) went back to SMAA when applied on the test PC; TAA Sharpness
   is ready for when it is on.
 - **Flicker on Windows 7 below 1080p** is not reproduced on Windows 11 (see the table above).
