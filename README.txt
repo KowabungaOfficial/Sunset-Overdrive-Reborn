@@ -1,5 +1,5 @@
-Sunset Overdrive Reborn 1.12
-============================
+Sunset Overdrive Reborn 2.0
+===========================
 
 A mod for the Steam release of Sunset Overdrive (2018).
 
@@ -62,7 +62,7 @@ Playing together (experimental)
   story (1.9 also stops the game deleting an old save from your real save folder while you are a
   guest). A friend who falls more than 75 m behind the host is brought next to them ("Follow the host",
   and "Go to the host" on the Multiplayer page).
-  Everyone needs this mod (1.12) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (2.0) and the same Steam version of the game. No VPN needed.
   Your name: asked the first time the game starts (type one or keep your Steam name; a controller
   uses the on-screen keyboard). Change it in Options > Gameplay > Your Name, on the Multiplayer
   page or in F10. It shows in the world list, to the other players and over your hero in their

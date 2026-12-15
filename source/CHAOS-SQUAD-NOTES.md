@@ -527,7 +527,7 @@ The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, i
   game thread as the host's game would), `missiontest reset <name>` (state back to 0), `storypad <hex>` (the picker as
   a controller: 1 up, 2 down, 1000 A, 10 START, 2000 B).
 
-## Mod 1.12
+## Mod 2.0 (the release after 1.11)
 
 - **Vibration** (`src/pad.cpp`). The game imports only `XInputGetState` from `xinput9_1_0.dll` (the mod). Its rumble
   is a small class of its own (constructor 0x224d560): 0x224d590 takes Windows' `XInput1_4.dll` (`GetModuleHandleW`,
