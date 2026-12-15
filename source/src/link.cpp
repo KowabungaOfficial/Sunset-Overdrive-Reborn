@@ -454,7 +454,7 @@ void LinkFakeJoin(int n) {
     uint16_t port = s_serverPort; if (s_role != 1 || !port) { Log("dev: fakejoin needs a hosted game"); return; }
     for (int i = 0; i < n; i++) {
         SOCKET f = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); if (f == INVALID_SOCKET) break;
-        DWORD to = 4000; setsockopt(f, SOL_SOCKET, SO_RCVTIMEO, (const char*)&to, sizeof to);
+        DWORD to = 1000; setsockopt(f, SOL_SOCKET, SO_RCVTIMEO, (const char*)&to, sizeof to);
         sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = htonl(0x7f000001);
         if (connect(f, (sockaddr*)&a, sizeof a)) { Log("dev: test player %d could not connect (%d)", i + 1, WSAGetLastError()); closesocket(f); continue; }
         uint32_t v = 0x7f5a0100 + (uint32_t)fakes.size() + 1; char name[40] = {}; snprintf(name, sizeof name, "Tester %d", (int)fakes.size() + 1);
@@ -462,7 +462,13 @@ void LinkFakeJoin(int n) {
         h.append(name, 40); char sec[16] = {}; strncpy(sec, s_secret, 15); h.append(sec, 16); uint64_t st = 0; h.append((const char*)&st, 8);
         std::string fr = Frame(tHello, h); send(f, fr.data(), (int)fr.size(), 0);
         char buf[512]; int got = recv(f, buf, sizeof buf, 0);
-        if (got >= 5 && buf[4] == tWelcome) { Log("dev: %s was let in", name); fakes.push_back(f); }
+        if (got >= 5 && buf[4] == tWelcome) { Log("dev: %s was let in", name); fakes.push_back(f);
+            // keep it in the game: a ping every 5 seconds (the host drops a player it has not heard from for 20) and
+            // everything the host sends read and thrown away
+            CloseHandle(CreateThread(nullptr, 0, [](void* p) -> DWORD { SOCKET s = (SOCKET)(uintptr_t)p; char b[4096];
+                for (;;) { std::string pg = Frame(tPing, std::string(8, '\0')); if (send(s, pg.data(), (int)pg.size(), 0) <= 0) break;
+                    ULONGLONG until = GetTickCount64() + 5000; while (GetTickCount64() < until) { int r = recv(s, b, sizeof b, 0); if (r == 0 || (r < 0 && WSAGetLastError() != WSAETIMEDOUT)) return 0; } }
+                return 0; }, (void*)(uintptr_t)f, 0, nullptr)); }
         else if (got >= 5 && buf[4] == tRefuse) { char why[129] = {}; memcpy(why, buf + 5, got - 5 < 128 ? got - 5 : 128); Log("dev: %s was turned away: %s", name, why); closesocket(f); }
         else { Log("dev: %s got no answer (%d bytes)", name, got); closesocket(f); }
         Sleep(150);

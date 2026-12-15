@@ -476,6 +476,14 @@ the game restarted with DirectX 11 on its own, and Vulkan stayed on in the setti
 the new developer trace): Continue loaded in about 1.7 to 2.3 s, reading about 630 MB (the streaming thread waited
 0.01 s for its reads), and a 45 m/s run over 2 km had 2 frames over 20 ms (worst 22.4 ms). Memory: one copy commits
 about 4.5 GB at the title screen and 5.6 GB in the world (2 GB of it in RAM).
+**Chaos Squad with 8 players** (DirectX 11): copies were added one at a time while watching Windows' memory. Five
+copies at the title screen left 2.9 GB of the PC's 34 GB commit limit (32 GB of RAM and a page file that does not
+grow), so a sixth copy, or five in a match, would have run Windows out of memory; four copies in a match left 1.5 GB.
+So the match had 4 real copies and 4 test players (connections that join the host's game and stay in it, now
+answering its pings): the host counted 8 players for the whole match, the 3 other copies loaded into it beside the
+host (4 heroes in the world), and when the host started "Urban Jungle Gym I" all 4 copies started it at the same
+moment (the same save and cutscene in each copy's log). Eight real copies on one PC need about 45 GB of commit: a
+page file of about 16 GB or more on a 32 GB PC.
 
 
 Supported game versions
