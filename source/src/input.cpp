@@ -8,9 +8,20 @@ volatile LONG g_owner = kOwnerAny;
 static volatile DWORD s_pressUntil = 0;     // the mod's own key press is in flight
 static POINT s_setPos; static DWORD s_setAt;        // where the game last put the pointer (it re-centres it every frame while playing)
 static POINT s_frozen; static bool s_frozenValid;
+// "Controller only" hides the keyboard and mouse from the game only once a controller is plugged in and has been used
+// since the setting was chosen. Without that, picking it with the keyboard (or with no controller connected) left
+// nothing that worked: the menus looked frozen, even after a restart.
+static volatile LONG s_padUsedForMode = 0;
+extern bool PadConnected();
+static bool ControllerOnly() {
+    if (cfg.inputMode != 2) { if (s_padUsedForMode) InterlockedExchange(&s_padUsedForMode, 0); return false; }
+    if (!s_padUsedForMode || !PadConnected()) return false;
+    return true;
+}
 void InputSawKbm() { if (cfg.inputMode == 1 && g_owner != kOwnerKbm) InterlockedExchange(&g_owner, kOwnerKbm); }
-void InputSawPad() { if (cfg.inputMode == 1 && g_owner != kOwnerPad) InterlockedExchange(&g_owner, kOwnerPad); }
-bool PadBlocksKbm() { return cfg.inputMode == 2 || (cfg.inputMode == 1 && g_owner == kOwnerPad); }
+void InputSawPad() { if (cfg.inputMode == 2 && !s_padUsedForMode) InterlockedExchange(&s_padUsedForMode, 1);
+    if (cfg.inputMode == 1 && g_owner != kOwnerPad) InterlockedExchange(&g_owner, kOwnerPad); }
+bool PadBlocksKbm() { return ControllerOnly() || (cfg.inputMode == 1 && g_owner == kOwnerPad); }
 bool KbmBlocksPad() { return cfg.inputMode == 3 || (cfg.inputMode == 1 && g_owner == kOwnerKbm); }
 
 // Window messages: return false to keep one from the game. (Window thread.)
@@ -63,12 +74,12 @@ void PressKey(int vk, int ms) {
 }
 static SHORT WINAPI Hook_GAKS(int vk) {
     if (vk > 0 && vk < 256 && s_devKeys[vk] && FromGame(__builtin_return_address(0))) return (SHORT)0x8001;
-    if (FromGame(__builtin_return_address(0)) && (OverlayOpen() || cfg.inputMode == 2 || (PadBlocksKbm() && vk >= VK_LBUTTON && vk <= VK_XBUTTON2))) return 0;
+    if (FromGame(__builtin_return_address(0)) && (OverlayOpen() || ControllerOnly() || (PadBlocksKbm() && vk >= VK_LBUTTON && vk <= VK_XBUTTON2))) return 0;
     return o_GAKS(vk);
 }
 static SHORT WINAPI Hook_GKS(int vk) {
     if (vk > 0 && vk < 256 && s_devKeys[vk] && FromGame(__builtin_return_address(0))) return (SHORT)0x8000;
-    if (FromGame(__builtin_return_address(0)) && (OverlayOpen() || cfg.inputMode == 2)) return 0;
+    if (FromGame(__builtin_return_address(0)) && (OverlayOpen() || ControllerOnly())) return 0;
     return o_GKS(vk);
 }
 void InstallInput() {

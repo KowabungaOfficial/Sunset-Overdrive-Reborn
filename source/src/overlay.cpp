@@ -22,6 +22,7 @@ static Settings s_launch;     // the settings the game was started with (for "ne
 bool OverlayOpen() { return s_open != 0; }
 void OverlaySetPage(int p) { s_page = p; }
 void OverlayToggle() { InterlockedExchange(&s_toggle, 1); }
+void OverlayShowPage(int p) { s_page = p; if (!OverlayOpen()) OverlayToggle(); }
 
 // ------------------------------------------------------------ input from the window thread
 struct Ev { UINT m; WPARAM w; LPARAM l; };
@@ -217,7 +218,7 @@ static void PageControls() {
     SliderI("Extra stick deadzone", &cfg.deadzone, 0, 40, cfg.deadzone ? "%d%%" : "Game's own", "For worn sticks that drift. Added on top of the game's own deadzone.");
     Section("Keyboard, mouse and controller together");
     static const char* modes[] = { "Both at once", "Last used wins", "Controller only", "Keyboard + mouse only" };
-    Choice("Input", &cfg.inputMode, modes, 4, "Last used wins fixes the weapon wheel, camera and button prompts fighting when both are connected: whichever you touch last is in charge, and small mouse bumps don't count.");
+    Choice("Input", &cfg.inputMode, modes, 4, "Last used wins fixes the weapon wheel, camera and button prompts fighting when both are connected: whichever you touch last is in charge, and small mouse bumps don't count. Controller only takes over once you press something on a connected controller; with no controller, the keyboard and mouse keep working.");
     Section("Keys");
     ImGui::Text("Mod menu: F10, or Back + Start on a controller");
     ImGui::Text("Screenshot: F12  (saved as PNG in the game's Screenshots folder)");
@@ -229,7 +230,6 @@ static void PageGeneral() {
     Toggle("Full speed", &cfg.highPriority, "Above-normal priority, and Windows 11 is told never to put the game on power-saving cores. Helps with the stutter some people get while moving through the city.", true);
     Section("Background");
     Toggle("Mute when in the background", &cfg.muteInBackground, "Silence when you switch to another window; sound comes back when you return.");
-    Toggle("Follow the host", &cfg.coopFollow, "When you have joined a friend's game and are more than 75 m behind the host for a few seconds (a cutscene, a mission start or fast travel moved them), you are brought next to them.");
     Toggle("Keep running in the background", &cfg.runInBackground, "The game does not pause when you switch to another window. Useful when hosting for friends.");
     if (!cfg.muteInBackground) MuteProcess(false);
     Section("Screenshots");
@@ -242,23 +242,35 @@ static void CopyText(const char* t) {
     CloseClipboard();
 }
 static void PageMultiplayer() {
-    OnlineInfo o = OnlineGetInfo();
-    Section("Play together");
+    OnlineInfo o = OnlineGetInfo(); WorldListStart();
+    Section("Single player or multiplayer");
+    Note("Continue Game, New Game and Load Game on the title screen are single player. Multiplayer (on the title screen, "
+         "or this page) is co-op in one player's world: the host plays their own story with every cutscene, and friends who "
+         "join come along. Experimental: this is the game's unused network code, brought back by the mod.");
     if (!o.ready) { ImGui::TextColored(kBad, "Not available: this copy of the game is not the 2018 Steam build the mod knows."); return; }
-    static const char* phases[] = { "Offline", "Hosting", "Looking for a game...", "Joining...", "In a friend's game" };
+    static const char* phases[] = { "Offline (single player)", "Hosting", "Looking for a game...", "Joining...", "In a friend's game" };
     ImGui::TextColored(o.phase == 0 ? kDim : kGood, "%s", phases[o.phase < 5 ? o.phase : 0]);
     if (o.phase == 1 || o.phase == 4) { ImGui::SameLine(); ImGui::TextColored(kDim, "  %d player(s) in the game", o.members); }
-    Note("Experimental. The host plays the story with every cutscene; friends who join come along in the host's world and can "
-         "free roam with them. Expect bugs: this is the game's unused network code, brought back by the mod.");
-    ImGui::Dummy(ImVec2(0, 4 * s_scale));
     if (o.phase == 0) {
+        Section("Host a game");
         ImGui::BeginDisabled(o.inWorld);
         if (ImGui::Button("Host a game", ImVec2(260 * s_scale, 0))) OnlineHost();
         ImGui::EndDisabled();
         ImGui::SameLine();
-        Note(o.inWorld ? "Hosting starts from the main menu: quit to the main menu first." : "Then press Continue or Load Game. Friends can join while you play.");
-        if (ImGui::Button("Find games on this network", ImVec2(260 * s_scale, 0))) OnlineFind();
-        ImGui::SameLine(); Note("Joins the first game it finds.");
+        Note(o.inWorld ? "Hosting starts from the title screen: quit to the title screen first." : "Then press Continue Game or Load Game. Your game appears in friends' game lists, and friends can join while you play.");
+        Section("Join a game");
+        WorldListItem g[16]; int n = WorldListGet(g, 16);
+        if (!n) Note("No games found on this network yet. A game shows here a few seconds after someone hosts it (on the same network, or over a VPN that passes broadcasts, such as ZeroTier or Radmin VPN).");
+        for (int i = 0; i < n; i++) {
+            ImGui::PushID(i);
+            if (ImGui::Button("Join", ImVec2(110 * s_scale, 0))) OnlineJoin(g[i].ip);
+            ImGui::SameLine(); ImGui::Text("%s", g[i].name); ImGui::SameLine();
+            ImGui::TextColored(kDim, "%s  %d player(s)  %s%s", g[i].ip, g[i].players, g[i].inWorld ? "playing" : "at the title screen",
+                               strcmp(g[i].version, SOR_VERSION) ? "  (a different mod version)" : "");
+            ImGui::PopID();
+        }
+        if (ImGui::Button("Join the first game found", ImVec2(260 * s_scale, 0))) OnlineFind();
+        ImGui::SameLine(); Note("The game's own search: joins the first game that answers.");
         static char addr[96] = "";
         ImGui::TextUnformatted("Join by invite code or address");
         ImGui::SetNextItemWidth(300 * s_scale); bool enter = ImGui::InputTextWithHint("##join", "SO-XXXX-XXX or 192.168.1.20", addr, sizeof addr, ImGuiInputTextFlags_EnterReturnsTrue);
@@ -271,7 +283,7 @@ static void PageMultiplayer() {
             ImGui::Text("Invite code: "); ImGui::SameLine(); ImGui::TextColored(kOrange, "%s", code); ImGui::SameLine();
             if (ImGui::SmallButton("Copy")) CopyText(code);
             ImGui::TextColored(kDim, "This PC: %s", NetLocalIp());
-            Note("Friends on the same network can also press \"Find games on this network\". Over the internet, play through a VPN "
+            Note("Friends on the same network see your game in their game list. Over the internet, play through a VPN "
                  "such as Tailscale, ZeroTier or Radmin VPN and give friends the code (or the VPN address) shown in their VPN app.");
         }
         if (o.phase == 4) {
@@ -280,9 +292,13 @@ static void PageMultiplayer() {
             ImGui::SameLine(); Note("Puts you next to the host's character.");
         }
         if (ImGui::Button(o.phase == 1 ? "Stop hosting" : "Leave", ImVec2(260 * s_scale, 0))) OnlineLeave();
-        ImGui::SameLine(); Note("Goes back to the main menu.");
+        ImGui::SameLine(); Note("Goes back to the title screen.");
     }
+    Section("Chaos Squad");
+    Note("Not playable yet. The Chaos Squad missions are still in the game's files, and the mod can already switch the game into "
+         "Chaos Squad mode in a developer build; its menus and matches come next.");
     Section("While playing together");
+    Toggle("Follow the host", &cfg.coopFollow, "When you have joined a friend's game and are more than 75 m behind the host for a few seconds (a cutscene, a mission start or fast travel moved them), you are brought next to them.");
     Toggle("Keep running in the background", &cfg.runInBackground, "The game does not pause when you switch to another window, so friends are not left waiting.");
     if (ImGui::CollapsingHeader("For testers")) {
         Note("Engine launch options for multiplayer tests (added at the next start).");

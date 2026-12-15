@@ -4,6 +4,11 @@ Sunset Overdrive on PC, fixed up. The PCGamingWiki issues are fixed, and you get
 slider up to 120, an ultrawide fix, post-processing switches the game never had, a frame rate cap of your choice,
 support for almost every controller, and a modern in-game menu that works with mouse, keyboard or controller.
 
+**New in 1.4: MULTIPLAYER on the title screen** (next to Continue, New Game and Load Game, which are single player),
+with a **list of games** hosted on your network; a fix for both games crashing when a friend joins a host whose save is
+far into the story; **Controller only** can no longer lock you out; more of the mod's settings in the game's Options
+menu; and the window is full size again after trying Window mode.
+
 **New in 1.3: PlayStation and Nintendo button pictures**, switching by themselves with the controller you use;
 **Draw Distance and Level of Detail** settings that the engine really uses; controllers that work even with the Steam
 overlay on; and in co-op, **a friend who falls behind is brought back to the host**.
@@ -37,7 +42,7 @@ works offline.
 Installation
 -------
 
-1. Download `Sunset-Overdrive-Reborn-1.3.zip` from the [Releases](../../releases) page.
+1. Download `Sunset-Overdrive-Reborn-1.4.zip` from the [Releases](../../releases) page.
 2. Copy everything in it into the folder that contains `Sunset.exe`.
 3. Start the game. The mod's settings are in the game's Options menu; **F10** (or **Back + Start** on a controller)
    opens the mod's own menu with every option and its explanation.
@@ -106,7 +111,7 @@ PCGamingWiki issues
 | The window does not change size with the resolution | Window mode fits the window to the resolution |
 | Only 16:9 resolutions, from a short list | Any resolution the monitor offers, plus render scale (Options > Video) |
 | Fixed 16:9: ultrawide is zoomed in | Ultrawide fix (Hor+) and FOV slider |
-| Keyboard/mouse and controller fight (weapon wheel, camera, prompts) | Input: **Last used wins** (default), or controller only / keyboard + mouse only |
+| Keyboard/mouse and controller fight (weapon wheel, camera, prompts) | Input: **Last used wins** (default), or controller only / keyboard + mouse only. **Controller only** takes over only once you press something on a connected controller, so the keyboard and mouse never stop working with no controller plugged in |
 | Stutter while moving through the city | Vulkan (DXVK), above-normal priority and no power-saving cores |
 | Depth of field green glow on old Nvidia drivers | Turn depth of field off in the game, or update the driver |
 | No multiplayer on PC | Back, experimental: co-op in the host's world, with friends brought along when they fall behind (see [Playing together](#playing-together)); Chaos Squad matches not yet |
@@ -129,13 +134,18 @@ Xbox servers shut down. The mod brings it back for co-op in the host's world:
   it is far. **Go to the host** on the Multiplayer page does it at once, and **Follow the host** turns the automatic
   part off for free roaming on your own. When the host dies, the checkpoint restart brings everyone back anyway.
 
-Everyone needs the same version of Sunset Overdrive Reborn (1.3) and the same Steam version of the game.
+Everyone needs the same version of Sunset Overdrive Reborn (1.4) and the same Steam version of the game.
 
-**To host:** at the main menu, open the mod menu (F10), Multiplayer page, **Host a game**. Then press Continue or Load
-Game as usual. The page shows your invite code. Friends can join while you play.
+The title screen keeps single player and multiplayer apart, the way co-op games such as Saints Row do: **Continue
+Game**, **New Game** and **Load Game** are single player, and **MULTIPLAYER** opens the Multiplayer page (host, the
+list of games, invite codes). The same page is in the mod menu (F10).
 
-**To join:** at the main menu, Multiplayer page: **Find games on this network** (same network), or type the host's
-invite code (`SO-XXXX-XXX`) or address and press **Join**. The game loads the host's world.
+**To host:** title screen, **MULTIPLAYER**, **Host a game**. Then press Continue Game or Load Game as usual. The page
+shows your invite code, and your game appears in friends' game lists. Friends can join while you play.
+
+**To join:** title screen, **MULTIPLAYER**. Games hosted on your network are listed with their player count: press
+**Join** next to one. Or type the host's invite code (`SO-XXXX-XXX`) or address and press **Join**. The game loads the
+host's world. The list also works over VPNs that pass broadcasts (ZeroTier, Radmin VPN); with Tailscale use the code.
 
 **Over the internet:** use a VPN that puts you on one network, such as [Tailscale](https://tailscale.com),
 [ZeroTier](https://www.zerotier.com) or [Radmin VPN](https://www.radmin-vpn.com), and join by the host's VPN address
@@ -168,6 +178,10 @@ a new game from the start to the train station, and the weapon keybinds (the whe
 tested with two copies on one PC (host in the story, guest joining by LAN search). In 1.3: the PlayStation and
 Nintendo pictures in the Options menu with a virtual controller, controller input with the Steam overlay on, the two
 copies again (join, "Go to the host" from 34 m, and the automatic follow with its distance lowered for the test).
+In 1.4: every row of the mod in the game's Options menu was set to each of its choices, on the title screen and in
+a game, with no crash (and Window mode back to the game's own mode now gives the full-size window again); the title
+screen's MULTIPLAYER item; two copies with a 100% save on the host (this crashed both before 1.4: now the guest joins,
+leaves and finds the game in the list again); and Chaos Squad mode switching its base zone on and off.
 Plugging in and unplugging controllers was tested with virtual DualSense, DualShock 4, Switch Pro and Xbox
 controllers created through SDL (the same path a real controller takes): the pictures changed on plug-in each time.
 Draw Distance and Level of Detail are hooked into the game's code and confirmed active in the log, but a side-by-side
@@ -189,7 +203,12 @@ Not there yet
 - **Model level of detail:** buildings and props still switch to their simpler models at the game's own distances.
 - **A few button pictures** in some pause and crafting menus (the big A/B/X/Y on splatters) are still Xbox; the
   pictures from the game's main button set (the one the Options menu and most prompts use) follow the setting.
-- **Chaos Squad matches, split screen, and internet play without a VPN.**
+- **Chaos Squad matches.** The missions are in the game's files and a developer build can switch the game into Chaos
+  Squad mode (its base zone loads), but its menus, voting and matches do not start yet.
+- **Split screen.** The game draws one player's view; up to four players on one PC needs a second camera, HUD and
+  controller-to-player mapping that the engine does not have.
+- **Internet play without a VPN.** The game's network code needs the host's address to be reachable; there is no
+  relay or NAT punch-through yet.
 
 
 Building from source
