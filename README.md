@@ -416,10 +416,12 @@ Supply Drop! mission started with Y ("Deliver supplies to the boat 0/9"). With *
 into the match around the host and its hero appeared beside the host's (both games saw 2 heroes, no falling or
 respawning in a loop), and each game showed the other's name over their hero. Both players went to the "Trolley Ride"
 marker, the host pressed Y, and both screens showed the countdown, "Mission Started" and its objective ("Clear
-barricades from the tracks"). When it ended, both games opened the game's Chaos Squad results screen and then the
+barricades from the tracks"). When it ended, both games opened the game's Chaos Squad score screen and then the
 vote, and the vote started the next mission ("Clean the Sewage Plant") on both; player 2 was brought to the host
-after the respawn. Every save the match made went to `ChaosSquadSaves`, and every delete the game made there was kept
-out of the real save folder (the log says so for each one). Not done in 1.9: a match played to its very end, friends
+after the respawn. Three missions ended that way (Trolley Ride, Clean the Sewage Plant and a timed "Collect the
+points!" mission; all three as "Mission failed", since nobody played them), and the score screen named the players
+"Kowabunga" (YOU) and "Player 2". Every save the match made went to `ChaosSquadSaves`, and every delete the game made there was kept
+out of the real save folder (the log says so for each one). Not done in 1.9: a mission played to success, a match played to its very end, friends
 joining a match over the network from another PC (the same code path as split screen player 2, which joins through
 the network code too), 8 players in a match, Vulkan with two copies (see Not there yet).
 
