@@ -13,7 +13,9 @@ static wchar_t s_guest[MAX_PATH];   // the GuestSaves folder in the mod folder, 
 static volatile LONG s_isGuest = 0;
 
 bool SavesGuest() { return s_isGuest != 0; }
+bool SplitGuest();
 void SavesSetGuest(bool on) {
+    if (SplitGuest()) return;     // split screen: this copy's saves are its own already
     if (InterlockedExchange(&s_isGuest, on ? 1 : 0) != (on ? 1 : 0))
         Log(on ? "Saves: you are a guest in a friend's game: the game's saves now go to GuestSaves, your own are left alone"
                : "Saves: back to your own game: saves go to your own save folder again");
@@ -72,6 +74,68 @@ static BOOL WINAPI Hook_ReplaceFileW(LPCWSTR repl, LPCWSTR with, LPCWSTR backup,
     return o_ReplaceFileW(repl, with, backup, fl, e, r);
 }
 
+// ------------------------------------------------------------ only saves in the save list
+// The game lists every file in its save folder and takes each one for a save. Steam Cloud puts steam_autocloud.vdf
+// there (other tools leave desktop.ini, thumbnails and the like): the game cannot read it, shows "corrupted save" at
+// every start, gives it a save slot, and crashes when that slot is picked or deleted in the save / load menu. The game
+// now sees only its own .save files in that folder (nothing is moved or deleted).
+static bool IsSaveName(const wchar_t* n) {
+    size_t l = wcslen(n); return l > 5 && !_wcsicmp(n + l - 5, L".save");
+}
+static bool Hidden(const WIN32_FIND_DATAW* fd) { return !(fd->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !IsSaveName(fd->cFileName); }
+typedef HANDLE (WINAPI *FindFirstFileW_t)(LPCWSTR, LPWIN32_FIND_DATAW); typedef BOOL (WINAPI *FindNextFileW_t)(HANDLE, LPWIN32_FIND_DATAW);
+static FindFirstFileW_t o_FindFirstFileW; static FindNextFileW_t o_FindNextFileW;
+static SRWLOCK s_findLock = SRWLOCK_INIT; static HANDLE s_finds[16]; static volatile LONG s_hiddenCount = 0;
+static bool Watched(HANDLE h) { AcquireSRWLockShared(&s_findLock); bool r = false; for (HANDLE x : s_finds) if (x && x == h) r = true; ReleaseSRWLockShared(&s_findLock); return r; }
+static void Watch(HANDLE h, bool on) {
+    AcquireSRWLockExclusive(&s_findLock);
+    for (HANDLE& x : s_finds) if (on ? !x : x == h) { x = on ? h : nullptr; break; }
+    ReleaseSRWLockExclusive(&s_findLock);
+}
+static void Skipped(const wchar_t* name) {
+    LONG n = InterlockedIncrement(&s_hiddenCount);
+    if (n <= 8) Log("Saves: \"%ls\" in the save folder is not a save: kept out of the game's save list (no \"corrupted save\")", name);
+}
+static BOOL WINAPI Hook_FindNextFileW(HANDLE h, LPWIN32_FIND_DATAW fd) {
+    BOOL r = o_FindNextFileW(h, fd);
+    if (!r || !fd || !Watched(h)) return r;
+    while (r && Hidden(fd)) { Skipped(fd->cFileName); r = o_FindNextFileW(h, fd); }
+    return r;
+}
+static HANDLE WINAPI Hook_FindFirstFileW(LPCWSTR pat, LPWIN32_FIND_DATAW fd) {
+    HANDLE h = o_FindFirstFileW(pat, fd);
+    if (h == INVALID_HANDLE_VALUE || !fd || !pat || !s_rootLen || !cfg.fixSaveList || _wcsnicmp(pat, s_root, s_rootLen) || !FromGame(__builtin_return_address(0))) return h;
+    // only the folder of one player's saves (Saves\<id>\...), not the Saves folder itself
+    const wchar_t* rest = pat + s_rootLen; const wchar_t* sl = wcschr(rest, L'\\'); if (!sl) sl = wcschr(rest, L'/');
+    if (!sl) return h;
+#ifdef SOR_DEV
+    static int shown = 0; if (shown++ < 4) Log("dev: the game lists its saves with \"%ls\"", pat);
+#endif
+    Watch(h, true);
+    if (!Hidden(fd)) return h;
+    Skipped(fd->cFileName);
+    if (Hook_FindNextFileW(h, fd)) return h;
+    DWORD e = GetLastError(); Watch(h, false); FindClose(h); SetLastError(e == ERROR_NO_MORE_FILES ? ERROR_FILE_NOT_FOUND : e);
+    return INVALID_HANDLE_VALUE;
+}
+typedef BOOL (WINAPI *FindClose_t)(HANDLE); static FindClose_t o_FindClose;
+static BOOL WINAPI Hook_FindClose(HANDLE h) { if (h && h != INVALID_HANDLE_VALUE && Watched(h)) Watch(h, false); return o_FindClose(h); }
+#ifdef SOR_DEV
+// Developer test: puts a Steam Cloud file (as Steam writes it) into the save folder, or takes it away again.
+void DevCloudFile(bool make) {
+    wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", s_root); WIN32_FIND_DATAW fd; HANDLE h = o_FindFirstFileW ? o_FindFirstFileW(pat, &fd) : FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) { Log("dev: no save folder"); return; }
+    do { if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.') {
+        wchar_t f[MAX_PATH]; _snwprintf(f, MAX_PATH, L"%ls%ls\\steam_autocloud.vdf", s_root, fd.cFileName);
+        if (make) { HANDLE o = CreateFileW(f, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (o != INVALID_HANDLE_VALUE) { const char t[] = "\"steam_autocloud.vdf\"\n{\n\t\"accountid\"\t\t\"1638\"\n}\n"; DWORD w; WriteFile(o, t, sizeof t - 1, &w, nullptr); CloseHandle(o); Log("dev: test file %ls made", f); }
+            else Log("dev: test file %ls not made (%lu: one is there already?)", f, GetLastError()); }
+        else { Log("dev: test file %ls %s", f, DeleteFileW(f) ? "removed" : "was not there"); } }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+#endif
+
 // ------------------------------------------------------------ backups
 static int CopyTree(const wchar_t* from, const wchar_t* to) {   // files copied
     wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", from);
@@ -118,7 +182,9 @@ static DWORD WINAPI BackupThread(void*) {
 
 void InstallSaves() {
     wchar_t la[MAX_PATH];   // the game asks Windows for the local application data folder (CSIDL_LOCAL_APPDATA)
-    if (GetEnvironmentVariableW(L"LOCALAPPDATA", la, MAX_PATH)) { _snwprintf(s_root, MAX_PATH, L"%ls\\Sunset\\Saves\\", la); s_rootLen = wcslen(s_root); }
+    extern const wchar_t* SplitAppData(); const wchar_t* split = SplitAppData();
+    if (split) { _snwprintf(s_root, MAX_PATH, L"%ls\\Sunset\\Saves\\", split); s_rootLen = wcslen(s_root); }
+    else if (GetEnvironmentVariableW(L"LOCALAPPDATA", la, MAX_PATH)) { _snwprintf(s_root, MAX_PATH, L"%ls\\Sunset\\Saves\\", la); s_rootLen = wcslen(s_root); }
     wchar_t mod[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, ModDir(), -1, mod, MAX_PATH);
     _snwprintf(s_guest, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\GuestSaves\\", mod);
     if (!s_rootLen) { Log("Saves: the save folder was not found"); return; }
@@ -128,5 +194,8 @@ void InstallSaves() {
     if (!HookExport(kb, "MoveFileExW", (void*)Hook_MoveFileExW, (void**)&o_MoveFileExW)) HookExport("kernel32.dll", "MoveFileExW", (void*)Hook_MoveFileExW, (void**)&o_MoveFileExW);
     if (!GetProcAddress(GetModuleHandleA(kb), "ReplaceFileW") || !HookExport(kb, "ReplaceFileW", (void*)Hook_ReplaceFileW, (void**)&o_ReplaceFileW))
         HookExport("kernel32.dll", "ReplaceFileW", (void*)Hook_ReplaceFileW, (void**)&o_ReplaceFileW);
+    HookExport(kb, "FindFirstFileW", (void*)Hook_FindFirstFileW, (void**)&o_FindFirstFileW);
+    HookExport(kb, "FindNextFileW", (void*)Hook_FindNextFileW, (void**)&o_FindNextFileW);
+    HookExport(kb, "FindClose", (void*)Hook_FindClose, (void**)&o_FindClose);
     if (g_instance == 1) CloseHandle(CreateThread(nullptr, 0, BackupThread, nullptr, 0, nullptr));
 }

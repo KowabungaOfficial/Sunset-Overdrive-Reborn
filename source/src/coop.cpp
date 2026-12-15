@@ -204,7 +204,32 @@ static void RulesJob(void* recheck) {
         if (!recheck || before != *(int*)(r + 0x10)) Log("zones:   rule %d: group %d, state %d -> %d, condition %d (vtable +0x%llx)", i, g, before, *(int*)(r + 0x10), *(int*)(r + 0x14), (unsigned long long)vt);
     }
 }
+// Developer: the stutter test. This PC's hero is carried round a circle (radius 250 m, 30 m above where it started) at a
+// set speed, warped a little further every game tick, while the frame times are recorded: the world streams in as fast
+// as it does when the player grinds and air-dashes across the city.
+static float s_runSpeed = 30.0f; static ULONGLONG s_runEnd = 0, s_runLast = 0; static double s_runAngle = 0; static float s_runCenter[3], s_runY = 0;
+static double s_runDist = 0;
+void FrameTimesStart(); void FrameTimesStop(const char* label);
+static void RunJob(void*) {
+    Hero h[32]; int n = Heroes(h, 32); Hero* me = nullptr; for (int i = 0; i < n; i++) if (h[i].mine) { me = &h[i]; break; }
+    ULONGLONG now = GetTickCount64();
+    if (!me) { Log("dev: speed run: no hero of this PC"); s_runEnd = 0; FrameTimesStop("speed run, stopped"); return; }
+    const float R = 250.0f;
+    if (!s_runLast) { s_runCenter[0] = me->m[12] - R; s_runCenter[2] = me->m[14]; s_runY = me->m[13] + 30.0f; s_runAngle = 0; s_runDist = 0; s_runLast = now; FrameTimesStart();
+        Log("dev: speed run at %.0f m/s from %.0f %.0f %.0f", s_runSpeed, me->m[12], me->m[13], me->m[14]); }
+    double dt = (now - s_runLast) / 1000.0; if (dt > 0.25) dt = 0.25; s_runLast = now;
+    s_runAngle += s_runSpeed * dt / R; s_runDist += s_runSpeed * dt;
+    alignas(16) float m[16]; memcpy(m, me->m, sizeof m);
+    m[12] = s_runCenter[0] + R * (float)cos(s_runAngle); m[13] = s_runY; m[14] = s_runCenter[2] + R * (float)sin(s_runAngle); m[3] = m[7] = m[11] = 0; m[15] = 1;
+    typedef void (*Warp_t)(void* comp, const float* mat, uint8_t flags, void* lookAt, int extra);
+    ((Warp_t)(Base() + kWarp))(me->comp, m, 0, nullptr, 0);
+    if (now < s_runEnd) RunOnGameThread(RunJob, nullptr);
+    else { char l[64]; snprintf(l, sizeof l, "speed run %.0f m/s, %.0f m", s_runSpeed, s_runDist); FrameTimesStop(l); s_runLast = 0; s_runEnd = 0; }
+}
 void CoopDev(const char* what) {
+    if (what && !strncmp(what, "speed", 5)) { s_runSpeed = (float)atof(what + 5); if (s_runSpeed <= 0) s_runSpeed = 30; s_runEnd = GetTickCount64() + 45000; s_runLast = 0;
+        if (!RunOnGameThread(RunJob, nullptr)) Log("dev: not in the game world"); return; }
+    if (what && !strncmp(what, "still", 5)) { FrameTimesStart(); CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(20000); FrameTimesStop("standing still, 20 s"); return 0; }, nullptr, 0, nullptr)); return; }
     if (what && !strcmp(what, "rules")) { RunOnGameThread(RulesJob, nullptr); return; }
     if (what && !strcmp(what, "recheck")) { RunOnGameThread(RulesJob, (void*)1); return; }
     if (what && !strncmp(what, "changes", 7)) {

@@ -163,9 +163,23 @@ static void Run(char* line) {
             const char* b = strrchr(nm, '\\'); Log("dev:   %p: %016llx %s%s+0x%llx", (void*)(a + i * 8), (unsigned long long)v, m ? "" : "", m ? (b ? b + 1 : nm) : "-", m ? (unsigned long long)(v - (uintptr_t)m) : 0ull); }
     }
     else if (IEquals(cmd, "kbtest")) KeybindSelfTest();
+    else if (IEquals(cmd, "kbpatch") && a1) { extern void KeybindPatch(int); KeybindPatch(atoi(a1)); }
+    else if (IEquals(cmd, "kbset") && a1 && a2) { extern void KeybindSet(int, int); KeybindSet(atoi(a1), atoi(a2)); Sleep(300); }
+    else if (IEquals(cmd, "ftime") && a1) { extern void FrameTimesStart(); extern void FrameTimesStop(const char*); if (IEquals(a1, "start")) FrameTimesStart(); else FrameTimesStop(a2 ? a2 : "dev"); }
+    else if (IEquals(cmd, "dtlog")) { extern void DevDtLog(int); DevDtLog(a1 ? atoi(a1) : 300); }
+    else if (IEquals(cmd, "cloudfile") && a1) { extern void DevCloudFile(bool); DevCloudFile(IEquals(a1, "make")); }
+    else if (IEquals(cmd, "hexreach") && a1) { extern void DevHexReach(float); DevHexReach((float)atof(a1)); }
+    else if (IEquals(cmd, "front")) { Front(); }
+    else if (IEquals(cmd, "hexinfo")) { extern void DevHexInfo(); DevHexInfo(); }
+    else if (IEquals(cmd, "dofinfo")) { extern long DofCleanCount(); Log("dev: depth of field passes cleaned so far: %ld (fix setting %d)", DofCleanCount(), cfg.fixDofGreen); }
     else if (IEquals(cmd, "net") && a1) { extern void NetDev(const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1, a2 ? a2 : ""); NetDev(w); Sleep(300); }
     else if (IEquals(cmd, "menurow") && a1 && a2) { extern void DevMenuRow(const char*, int); DevMenuRow(a1, atoi(a2)); Sleep(400); }
     else if (IEquals(cmd, "vjoy")) { extern void DevVirtualJoystick(const char*); DevVirtualJoystick(a1); Sleep(500); }
+    else if (IEquals(cmd, "split")) {   // split <players> [layout] [kbm] | split stop
+        extern bool SplitStart(int, int, bool); extern void SplitStop(); extern int SplitRunning();
+        if (a1 && IEquals(a1, "stop")) SplitStop();
+        else { int n = a1 ? atoi(a1) : 2; bool ok = SplitStart(n < 2 ? 2 : n > 4 ? 4 : n, a2 ? atoi(a2) : 0, a3 && atoi(a3)); Log("dev: split screen start -> %s", ok ? "started" : "failed"); }
+        Sleep(300); Log("dev: split screen copies running: %d", SplitRunning()); }
     else if (IEquals(cmd, "coop")) { extern void CoopDev(const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1 ? a1 : "", a2 ? a2 : ""); CoopDev(w); Sleep(300); }
     else if (IEquals(cmd, "uitex")) { extern void RequestUiTextureCapture(const char*); RequestUiTextureCapture(a1); Sleep(2500); }
     else if (IEquals(cmd, "fovinfo")) { extern void LogFovCallers(); LogFovCallers(); }
@@ -178,7 +192,9 @@ static void Run(char* line) {
         char cur[MAX_PATH], nw[MAX_PATH], old[MAX_PATH];
         snprintf(cur, sizeof cur, "%s\\xinput9_1_0.dll", GameDir()); snprintf(nw, sizeof nw, "%s\\xinput9_1_0.new.dll", GameDir()); snprintf(old, sizeof old, "%s\\xinput9_1_0.old.dll", GameDir());
         if (GetFileAttributesA(nw) == INVALID_FILE_ATTRIBUTES) Log("dev: no xinput9_1_0.new.dll");
-        else { DeleteFileA(old); if (MoveFileExA(cur, old, MOVEFILE_REPLACE_EXISTING) && MoveFileExA(nw, cur, 0)) { Log("dev: DLL replaced, restarting"); RestartGame(); } else Log("dev: update failed (%lu)", GetLastError()); } }
+        else { DeleteFileA(old); bool moved = MoveFileExA(cur, old, MOVEFILE_REPLACE_EXISTING) != 0;
+            for (int k = 2; !moved && k < 20; k++) { snprintf(old, sizeof old, "%s\\xinput9_1_0.old%d.dll", GameDir(), k); DeleteFileA(old); moved = MoveFileExA(cur, old, MOVEFILE_REPLACE_EXISTING) != 0; }   // an older copy may still have .old loaded
+            if (moved && MoveFileExA(nw, cur, 0)) { Log("dev: DLL replaced, restarting"); RestartGame(); } else Log("dev: update failed (%lu)", GetLastError()); } }
     else if (IEquals(cmd, "kill")) { Log("dev: closing"); TerminateProcess(GetCurrentProcess(), 0); }
     else Log("dev: unknown command");
 }

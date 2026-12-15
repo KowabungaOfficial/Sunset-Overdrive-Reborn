@@ -240,3 +240,61 @@ The game's own LAN search joins the first game that answers and cannot list game
 255.255.255.255 and each network card's /24 broadcast address); every copy listens on that port (SO_REUSEADDR, so two
 copies on one PC both hear it) and the Multiplayer page lists what it heard in the last six seconds, with Join
 buttons (src/worldlist.cpp).
+
+## Internet play without a VPN, 4 players and split screen (1.5)
+
+The game's network layer is its LAN code (`Net::SessionLan`, `ConnectionManagerLan`, `RoomListLan`). What stops it
+working across routers, found in 1.5:
+
+- It finds rooms with a multicast search (226.0.0.1, UDP 59003; `RoomListLan` binds 59003).
+- It announces the address it got from `gethostbyname(own computer name)` once at start, and players connect to that
+  address with TCP (`send`/`recv`) and UDP (`sendto`/`recvfrom` with `select`, timeout 0). Ports are ephemeral.
+- The UDP receive loop (0x18fc2e0) drops every packet whose source address and port are not exactly the ones the
+  connection announced.
+
+So the mod keeps the game off the real network (`source/src/link.cpp`):
+
+- Every copy of the game gets an address of its own, 127.x.y.z, picked at random at start and returned by the
+  `gethostbyname` hook. Nothing else ever uses that address.
+- UDP: a `sendto` to a player's address becomes a link message; the receiving player's mod hands the packet to its
+  game through `recvfrom` (and makes `select` report it), with the sender's address and port as source, so the filter
+  at 0x18fc2e0 is satisfied. The room search goes to the host's game.
+- TCP: a `connect` to a player's address goes to this copy's own "front door" (a listener on 127.0.0.1), keyed by the
+  game socket's local port; the stream is carried over the link, and the other player's mod connects to its own game
+  from the connecting player's address. (1.5's first try used one proxy listener per player address with
+  SO_REUSEADDR: with several copies on one PC, player 3's connection was accepted by player 2's mod, and copies 3 and
+  4 hung in GameNet state 1. The front door is per copy, so that cannot happen.)
+- The link is one TCP connection per player to the host's mod (port 39750, falling back to 39751 to 39753). Frames are
+  `[u32 length][u8 type][body]`: Hello (version, invite code, address), Welcome, Member, Leave, Listen, Udp, Open,
+  Data, Close, Refuse, Ping, Pong, State (the host is in the world). The host relays between guests, and refuses a
+  fifth player, a wrong invite code or another mod version.
+- The link reaches the host directly (your own network, Internet with the port open by UPnP or by hand) or through a
+  P2P tunnel: `SunsetOverdriveReborn\p2p\sor_p2p.exe` (32-bit) runs Iron Brigade Reborn's `ibr_net.dll` (iroh for the
+  connection, Nostr relays for the world list and invite codes) and talks JSON lines to the mod
+  (`source/src/p2p.cpp`). The lists are namespaced by `sunset-overdrive-reborn/<version>`.
+
+Tested: 4 copies on one PC in the host's world (each sees 4 heroes); P2P between two copies (relay, then direct).
+
+Split screen (`source/src/split.cpp`): player 1's mod hosts, then starts copies with `-sor_player N -sor_tile x,y,w,h
+-sor_pad N -sor_link PORT -sor_code CODE` in a kill-on-close job. A copy for player N is a borderless, non-activating
+window on its tile, reads only controller N, is muted, keeps its saves under `SunsetOverdriveReborn\SplitScreen\Player
+N` (the `SHGetFolderPathW` hook) and never writes the INI; it links to 127.0.0.1 and joins once the host's State says
+the host is in the world. Player 1 becomes a borderless window on its own tile for the time.
+
+## Other findings in 1.5
+
+- **Saves.** The save list enumerates `Saves\<id>\*.*` with `FindFirstFileW`/`FindNextFileW`; any file that is not a
+  save (Steam Cloud's `steam_autocloud.vdf`) comes out as a corrupted save and shows "Save files have been
+  corrupted" (Error.gfx). The mod's hooks hide non-`.save` files from that enumeration.
+- **Keybinds.** Profile global 0x39d1ef0, key rows from 0x39d3da0 (Next/Previous Weapon are rows 12/13 at 0x39d3dd0 /
+  0x39d3dd4). Apply 0x288190 copies the keys and calls the rebind 0x287f90 (0x287550 / 0x287750 / 0x287890). In
+  0x287890, row 12 is bound to profile+0xe08 (the -1 binding) and row 13 to +0xe98 (+1), so the two swap whenever you
+  apply. The live lookup 0x379ed0 reads the player's copy of the bindings (or the profile with no player), and
+  0x37a110 copies the profile's bindings to the player, which the game only does on leaving the menu or loading.
+- **Streaming.** The world (0x125eb90()) keeps a hex database at +0x18088 (220 hexes, count at +0x58) and the loaded
+  set at +0x18094. 0x125e950 decides which hexes are wanted (load at 150 m, unload at 170 m: 11 hexes at a time;
+  farther ones show `hex_N_art_imposter.zone`). Raising the distances crashes on the game's fixed actor pools (2.1x:
+  null actor at 0x181cce0; 1.35x: 0x624ac3 during a fast run), so it stays a developer experiment.
+- **Frame time.** The game's frame time (a double at 0x427cea8) equals real time at a 30 fps cap and uncapped.
+- **Depth of field.** Compute shaders write the UAVs `g_DofOutput` / `g_DofNghOutput` (about 2 passes a frame). The mod
+  replaces texels that are NaN or infinite in them after each pass (`FixDepthOfFieldGreen`).

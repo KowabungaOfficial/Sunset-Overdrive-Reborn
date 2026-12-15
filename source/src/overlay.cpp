@@ -251,40 +251,48 @@ static void PageMultiplayer() {
     static const char* phases[] = { "Offline (single player)", "Hosting", "Looking for a game...", "Joining...", "In a friend's game" };
     ImGui::TextColored(o.phase == 0 ? kDim : kGood, "%s", phases[o.phase < 5 ? o.phase : 0]);
     if (o.phase == 1 || o.phase == 4) { ImGui::SameLine(); ImGui::TextColored(kDim, "  %d player(s) in the game", o.members); }
+    if (*OnlineStatus()) ImGui::TextColored(kDim, "%s", OnlineStatus());
     if (o.phase == 0) {
+        Section("How players connect");
+        static const char* modes[] = { "Internet (your game is the server; P2P when your router won't open the port)", "P2P (through both routers, or a relay)", "Your own network only (LAN)" };
+        ImGui::SetNextItemWidth(560 * s_scale);
+        if (ImGui::Combo("##net", &cfg.netMode, modes, 3)) s_dirty = true;
+        Note(cfg.netMode == 0 ? "No VPN needed. The host's router is asked to open one port (UPnP); if it can't, players still get in through P2P." :
+             cfg.netMode == 1 ? "No VPN and no router setup: players connect through both routers, or through a relay behind strict firewalls." :
+             "Only players on this network (or on a VPN such as Tailscale, ZeroTier or Radmin VPN, which also still works with the other two).");
+        if (cfg.netMode <= 1) Toggle("Show my game on the world list", &cfg.mpPublic, "Anyone can see and join it. Off: friends join with your invite code.");
         Section("Host a game");
         ImGui::BeginDisabled(o.inWorld);
         if (ImGui::Button("Host a game", ImVec2(260 * s_scale, 0))) OnlineHost();
         ImGui::EndDisabled();
         ImGui::SameLine();
-        Note(o.inWorld ? "Hosting starts from the title screen: quit to the title screen first." : "Then press Continue Game or Load Game. Your game appears in friends' game lists, and friends can join while you play.");
+        Note(o.inWorld ? "Hosting starts from the title screen: quit to the title screen first." : "Then press Continue Game or Load Game. Up to 4 players: you and 3 friends. Friends can join while you play.");
         Section("Join a game");
-        WorldListItem g[16]; int n = WorldListGet(g, 16);
-        if (!n) Note("No games found on this network yet. A game shows here a few seconds after someone hosts it (on the same network, or over a VPN that passes broadcasts, such as ZeroTier or Radmin VPN).");
+        WorldListItem g[40]; int n = OnlineList(g, 40);
+        if (cfg.netMode <= 1) { if (ImGui::Button("Refresh the world list")) OnlineRefreshList(); ImGui::SameLine(); }
+        if (!n) Note(cfg.netMode <= 1 ? "No games found yet. Games on your network show up by themselves; press Refresh for public games on the internet." : "No games found on this network yet. A game shows here a few seconds after someone hosts it.");
+        else ImGui::NewLine();
         for (int i = 0; i < n; i++) {
             ImGui::PushID(i);
-            if (ImGui::Button("Join", ImVec2(110 * s_scale, 0))) OnlineJoin(g[i].ip);
+            if (ImGui::Button("Join", ImVec2(110 * s_scale, 0))) OnlineJoinListed(g[i]);
             ImGui::SameLine(); ImGui::Text("%s", g[i].name); ImGui::SameLine();
-            ImGui::TextColored(kDim, "%s  %d player(s)  %s%s", g[i].ip, g[i].players, g[i].inWorld ? "playing" : "at the title screen",
+            ImGui::TextColored(kDim, "%s  %d of 4 players  %s%s", g[i].lan ? "your network" : "internet", g[i].players, g[i].inWorld ? "playing" : "at the title screen",
                                strcmp(g[i].version, SOR_VERSION) ? "  (a different mod version)" : "");
             ImGui::PopID();
         }
-        if (ImGui::Button("Join the first game found", ImVec2(260 * s_scale, 0))) OnlineFind();
-        ImGui::SameLine(); Note("The game's own search: joins the first game that answers.");
         static char addr[96] = "";
         ImGui::TextUnformatted("Join by invite code or address");
-        ImGui::SetNextItemWidth(300 * s_scale); bool enter = ImGui::InputTextWithHint("##join", "SO-XXXX-XXX or 192.168.1.20", addr, sizeof addr, ImGuiInputTextFlags_EnterReturnsTrue);
-        ImGui::SameLine(); static bool bad = false;
-        if ((ImGui::Button("Join") || enter) && *addr) bad = !OnlineJoin(addr);
-        if (bad) ImGui::TextColored(kBad, "That code or address was not understood.");
+        ImGui::SetNextItemWidth(300 * s_scale); bool enter = ImGui::InputTextWithHint("##join", "invite code, or 192.168.1.20", addr, sizeof addr, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SameLine();
+        if ((ImGui::Button("Join") || enter) && *addr) OnlineJoin(addr);
     } else {
         if (o.phase == 1) {
-            char code[32]; InviteEncode(NetLocalIp(), code, sizeof code);
-            ImGui::Text("Invite code: "); ImGui::SameLine(); ImGui::TextColored(kOrange, "%s", code); ImGui::SameLine();
-            if (ImGui::SmallButton("Copy")) CopyText(code);
-            ImGui::TextColored(kDim, "This PC: %s", NetLocalIp());
-            Note("Friends on the same network see your game in their game list. Over the internet, play through a VPN "
-                 "such as Tailscale, ZeroTier or Radmin VPN and give friends the code (or the VPN address) shown in their VPN app.");
+            if (*OnlineCode()) {
+                ImGui::Text("Invite code: "); ImGui::SameLine(); ImGui::TextColored(kOrange, "%s", OnlineCode()); ImGui::SameLine();
+                if (ImGui::SmallButton("Copy")) CopyText(OnlineCode());
+            }
+            if (*OnlineHowReached()) Note(OnlineHowReached());
+            ImGui::TextColored(kDim, "This PC on your network: %s", NetLocalIp());
         }
         if (o.phase == 4) {
             extern void CoopGotoHost();
@@ -293,6 +301,31 @@ static void PageMultiplayer() {
         }
         if (ImGui::Button(o.phase == 1 ? "Stop hosting" : "Leave", ImVec2(260 * s_scale, 0))) OnlineLeave();
         ImGui::SameLine(); Note("Goes back to the title screen.");
+    }
+    Section("Split screen (one PC)");
+    {
+        extern bool SplitGuest(); extern int SplitPlayers(); extern int SplitRunning(); extern bool SplitStart(int, int, bool); extern void SplitStop(); extern int PadCount();
+        if (SplitGuest()) Note("This copy of the game is another player's: split screen is run from player 1's game.");
+        else if (SplitPlayers()) {
+            ImGui::TextColored(kGood, "Split screen on: %d players (%d other game(s) running)", SplitPlayers(), SplitRunning());
+            if (ImGui::Button("End split screen", ImVec2(260 * s_scale, 0))) SplitStop();
+            ImGui::SameLine(); Note("Closes the other players' games.");
+        } else {
+            static int players = 2, layout = 0; static bool kbm = true;
+            ImGui::SetNextItemWidth(160 * s_scale); ImGui::SliderInt("Players##split", &players, 2, 4);
+            if (players == 2) { ImGui::SameLine(); ImGui::SetNextItemWidth(220 * s_scale); static const char* lay[] = { "One above the other", "Side by side (bars above and below)" }; ImGui::Combo("##layout", &layout, lay, 2); }
+            ImGui::Checkbox("Player 1 uses the keyboard and mouse", &kbm);
+            int need = players - (kbm ? 1 : 0), have = PadCount();
+            ImGui::TextColored(have >= need ? kDim : kBad, "%d controller(s) plugged in, %d needed (players %s use them in the order they were plugged in).", have, need, kbm ? "2 and up" : "1 and up");
+            bool locked = o.inWorld && o.phase != 1;      // a single-player game: hosting needs the title screen (a hosted one can add players)
+            ImGui::BeginDisabled(locked || o.phase == 4);
+            if (ImGui::Button("Start split screen", ImVec2(260 * s_scale, 0))) SplitStart(players, layout, kbm);
+            ImGui::EndDisabled();
+            ImGui::SameLine();
+            Note(locked ? "Starts from the title screen (or while you host): quit to the title screen first." :
+                 "Each extra player gets a copy of the game in their part of the screen, with their own saves (a copy of yours the first time). "
+                 "They join your game as soon as you press Continue Game or Load Game. Every copy uses memory and graphics power of its own.");
+        }
     }
     Section("Chaos Squad");
     Note("Not playable yet. The Chaos Squad missions are still in the game's files, and the mod can already switch the game into "
@@ -304,11 +337,10 @@ static void PageMultiplayer() {
         Note("Engine launch options for multiplayer tests (added at the next start).");
         ImGui::SetNextItemWidth(-1);
         if (ImGui::InputText("##mpargs", cfg.mpArgs, sizeof cfg.mpArgs)) s_dirty = true;
-        NetStatus ns; NetGetStatus(&ns);
-        if (ns.tcpPort) ImGui::Text("Game TCP port %d", ns.tcpPort);
-        if (ns.udpPort) ImGui::Text("Game UDP port %d", ns.udpPort);
-        if (ns.discoveryPort) ImGui::Text("LAN game search on %s port %d", ns.multicast, ns.discoveryPort);
-        if (ns.sessions) ImGui::Text("%d connection(s)", ns.sessions);
+        extern int LinkRole(); extern int LinkPlayers(); extern void LinkTraffic(long*, long*); extern uint16_t LinkPort();
+        long in = 0, out = 0; LinkTraffic(&in, &out);
+        static const char* roles[] = { "off", "hosting", "connecting", "in the host's game" };
+        ImGui::Text("Link: %s, %d player(s), port %d, %ld KB in / %ld KB out", roles[LinkRole() & 3], LinkPlayers(), LinkPort(), in / 1024, out / 1024);
     }
 }
 static void PageAbout() {

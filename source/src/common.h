@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "1.4"
+#define SOR_VERSION "1.5"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
@@ -27,6 +27,8 @@ struct Settings {
     int   fov = 0;               // 0 the game's own, else the horizontal field of view in degrees at 16:9 (60..120)
     int   vulkan = 1;            // render through Vulkan (DXVK) instead of DirectX 11
     int   fixKeybinds = 1;       // correct the keybind screen's Apply (weapon next/previous swap, changes that do not stick)
+    int   fixSaveList = 1;       // only .save files in the game's save list (no "corrupted save" from steam_autocloud.vdf)
+    int   fixDofGreen = 1;       // clean up depth of field's output (the green glow and green flicker)
     int   ultrawide = 1;         // wider than 16:9: keep the 16:9 vertical view and widen the sides (Hor+)
     // Graphics (the game's own menu still has motion blur, depth of field, film grain, bloom, SSAO, AA, anisotropy)
     int   vignette = 1, lensDirt = 1, lensFlare = 1, colorGrading = 1, outlines = 1, filmGrain = 1;
@@ -47,6 +49,8 @@ struct Settings {
     char  mpJoin[128] = "";      // host address (IP or name) when joining
     char  mpPeers[256] = "";     // extra addresses that get the LAN game search, comma separated (internet play without a VPN)
     int   upnp = 1;              // open the host's ports on the router automatically
+    int   netMode = 0;           // 0 Internet (listen server, P2P when the router port can't be opened), 1 P2P only, 2 your own network only
+    int   mpPublic = 0;          // list the game on the world list (else invite code only)
     int   coopFollow = 1;        // a friend in the host's game is brought along when they fall far behind
     char  mpArgs[256] = "";      // extra engine options for the multiplayer launch
     // Advanced
@@ -135,12 +139,18 @@ void NetGetStatus(NetStatus* s);
 // online.cpp: playing together (the game's own LAN session layer, driven by the mod)
 struct OnlineInfo { bool ready, inWorld; int phase; int members; };   // phase: 0 offline, 1 hosting, 2 looking, 3 joining, 4 joined
 OnlineInfo OnlineGetInfo();
-struct WorldListItem { char ip[48]; char name[64]; int players; bool inWorld; char version[16]; };
+struct WorldListItem { char ip[48]; char name[64]; int players; bool inWorld; char version[16]; int port; char code[16]; char peer[96]; bool lan; };
 int WorldListGet(WorldListItem* out, int max);      // games hosted on this network (worldlist.cpp)
 void WorldListStart();
 void OnlineHost();
 void OnlineFind();
 bool OnlineJoin(const char* addressOrCode);
+bool OnlineJoinListed(const WorldListItem& g);       // a game from the list (your network or the world list)
+int  OnlineList(WorldListItem* out, int max);         // every game found: your network's, then the world list's
+void OnlineRefreshList();                             // look for games on the world list again
+const char* OnlineStatus();                           // what joining or hosting is doing, for the Multiplayer page
+const char* OnlineCode();                             // the invite code while hosting
+const char* OnlineHowReached();                       // how players reach this game (hosting)
 void OnlineLeave();
 void InviteEncode(const char* ip, char* out, size_t n);
 bool InviteDecode(const char* code, char* ip, size_t n);

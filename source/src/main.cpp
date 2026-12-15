@@ -33,6 +33,7 @@ static const Field kFields[] = {
     I("Display", "RenderScale", renderScale, 25, 200), I("Display", "Monitor", monitor, 0, 16), I("Display", "FrameRateCap", fpsCap, 0, 500),
     I("Display", "ShowFrameRate", showFps, 0, 2), I("Display", "KeepCursorInWindow", clipCursor, 0, 1),
     I("Display", "FieldOfView", fov, -10, 120), I("Display", "Vulkan", vulkan, 0, 1), I("General", "FixKeybinds", fixKeybinds, 0, 1), I("Display", "UltrawideFix", ultrawide, 0, 1),
+    I("General", "FixSaveList", fixSaveList, 0, 1), I("Graphics", "FixDepthOfFieldGreen", fixDofGreen, 0, 3),
     I("Graphics", "Vignette", vignette, 0, 1), I("Graphics", "LensDirt", lensDirt, 0, 1), I("Graphics", "LensFlare", lensFlare, 0, 1),
     I("Graphics", "ColorGrading", colorGrading, 0, 1), I("Graphics", "EnemyOutlines", outlines, 0, 1), I("Graphics", "FilmGrain", filmGrain, 0, 1),
     I("Graphics", "MotionBlurOffEverywhere", noMotionBlur, 0, 1), I("Graphics", "Sharpening", sharpen, 0, 100),
@@ -43,6 +44,7 @@ static const Field kFields[] = {
     I("Graphics", "DrawDistance", drawDistance, 0, 3), I("Graphics", "LevelOfDetail", lodDetail, 0, 3),
     I("Controls", "MenuKey", menuKey, 1, 254), I("Controls", "ButtonPrompts", buttonPrompts, 0, 3),
     I("Multiplayer", "FollowHost", coopFollow, 0, 1), S("Multiplayer", "TestLaunchOptions", mpArgs),
+    I("Multiplayer", "Network", netMode, 0, 2), I("Multiplayer", "PublicGame", mpPublic, 0, 1), I("Multiplayer", "UPnP", upnp, 0, 1),
     S("Advanced", "LaunchOptions", extraArgs), I("Advanced", "VerboseLog", verbose, 0, 1),
 };
 #undef I
@@ -66,6 +68,11 @@ void SaveOneSetting(const char* sec, const char* key, int v) { char b[16]; snpri
 // these fields keep their saved values in the file.
 static Settings s_saved; static bool s_overridden = false;
 void SaveSettings() {
+    { extern bool SplitGuest(); if (SplitGuest()) return; }    // another player's split-screen copy: player 1's settings stay as they are
+    { extern bool SplitHeld(Settings*); Settings held; if (SplitHeld(&held)) {    // player 1 during split screen: the window settings split screen changed keep their own values in the file
+        Settings keep = cfg; cfg.windowMode = held.windowMode; cfg.resWidth = held.resWidth; cfg.resHeight = held.resHeight; cfg.runInBackground = held.runInBackground; cfg.renderScale = held.renderScale;
+        extern void SplitHold(bool); SplitHold(false); SaveSettings(); SplitHold(true);
+        cfg.windowMode = keep.windowMode; cfg.resWidth = keep.resWidth; cfg.resHeight = keep.resHeight; cfg.runInBackground = keep.runInBackground; cfg.renderScale = keep.renderScale; return; } }
     if (s_overridden) { Settings keep = cfg; cfg.mpMode = s_saved.mpMode; memcpy(cfg.mpJoin, s_saved.mpJoin, sizeof cfg.mpJoin); cfg.windowMode = s_saved.windowMode; cfg.inputMode = s_saved.inputMode; cfg.vulkan = s_saved.vulkan;
         bool o = s_overridden; s_overridden = false; SaveSettings(); s_overridden = o;
         cfg.mpMode = keep.mpMode; memcpy(cfg.mpJoin, keep.mpJoin, sizeof cfg.mpJoin); cfg.windowMode = keep.windowMode; cfg.inputMode = keep.inputMode; cfg.vulkan = keep.vulkan; return; }
@@ -106,8 +113,12 @@ static void PrepareCommandLine() {
         else if (!wcsncmp(v, L"-sor_kbm", 8)) { cfg.inputMode = 3; s_overridden = true; TakeToken(copy, m, 1); }
         else if (!wcsncmp(v, L"-sor_dx11", 9)) { cfg.vulkan = 0; s_overridden = true; TakeToken(copy, m, 1); }
         else if (!wcsncmp(v, L"-sor_vulkan", 11)) { cfg.vulkan = 1; s_overridden = true; TakeToken(copy, m, 1); }
+        else if (!wcsncmp(v, L"-sor_player ", 12) || !wcsncmp(v, L"-sor_tile ", 10) || !wcsncmp(v, L"-sor_pad ", 9) || !wcsncmp(v, L"-sor_link ", 10) || !wcsncmp(v, L"-sor_code ", 10)) {
+            wchar_t nm[16] = L""; int k = 0; while (v[k] && v[k] != L' ' && k < 15) { nm[k] = v[k]; k++; } nm[k] = 0;
+            extern void SplitOption(const wchar_t*, const wchar_t*); SplitOption(nm, arg); s_overridden = true; TakeToken(copy, m, 2); }
         else { Log("Unknown mod option ignored"); TakeToken(copy, m, 1); }
     }
+    { extern void SplitSettings(); SplitSettings(); }
     char add[2048] = "";
     if (cfg.noMotionBlur) Append(add, sizeof add, "-no_motion_blur");
     // The game encrypts every multiplayer message with a key that came from Xbox Live; on PC there is no key, so each
@@ -251,6 +262,8 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD why, LPVOID) {
     InstallInput();
     InstallD3D();
     InstallNet();
+    extern void InstallLink(); InstallLink();
+    { extern void InstallSplit(); InstallSplit(); }
     extern void InstallSaves(); InstallSaves();
     InstallMovies();
     InstallPads();

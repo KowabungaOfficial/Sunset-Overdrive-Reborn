@@ -76,13 +76,15 @@ static DWORD WINAPI UpnpThread(void*) {
     }
 }
 static void OpenPort(int port, bool tcp) {
-    if (!cfg.upnp || cfg.mpMode != 1 || port <= 0) return;
+    if (!cfg.upnp || port <= 0) return;
     for (int i = 0; i < s_reqN; i++) if (s_req[i].port == port && s_req[i].tcp == tcp) return;
     if (s_reqN >= 16) return;
     s_req[s_reqN] = { port, tcp }; InterlockedIncrement(&s_reqN);
     static bool started = false; if (!started) { started = true; s_reqEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr); CloseHandle(CreateThread(nullptr, 0, UpnpThread, nullptr, 0, nullptr)); }
     SetEvent(s_reqEvent);
 }
+void NetOpenPort(int port) { OpenPort(port, true); }     // the link's port, when hosting over the internet
+bool NetUpnpState(char* pub, size_t n) { EnterCriticalSection(&s_cs); bool ok = s_st.upnp > 0; snprintf(pub, n, "%s", s_st.publicHint); LeaveCriticalSection(&s_cs); return ok; }
 static void ClosePorts() {   // at exit: take the mappings off the router again
     if (!s_mappedN) return; CoInitializeEx(nullptr, COINIT_MULTITHREADED); IUPnPNAT* nat = nullptr; IStaticPortMappingCollection* col = nullptr;
     if (SUCCEEDED(CoCreateInstance(kUPnPNAT, nullptr, CLSCTX_INPROC_SERVER, kIUPnPNAT, (void**)&nat)) && nat && SUCCEEDED(nat->get_StaticPortMappingCollection(&col)) && col) {
@@ -134,20 +136,16 @@ static int WSAAPI Hook_bind(SOCKET s, const sockaddr* a, int n) {
     if (FromGame(__builtin_return_address(0))) { char b[64]; int t = SockType(s);
         sockaddr_in me = {}; int l = sizeof me; getsockname(s, (sockaddr*)&me, &l); int port = ntohs(me.sin_port);
         if (More()) Log("net: bind %s socket %s -> port %d%s", t == SOCK_STREAM ? "TCP" : "UDP", Addr(a, b, sizeof b), port, r ? " (failed)" : "");
-        if (!r && t == SOCK_DGRAM && port && !Profiler(port)) { EnterCriticalSection(&s_cs); if (port != 59003 && port != s_st.discoveryPort) s_st.udpPort = port; LeaveCriticalSection(&s_cs); OpenPort(port, false); }
+        if (!r && t == SOCK_DGRAM && port && !Profiler(port)) { EnterCriticalSection(&s_cs); if (port != 59003 && port != s_st.discoveryPort) s_st.udpPort = port; LeaveCriticalSection(&s_cs); }
     }
     return r;
 }
-static int WSAAPI Hook_listen(SOCKET s, int b) {
-    int r = o_listen(s, b);
-    KeepWsaError keep;
-    if (FromGame(__builtin_return_address(0))) { sockaddr_in me = {}; int l = sizeof me; getsockname(s, (sockaddr*)&me, &l); int port = ntohs(me.sin_port);
-        if (Profiler(port)) { if (More()) Log("net: listening on TCP port %d (Scaleform's profiler, not the game)", port); }
-        else { Log("net: listening for players on TCP port %d", port); EnterCriticalSection(&s_cs); s_st.tcpPort = port; LeaveCriticalSection(&s_cs); OpenPort(port, true); } }
-    return r;
-}
+typedef int (WSAAPI *connect_t2)(SOCKET, const sockaddr*, int);
+bool LinkConnect(SOCKET s, const sockaddr* a, int n, int* result, connect_t2 real);
 static int WSAAPI Hook_connect(SOCKET s, const sockaddr* a, int n) {
-    int r = o_connect(s, a, n);
+    int r;
+    if (FromGame(__builtin_return_address(0)) && LinkConnect(s, a, n, &r, o_connect)) { KeepWsaError keep; if (More()) { char b[64]; Log("net: connect TCP %s through the link -> %d (%d)", Addr(a, b, sizeof b), r, r ? keep.e : 0); } return r; }
+    r = o_connect(s, a, n);
     KeepWsaError keep;
     if (FromGame(__builtin_return_address(0)) && More()) { char b[64]; Log("net: connect %s %s -> %d (%d)", SockType(s) == SOCK_STREAM ? "TCP" : "UDP", Addr(a, b, sizeof b), r, r ? keep.e : 0); }
     return r;
@@ -162,7 +160,10 @@ static SOCKET WSAAPI Hook_accept(SOCKET s, sockaddr* a, int* n) {
 static void Trace(const char* dir, SOCKET s, const char* buf, int len, const sockaddr* a);
 static volatile long s_trace = 0;
 static volatile long s_rawLeft = 0;
+bool LinkSendTo(SOCKET s, const char* buf, int len, const sockaddr* a);
+int LinkRecvFrom(SOCKET s, char* buf, int len, sockaddr* from, int* fromLen);
 static int WSAAPI Hook_sendto(SOCKET s, const char* buf, int len, int fl, const sockaddr* a, int n) {
+    if (FromGame(__builtin_return_address(0)) && LinkSendTo(s, buf, len, a)) { if (s_trace > 0) Trace(">", s, buf, len, a); WSASetLastError(0); return len; }
     int r = o_sendto(s, buf, len, fl, a, n);
     KeepWsaError keep;
     if (s_trace > 0) Trace(">", s, buf, len, a);
@@ -238,16 +239,11 @@ static void FixAnswer(char* b, int r, const sockaddr* a) {
 }
 typedef int (WSAAPI *recvfrom_t)(SOCKET, char*, int, int, sockaddr*, int*); static recvfrom_t o_recvfrom;
 static int WSAAPI Hook_recvfrom(SOCKET s, char* b, int n, int f, sockaddr* a, int* al) {
+    if (FromGame(__builtin_return_address(0))) { int k = LinkRecvFrom(s, b, n, a, al); if (k >= 0) { InterlockedIncrement(&g_netCalls[2]); FixAnswer(b, k, a); if (s_trace > 0) Trace("<", s, b, k, a); WSASetLastError(0); return k; } }
     int r = o_recvfrom(s, b, n, f, a, al); KeepWsaError keep; InterlockedIncrement(&g_netCalls[2]);
     if (r > 0 && b && FromGame(__builtin_return_address(0))) FixAnswer(b, r, a);
     if (s_trace > 0) Trace("<", s, b, r, a);
     return r;
-}
-static hostent* WSAAPI Hook_ghbn(const char* name) {
-    hostent* h = o_ghbn(name);
-    KeepWsaError keep;
-    if (FromGame(__builtin_return_address(0)) && More()) Log("net: look up \"%s\" -> %s", name ? name : "", h ? "found" : "not found");
-    return h;
 }
 void InstallNet() {
     InitializeCriticalSection(&s_cs);
@@ -258,12 +254,10 @@ void InstallNet() {
         Log("Network: this PC is %s on the local network", s_st.localIp);
         return 0; }, nullptr, 0, nullptr));
     HookExport("ws2_32.dll", "bind", (void*)Hook_bind, (void**)&o_bind);
-    HookExport("ws2_32.dll", "listen", (void*)Hook_listen, (void**)&o_listen);
     HookExport("ws2_32.dll", "connect", (void*)Hook_connect, (void**)&o_connect);
     HookExport("ws2_32.dll", "accept", (void*)Hook_accept, (void**)&o_accept);
     HookExport("ws2_32.dll", "sendto", (void*)Hook_sendto, (void**)&o_sendto);
     HookExport("ws2_32.dll", "setsockopt", (void*)Hook_setsockopt, (void**)&o_setsockopt);
-    HookExport("ws2_32.dll", "gethostbyname", (void*)Hook_ghbn, (void**)&o_ghbn);
     HookExport("ws2_32.dll", "recvfrom", (void*)Hook_recvfrom, (void**)&o_recvfrom);
 #ifdef SOR_DEV
     HookExport("ws2_32.dll", "send", (void*)Hook_send, (void**)&o_send); HookExport("ws2_32.dll", "recv", (void*)Hook_recv, (void**)&o_recv);

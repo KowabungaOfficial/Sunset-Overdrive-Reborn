@@ -2,11 +2,15 @@
 //
 // Keybinds. The Controls > Keybinds screen keeps 27 rows; each row is an input action (by its hash) and, for the two-way
 // ones, a direction. "Apply Changes" (0x288190) copies the 27 keys into the profile and rebinds the input system.
-// PCGamingWiki reports Next Weapon and Previous Weapon (one action, 0x633b7eab, +1 and -1) as swapped. Tested in the
-// game: the binding itself is right (Next Weapon is the wheel rolled down, and rolling it down gives +1, the next
-// weapon), and applying does not swap anything. What is wrong is the picture: the game's mouse_wheel_down picture
-// shows the wheel rolled up and the other way round, so the screen said "Next Weapon: wheel up". The fix is in the
-// Options menu patch (tools/menupatch.py swaps the two pictures). The apply check below stays in developer builds.
+// PCGamingWiki: Next Weapon and Previous Weapon (one action, 0x633b7eab, +1 and -1) swap whenever you apply, and a change
+// does not take until you leave the menu. Both are real (tested in 1.5 through the game's own lookup, 0x379ed0):
+//  - the rebind (0x287890) gives the Next Weapon row's key to the -1 binding and the Previous Weapon row's to +1, while
+//    the screen shows each row from its binding; so after Apply the two came back the other way round. The fix applies
+//    the two keys the other way round when that happens, so the binding and the screen agree (the profile keeps the
+//    game's own order, so saves stay as the game writes them and nothing changes for a player without the mod);
+//  - Apply changed only the profile: the player's live copy of the bindings (0x37a110) was refreshed only on leaving the
+//    menu or loading. The fix copies them over right after Apply.
+// The game's two mouse wheel pictures are also the wrong way round (the Options menu patch swaps them).
 #include "common.h"
 #include "MinHook.h"
 
@@ -35,8 +39,36 @@ static bool s_kbOk = false;
 static int Differences(const int* want, int* got) {
     int n = 0; for (int i = 0; i < 27; i++) { got[i] = s_lookup(kRows[i].action, kRows[i].dir); if (got[i] != want[i]) n++; } return n;
 }
+// The bindings the player plays with are a copy: Apply (0x288190) changes the profile's, and the game copies them to the
+// player (0x37a110) only at other times (leaving the Options menu, loading), so a change did not take until then
+// (PCGamingWiki: apply, leave the menu, come back, apply again). The fix copies them over right after Apply.
+static const uint32_t kPushToPlayer = 0x37a110;
+static bool s_pushOk = false;
+static void PushToPlayer() { if (s_pushOk) ((void (*)())(Base() + kPushToPlayer))(); }
+#ifdef SOR_DEV   // developer study: the two rows read the other way round in the rebind itself (not used: see above)
+// The rebind (0x287890) gave the key of the Next Weapon row to the "previous" binding and the Previous Weapon key to
+// "next": a key set for Next Weapon switched to the previous weapon (PCGamingWiki: "the keys for Next Weapon and
+// Previous Weapon swap whenever you apply"). The two rows are read the other way round (each with its own default).
+static bool s_rowsPatched = false;
+static bool PatchWeaponRows(bool on) {
+    // mov rax,[rip+d] (row 12 -> binding +0xe08), lea edx,[rax+0xd]; mov rax,[rip+d] (row 13 -> +0xe98), lea edx,[rax+0xe]
+    uint8_t* a = Base() + 0x287b69; uint8_t* b = Base() + 0x287b9e; uint8_t* la = Base() + 0x287b7c; uint8_t* lb = Base() + 0x287bb1;
+    int32_t want12 = (int32_t)(0x39d3dd0 - 0x287b70), want13 = (int32_t)(0x39d3dd4 - 0x287ba5);       // as built: row 12 then row 13
+    int32_t da, db; memcpy(&da, a + 3, 4); memcpy(&db, b + 3, 4);
+    bool built = da == want12 && db == want13 && la[2] == 0x0d && lb[2] == 0x0e;
+    bool fixed = da == (int32_t)(0x39d3dd4 - 0x287b70) && db == (int32_t)(0x39d3dd0 - 0x287ba5) && la[2] == 0x0e && lb[2] == 0x0d;
+    if (!built && !fixed) return false;
+    if (on == fixed) return true;
+    int32_t na = on ? (int32_t)(0x39d3dd4 - 0x287b70) : want12, nb = on ? (int32_t)(0x39d3dd0 - 0x287ba5) : want13;
+    DWORD o1, o2; VirtualProtect(a, 0x60, PAGE_EXECUTE_READWRITE, &o1);
+    memcpy(a + 3, &na, 4); memcpy(b + 3, &nb, 4); la[2] = on ? 0x0e : 0x0d; lb[2] = on ? 0x0d : 0x0e;
+    VirtualProtect(a, 0x60, o1, &o2); FlushInstructionCache(GetCurrentProcess(), a, 0x60);
+    s_rowsPatched = on; return true;
+}
+#endif
 static void Hook_Apply(void* profile, int* keys) {
     o_Apply(profile, keys);
+    if (keys && cfg.fixKeybinds) PushToPlayer();
     if (!keys || !cfg.fixKeybinds) return;
     int want[27], got[27]; memcpy(want, keys, sizeof want);
     // Rows 1 and 2 have no direction of their own: the lookup cannot tell their two keys apart, so they are not checked.
@@ -44,20 +76,34 @@ static void Hook_Apply(void* profile, int* keys) {
     int n = diff(); if (!n) return;
     if (want[kNext] != want[kPrev] && got[kNext] == want[kPrev] && got[kPrev] == want[kNext]) {
         int sw[27]; memcpy(sw, want, sizeof sw); sw[kNext] = want[kPrev]; sw[kPrev] = want[kNext];
-        o_Apply(profile, sw); n = diff();
+        o_Apply(profile, sw); PushToPlayer(); n = diff();
         Log("Keybinds: Next and Previous Weapon came out swapped; applied the other way round (%s)", n ? "still off" : "now right");
         if (!n) return;
     }
-    o_Apply(profile, keys); int m = diff();
+    o_Apply(profile, keys); PushToPlayer(); int m = diff();
     Log("Keybinds: %d row(s) did not take on the first apply; applied again (%d left)", n, m);
 }
+#ifdef SOR_DEV
 // Developer test: apply the current bindings twice and report what moved (no menu needed). Runs on the game thread.
 static void KeybindSelfTestJob(void*);
 void KeybindSelfTest() { if (!RunOnGameThread(KeybindSelfTestJob, nullptr)) Log("dev: not in gameplay (no game thread hook)"); }
+// Developer: bind Next and Previous Weapon to two keys through the game's own Apply (as the Keybinds screen does).
+static int s_kbNext, s_kbPrev;
+static void KeybindSetJob(void*) {
+    if (!s_kbOk) { Log("dev: keybind fix not active"); return; }
+    int keys[27], after[27]; for (int i = 0; i < 27; i++) keys[i] = s_lookup(kRows[i].action, kRows[i].dir);
+    Log("dev: keybinds before: next %d prev %d", keys[kNext], keys[kPrev]);
+    keys[kNext] = s_kbNext; keys[kPrev] = s_kbPrev;
+    Hook_Apply(Base() + kProfile, keys); Differences(keys, after);
+    Log("dev: keybinds after Apply: next %d prev %d (asked for %d and %d)", after[kNext], after[kPrev], s_kbNext, s_kbPrev);
+}
+void KeybindPatch(int on) { Log("dev: weapon rows %s", PatchWeaponRows(on != 0) ? (on ? "read the right way round" : "read as built") : "code not as expected"); }
+void KeybindSet(int next, int prev) { s_kbNext = next; s_kbPrev = prev; if (!RunOnGameThread(KeybindSetJob, nullptr)) Log("dev: not in gameplay"); }
 static void KeybindSelfTestJob(void*) {
     if (!s_kbOk) { Log("dev: keybind fix not active"); return; }
     int keys[27], after[27]; for (int i = 0; i < 27; i++) keys[i] = s_lookup(kRows[i].action, kRows[i].dir);
     Log("dev: keybinds now: next %d prev %d", keys[kNext], keys[kPrev]);
+    { char line[400]; int k = 0; for (int i = 0; i < 27; i++) k += snprintf(line + k, sizeof line - k, " %d", keys[i]); Log("dev: all 27 rows:%s", line); }
     int saved = cfg.fixKeybinds; cfg.fixKeybinds = 0;
     o_Apply(Base() + kProfile, keys); Differences(keys, after);
     Log("dev: raw apply -> next %d prev %d", after[kNext], after[kPrev]);
@@ -67,6 +113,7 @@ static void KeybindSelfTestJob(void*) {
     Log("dev: fixed apply -> next %d prev %d", after[kNext], after[kPrev]);
 }
 
+#endif
 #ifdef SOR_DEV
 // Developer: the scene view the player's camera is copied into each frame (0x188b830 copies a view into it).
 void* volatile g_sceneView = nullptr;
@@ -111,7 +158,25 @@ static void RunJobs() {
 }
 static volatile ULONGLONG s_lastGameplay = 0;
 bool InWorld() { return o_Update && GetTickCount64() - s_lastGameplay < 1500; }   // gameplay mode ran in the last 1.5 s
-static void Hook_Update(void* self, double dt) { s_lastGameplay = GetTickCount64(); RunJobs(); o_Update(self, dt); }
+#ifdef SOR_DEV
+// Developer: what the game takes as each frame's time (the double at 0x427cea8 that the gameplay update reads) against
+// the real time between game ticks, to find clamps that tie the game's speed to the frame rate.
+static volatile LONG s_dtLeft = 0; static double s_dtSum, s_realSum, s_dtMin, s_dtMax, s_rMin, s_rMax; static int s_dtN;
+void DevDtLog(int n) { s_dtSum = s_realSum = 0; s_dtMin = s_rMin = 1e9; s_dtMax = s_rMax = 0; s_dtN = 0; InterlockedExchange(&s_dtLeft, n > 0 ? n : 300); }
+static void DtSample() {
+    static LARGE_INTEGER f, last; if (!f.QuadPart) QueryPerformanceFrequency(&f); LARGE_INTEGER now; QueryPerformanceCounter(&now);
+    double real = last.QuadPart ? (now.QuadPart - last.QuadPart) / (double)f.QuadPart : 0; last = now;
+    if (s_dtLeft <= 0 || real <= 0) return;
+    double dt = *(double*)(Base() + 0x427cea8);
+    s_dtSum += dt; s_realSum += real; s_dtN++; if (dt < s_dtMin) s_dtMin = dt; if (dt > s_dtMax) s_dtMax = dt; if (real < s_rMin) s_rMin = real; if (real > s_rMax) s_rMax = real;
+    if (InterlockedDecrement(&s_dtLeft) == 0)
+        Log("dev: game frame time over %d ticks: game says %.2f ms on average (%.2f..%.2f), real %.2f ms (%.2f..%.2f): the game runs at %.0f%% of real time",
+            s_dtN, s_dtSum / s_dtN * 1000, s_dtMin * 1000, s_dtMax * 1000, s_realSum / s_dtN * 1000, s_rMin * 1000, s_rMax * 1000, s_dtSum / s_realSum * 100);
+}
+#else
+static void DtSample() {}
+#endif
+static void Hook_Update(void* self, double dt) { s_lastGameplay = GetTickCount64(); DtSample(); RunJobs(); o_Update(self, dt); }
 // GameNet::Update (0x552cf0) also runs every frame, in every mode (title screen and dedicated server included).
 static const uint32_t kNetUpdate = 0x552cf0;
 static void Hook_NetUpdate() { RunJobs(); o_NetUpdate(); }
@@ -155,11 +220,13 @@ static void InstallAnimSetFix() {
 void InstallFixes() {
     { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); }
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
-#ifdef SOR_DEV   // the apply check and the weapon-cycle logs: developer builds only
+    // the apply check: a row that did not take is applied again (all builds)
     if (Matches(kApply, "40534883ec20486381a8220000488bd94c69c00801000048") && Matches(kLookup, "4889742410574881ece00000008bf90f29b424d000000048")) {
         s_lookup = (Lookup_t)(Base() + kLookup);
-        if (MH_CreateHook(Base() + kApply, (void*)Hook_Apply, (void**)&o_Apply) == MH_OK && MH_EnableHook(Base() + kApply) == MH_OK) { s_kbOk = true; Log("Keybind fix: active"); }
+        s_pushOk = Matches(kPushToPlayer, "4883ec28488b0dad31e903e86065f1");
+        if (MH_CreateHook(Base() + kApply, (void*)Hook_Apply, (void**)&o_Apply) == MH_OK && MH_EnableHook(Base() + kApply) == MH_OK) { s_kbOk = true; Log("Keybind fix: active%s", s_pushOk ? "" : " (without the copy to the player: code not as expected)"); }
     } else Log("Keybind fix: code not as expected, left alone");
+#ifdef SOR_DEV   // the weapon-cycle logs: developer builds only
     if (Matches(0x1974890, "48895c24104889742418574883ec2048") && Matches(0x1973070, "4881ecb8000000488b014c8d442430c6") &&
         MH_CreateHook(Base() + 0x1974890, (void*)Hook_ActFind, (void**)&o_ActFind) == MH_OK && MH_CreateHook(Base() + 0x1973070, (void*)Hook_ActValue, (void**)&o_ActValue) == MH_OK) {
         MH_EnableHook(Base() + 0x1974890); MH_EnableHook(Base() + 0x1973070); }

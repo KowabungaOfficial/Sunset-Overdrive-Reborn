@@ -18,7 +18,9 @@ bool WindowedBufferSize(UINT reqW, UINT reqH, UINT* w, UINT* h);
 // told the window's inside is the picture's size, so its menus and mouse are laid out for the picture; Windows scales
 // the picture to the window, and mouse positions are scaled the same way.
 static bool VirtualClient(int* w, int* h, int* realW = nullptr, int* realH = nullptr);
+extern RECT g_tile; bool SplitGuest();
 static RECT MonitorRect(HWND w) {
+    if (g_tile.right > g_tile.left && g_tile.bottom > g_tile.top) return g_tile;      // split screen: this player's part of the screen
     struct Ctx { int want, n; RECT r; bool found; } c = { cfg.monitor, 0, {}, false };
     if (cfg.monitor > 0) EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR m, HDC, LPRECT, LPARAM p) -> BOOL {
         Ctx* c = (Ctx*)p; if (++c->n == c->want) { MONITORINFO mi = { sizeof mi }; GetMonitorInfoW(m, &mi); c->r = mi.rcMonitor; c->found = true; return FALSE; } return TRUE; }, (LPARAM)&c);
@@ -43,8 +45,10 @@ static void Place() {
     }
     if (cfg.windowMode == 1) {
         SetWindowLongPtrW(w, GWL_STYLE, (GetWindowLongPtrW(w, GWL_STYLE) & ~(WS_OVERLAPPEDWINDOW | WS_DLGFRAME)) | WS_POPUP | WS_VISIBLE);
-        SetWindowLongPtrW(w, GWL_EXSTYLE, GetWindowLongPtrW(w, GWL_EXSTYLE) & ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE | WS_EX_TOPMOST));
-        SetWindowPos(w, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW | async);
+        LONG_PTR ex = GetWindowLongPtrW(w, GWL_EXSTYLE) & ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE | WS_EX_TOPMOST);
+        if (SplitGuest()) ex |= WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+        SetWindowLongPtrW(w, GWL_EXSTYLE, ex);
+        SetWindowPos(w, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW | async | (SplitGuest() ? SWP_NOACTIVATE : 0));
     } else if (cfg.windowMode == 2 && s_bufW && s_bufH) {
         // a framed window whose inside is exactly the game's resolution (PCGamingWiki: the window size did not follow it)
         LONG st = (LONG)((GetWindowLongPtrW(w, GWL_STYLE) & ~WS_POPUP) | WS_OVERLAPPEDWINDOW | WS_VISIBLE);
@@ -89,9 +93,11 @@ static LRESULT CALLBACK Hook_WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (eaten) return r;
     switch (m) {
     case WM_SOR_PLACE: Place(); return 0;
+    case WM_MOUSEACTIVATE: if (SplitGuest()) return MA_NOACTIVATE; break;      // another player's copy never takes player 1's keyboard
     case WM_ACTIVATEAPP:
         s_focus = w != 0; if (!s_focus) ClipCursor(nullptr);
-        if (cfg.muteInBackground) MuteProcess(!s_focus); else MuteProcess(false);
+        if (SplitGuest()) MuteProcess(true);         // split screen: player 1's copy plays the sound
+        else if (cfg.muteInBackground) MuteProcess(!s_focus); else MuteProcess(false);
         if (!s_focus && cfg.runInBackground) return 0;     // the game never hears it lost the focus, so it does not pause
         break;
     case WM_ACTIVATE:

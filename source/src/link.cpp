@@ -1,0 +1,474 @@
+// The link: playing together over the internet, through P2P, on your own network or in split screen, with no VPN.
+//
+// The game's network code is its LAN code (Net::SessionLan, ConnectionManagerLan, RoomListLan): it finds a room with a
+// multicast search, connects to the address the host gives over TCP and UDP, and drops every UDP packet that does not
+// come from the exact address and port a player announced. Across routers none of that works. So the game never talks
+// to the real network: every copy of the game believes its address is one of its own (127.x.y.z, picked at start), and
+// the mod carries everything between the players' copies over one connection per player, the link, with the host's mod
+// in the middle (the host's game is the server: a listen server).
+//  - UDP: the game's sendto to another player's address becomes a link message; the other player's mod hands the packet
+//    to its game through recvfrom (and select), from the sender's address and port, as the game expects.
+//  - TCP: the game's connect to another player's address goes to this copy's own "front door" (a listener on 127.0.0.1
+//    that only this copy's mod has), which knows where it was meant for; the stream goes over the link, and the other
+//    player's mod connects to its own game from the address of the player who connected. Several copies on one PC
+//    (split screen) each have their own front door, so a connection always reaches the right mod.
+//  - The game's room search (multicast) goes to the host's game.
+// The link itself is one TCP connection per player: straight to the host's PC (your own network, split screen, the
+// internet with the host's router port open) or through a P2P tunnel (p2p.cpp) that leads to the same place.
+#include "common.h"
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <string>
+#include <deque>
+#include <vector>
+#include <unordered_map>
+
+static const uint32_t kMagic = 0x4c524f53;   // "SORL"
+static const uint16_t kProto = 1;
+const uint16_t kLinkPort = 39750;
+enum { tHello = 1, tWelcome, tMember, tLeave, tListen, tUdp, tOpen, tData, tClose, tRefuse, tPing, tPong, tState };
+
+// ------------------------------------------------------------ this copy's own address
+static uint32_t s_me = 0;                    // host order, 127.x.y.z
+uint32_t LinkMe() { return s_me; }
+static bool IsVirtual(uint32_t ip) { return (ip >> 24) == 127 && ip != 0x7f000001; }
+static void IpText(uint32_t v, char* b, size_t n) { snprintf(b, n, "%u.%u.%u.%u", v >> 24, (v >> 16) & 255, (v >> 8) & 255, v & 255); }
+
+// ------------------------------------------------------------ original socket functions (the mod's own calls)
+typedef int (WSAAPI *select_t)(int, fd_set*, fd_set*, fd_set*, const timeval*);
+typedef int (WSAAPI *listen_t)(SOCKET, int);
+typedef int (WSAAPI *closesocket_t)(SOCKET);
+typedef hostent* (WSAAPI *gethostbyname_t)(const char*);
+static select_t o_select; static listen_t o_listen; static closesocket_t o_closesocket; static gethostbyname_t o_ghbn;
+
+// ------------------------------------------------------------ state (the link thread and the game's threads share it)
+static CRITICAL_SECTION s_cs;
+struct Member { uint32_t v; char name[40]; std::vector<uint16_t> listen; int conn; /* host: index in s_conns, -1 = this PC */ };
+struct Conn { SOCKET s = INVALID_SOCKET; std::string in, out; uint32_t v = 0; bool hello = false; ULONGLONG lastIn = 0, lastPing = 0; };
+struct Stream { SOCKET s; uint32_t peer; bool opener; bool connecting; std::string out; };
+struct Packet { uint32_t v; uint16_t port; std::string data; };
+static std::vector<Member> s_members;            // everybody in the game, this PC included
+static std::vector<Conn> s_conns;                // host: one per player; client: [0] is the host
+static std::unordered_map<uint64_t, Stream> s_streams;      // (opener address << 32) | id
+static std::unordered_map<uint16_t, std::deque<Packet>> s_inbox;   // packets for the game, by its local UDP port
+static std::unordered_map<SOCKET, uint16_t> s_udpPort;      // the game's UDP sockets and their local ports
+static SOCKET s_server = INVALID_SOCKET;
+static uint16_t s_serverPort = 0;
+static volatile LONG s_role = 0;                 // 0 off, 1 host, 2 client (connecting), 3 client (in)
+static uint32_t s_hostV = 0, s_nextId = 1;
+static char s_refused[160];
+static char s_secret[16];                        // host: the invite code a player must know (empty: anyone)
+static std::vector<uint16_t> s_myListen;         // the game's own listening ports
+static volatile LONG s_bytesIn = 0, s_bytesOut = 0;
+static volatile LONG s_mail = 0;                 // packets waiting for the game (a quick check without the lock)
+static volatile LONG s_hostInWorld = 0;          // client: the host is playing in the world (split screen joins then)
+
+int LinkRole() { return s_role; }
+const char* LinkRefused() { return s_refused; }
+static void Put32(std::string& b, uint32_t v) { b.append((const char*)&v, 4); }
+static void Put16(std::string& b, uint16_t v) { b.append((const char*)&v, 2); }
+static uint32_t Get32(const char* p) { uint32_t v; memcpy(&v, p, 4); return v; }
+static uint16_t Get16(const char* p) { uint16_t v; memcpy(&v, p, 2); return v; }
+static std::string Frame(int type, const std::string& body) { std::string f; Put32(f, (uint32_t)body.size() + 1); f.push_back((char)type); f += body; return f; }
+static void Queue(int ci, const std::string& f) { if (ci >= 0 && ci < (int)s_conns.size() && s_conns[ci].s != INVALID_SOCKET && s_conns[ci].out.size() < (16u << 20)) s_conns[ci].out += f; }
+static Member* FindMember(uint32_t v) { for (auto& m : s_members) if (m.v == v) return &m; return nullptr; }
+// Where a message for this address goes: -1 here, else the link connection to send it on (-2 nowhere).
+static int Route(uint32_t v) {
+    if (v == s_me) return -1;
+    if (s_role >= 2) return s_conns.empty() ? -2 : 0;     // a client sends everything to the host
+    Member* m = FindMember(v); return m && m->conn >= 0 ? m->conn : -2;
+}
+static std::string MemberBody(const Member& m) {
+    std::string b; Put32(b, m.v); b.append(m.name, 40); b.push_back((char)(m.listen.size() > 16 ? 16 : m.listen.size()));
+    for (size_t i = 0; i < m.listen.size() && i < 16; i++) Put16(b, m.listen[i]); return b;
+}
+static void Broadcast(const std::string& f, int except) { for (int i = 0; i < (int)s_conns.size(); i++) if (i != except && s_conns[i].hello) Queue(i, f); }
+
+static void CloseSock(SOCKET s) { if (s != INVALID_SOCKET) o_closesocket ? o_closesocket(s) : closesocket(s); }
+static void NonBlocking(SOCKET s) { u_long nb = 1; ioctlsocket(s, FIONBIO, &nb); }
+
+// ------------------------------------------------------------ the front door (this copy's game connecting to other players)
+static SOCKET s_door = INVALID_SOCKET; static uint16_t s_doorPort = 0;
+struct Pending { uint32_t v; uint16_t port; ULONGLONG at; };
+static std::unordered_map<uint16_t, Pending> s_pending;      // the game socket's local port -> where it connects
+static bool OpenDoor() {
+    if (s_door != INVALID_SOCKET) return true;
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); if (s == INVALID_SOCKET) return false;
+    sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(s, (sockaddr*)&a, sizeof a) || (o_listen ? o_listen(s, 16) : listen(s, 16))) { CloseSock(s); return false; }
+    int l = sizeof a; getsockname(s, (sockaddr*)&a, &l); s_doorPort = ntohs(a.sin_port); NonBlocking(s); s_door = s;
+    return true;
+}
+static void CloseStream(uint64_t key, bool tell) {
+    auto it = s_streams.find(key); if (it == s_streams.end()) return;
+    if (tell) { std::string b; Put32(b, (uint32_t)(key >> 32)); Put32(b, (uint32_t)key); Put32(b, it->second.peer); b.push_back(it->second.opener ? 1 : 0); int r = Route(it->second.peer); if (r >= 0) Queue(r, Frame(tClose, b)); }
+    CloseSock(it->second.s); s_streams.erase(it);
+}
+static void DropMember(uint32_t v) {
+    for (size_t i = 0; i < s_members.size(); i++) if (s_members[i].v == v) { s_members.erase(s_members.begin() + i); break; }
+    std::vector<uint64_t> gone; for (auto& kv : s_streams) if (kv.second.peer == v) gone.push_back(kv.first);
+    for (uint64_t k : gone) CloseStream(k, false);
+}
+
+// ------------------------------------------------------------ messages
+static void Deliver(uint32_t srcV, uint16_t srcPort, uint16_t dstPort, const char* d, size_t n) {
+    auto& q = s_inbox[dstPort]; if (q.size() > 2048) { q.pop_front(); InterlockedDecrement(&s_mail); }
+    q.push_back({ srcV, srcPort, std::string(d, n) }); InterlockedIncrement(&s_mail);
+}
+static void OnOpen(uint32_t opener, uint32_t id, uint16_t port) {     // another player's game connects to this PC's game
+    uint64_t key = ((uint64_t)opener << 32) | id;
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); if (s == INVALID_SOCKET) return;
+    sockaddr_in from = {}; from.sin_family = AF_INET; from.sin_addr.s_addr = htonl(opener);       // the game sees the player's address
+    if (bind(s, (sockaddr*)&from, sizeof from)) { sockaddr_in any = {}; any.sin_family = AF_INET; any.sin_addr.s_addr = htonl(INADDR_LOOPBACK); bind(s, (sockaddr*)&any, sizeof any); }
+    NonBlocking(s); BOOL nd = TRUE; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&nd, sizeof nd);
+    sockaddr_in to = {}; to.sin_family = AF_INET; to.sin_addr.s_addr = htonl(INADDR_LOOPBACK); to.sin_port = htons(port);
+    connect(s, (sockaddr*)&to, sizeof to);
+    s_streams[key] = { s, opener, false, true, "" };
+}
+static void Handle(int ci, int type, const char* p, size_t n) {
+    Conn& c = s_conns[ci];
+    if (!c.hello && type != tHello && type != tWelcome && type != tRefuse) return;
+    switch (type) {
+    case tHello: {                                    // host: a player arrives
+        if (s_role != 1 || n < 4 + 2 + 4 + 16 + 40 + 16) return;
+        char ver[17] = {}, name[41] = {}, secret[17] = {}; memcpy(ver, p + 10, 16); memcpy(name, p + 26, 40); memcpy(secret, p + 66, 16);
+        uint32_t v = Get32(p + 6); const char* why = nullptr;
+        if (Get32(p) != kMagic || Get16(p + 4) != kProto) why = "a different version of Sunset Overdrive Reborn";
+        else if (strcmp(ver, SOR_VERSION)) why = "a different version of Sunset Overdrive Reborn";
+        else if (*s_secret && _stricmp(secret, s_secret)) why = "the invite code is wrong";
+        else if (!IsVirtual(v) || FindMember(v)) why = "the player's address is already taken (restart the game)";
+        else if (s_members.size() >= 4) why = "the game is full (4 players)";
+        if (why) { std::string b(why); b.resize(128); Queue(ci, Frame(tRefuse, b)); Log("Link: %s was turned away: %s", name, why); c.hello = false; c.lastIn = 1; return; }
+        c.hello = true; c.v = v;
+        Member m = {}; m.v = v; strncpy(m.name, name, 39); m.conn = ci; s_members.push_back(m);
+        std::string w; Put32(w, s_me); Queue(ci, Frame(tWelcome, w));
+        { std::string st(1, s_hostInWorld ? 1 : 0); Queue(ci, Frame(tState, st)); }
+        for (auto& x : s_members) Queue(ci, Frame(tMember, MemberBody(x)));
+        Broadcast(Frame(tMember, MemberBody(s_members.back())), ci);
+        char ip[24]; IpText(v, ip, sizeof ip); Log("Link: %s joined (as %s), %d player(s)", name, ip, (int)s_members.size());
+        OverlayNotify("A player joined your game");
+        break; }
+    case tWelcome: if (s_role == 2 && n >= 4) { s_hostV = Get32(p); c.hello = true; InterlockedExchange(&s_role, 3); Log("Link: in the host's game"); } break;
+    case tRefuse: { char why[129] = {}; memcpy(why, p, n < 128 ? n : 128); snprintf(s_refused, sizeof s_refused, "%s", why); Log("Link: the host turned us away: %s", why); c.lastIn = 1; break; }
+    case tMember: {
+        if (n < 45) return; Member m = {}; m.v = Get32(p); memcpy(m.name, p + 4, 39); int k = (uint8_t)p[44]; m.conn = 0;
+        for (int i = 0; i < k && 45 + i * 2 + 2 <= (int)n; i++) m.listen.push_back(Get16(p + 45 + i * 2));
+        if (m.v == s_me) return;
+        Member* have = FindMember(m.v); if (have) { have->listen = m.listen; } else { s_members.push_back(m); char ip[24]; IpText(m.v, ip, sizeof ip); Log("Link: player %s (%s) is in the game", m.name, ip); }
+        break; }
+    case tLeave: if (n >= 4 && s_role >= 2) { uint32_t v = Get32(p); Member* m = FindMember(v); if (m) Log("Link: %s left", m->name); DropMember(v); } break;
+    case tListen: {
+        if (n < 6) return; uint32_t v = Get32(p); uint16_t port = Get16(p + 4);
+        if (s_role == 1 && v != c.v) return;          // a player speaks only for themselves
+        Member* m = FindMember(v); if (!m) return;
+        bool have = false; for (uint16_t x : m->listen) if (x == port) have = true;
+        if (!have) m->listen.push_back(port);
+        if (s_role == 1) Broadcast(Frame(tMember, MemberBody(*m)), ci);
+        break; }
+    case tUdp: {
+        if (n < 12) return; uint32_t src = Get32(p), dst = Get32(p + 6); uint16_t sp = Get16(p + 4), dp = Get16(p + 10);
+        if (s_role == 1 && src != c.v) return;
+        if (dst == 0 || dst == s_me) Deliver(src, sp, dp, p + 12, n - 12);
+        else if (s_role == 1) { int r = Route(dst); if (r >= 0) Queue(r, Frame(tUdp, std::string(p, n))); }
+        break; }
+    case tOpen: {
+        if (n < 14) return; uint32_t opener = Get32(p), id = Get32(p + 4), dst = Get32(p + 8); uint16_t port = Get16(p + 12);
+        if (s_role == 1 && opener != c.v) return;
+        if (dst == s_me) OnOpen(opener, id, port);
+        else if (s_role == 1) { int r = Route(dst); if (r >= 0) Queue(r, Frame(tOpen, std::string(p, n))); }
+        break; }
+    case tData: case tClose: {
+        if (n < 13) return; uint32_t opener = Get32(p), id = Get32(p + 4), dst = Get32(p + 8);
+        if (dst != s_me) { if (s_role == 1) { int r = Route(dst); if (r >= 0) Queue(r, Frame(type, std::string(p, n))); } break; }
+        uint64_t key = ((uint64_t)opener << 32) | id; auto it = s_streams.find(key); if (it == s_streams.end()) break;
+        if (type == tClose) CloseStream(key, false); else { it->second.out.append(p + 13, n - 13); }
+        break; }
+    case tState: if (n >= 1 && s_role >= 2) InterlockedExchange(&s_hostInWorld, p[0] ? 1 : 0); break;
+    case tPing: Queue(ci, Frame(tPong, std::string(p, n))); break;
+    case tPong: break;
+    }
+}
+
+// ------------------------------------------------------------ the link thread
+static HANDLE s_thread; static volatile LONG s_stop = 0;
+static void SendSome(SOCKET s, std::string& out) {
+    while (!out.empty()) { int k = send(s, out.data(), (int)(out.size() > 65536 ? 65536 : out.size()), 0); if (k <= 0) break; InterlockedExchangeAdd(&s_bytesOut, k); out.erase(0, k); }
+}
+static void DropConn(int i, const char* why) {
+    Conn& c = s_conns[i]; if (c.s == INVALID_SOCKET) return;
+    CloseSock(c.s); c.s = INVALID_SOCKET;
+    if (s_role == 1) {
+        Member* m = c.v ? FindMember(c.v) : nullptr;
+        if (m) { Log("Link: %s left (%s)", m->name, why); std::string b; Put32(b, c.v); Broadcast(Frame(tLeave, b), i); DropMember(c.v); OverlayNotify("A player left your game"); }
+    } else {
+        Log("Link: the connection to the host ended (%s)", why);
+        while (s_members.size()) DropMember(s_members.back().v);
+        InterlockedExchange(&s_role, 0);
+    }
+    c.in.clear(); c.out.clear(); c.v = 0; c.hello = false;
+}
+static void Pump() {
+    fd_set rd, wr; FD_ZERO(&rd); FD_ZERO(&wr); int n = 0;
+    auto add = [&](SOCKET s, bool w) { if (s == INVALID_SOCKET || n >= 60) return; FD_SET(s, &rd); if (w) FD_SET(s, &wr); n++; };
+    EnterCriticalSection(&s_cs);
+    add(s_server, false);
+    add(s_door, false);
+    for (auto& c : s_conns) add(c.s, !c.out.empty());
+    for (auto& kv : s_streams) add(kv.second.s, kv.second.connecting || !kv.second.out.empty());
+    LeaveCriticalSection(&s_cs);
+    if (!n) { Sleep(20); return; }
+    timeval tv = { 0, 5000 };
+    if ((o_select ? o_select(0, &rd, &wr, nullptr, &tv) : select(0, &rd, &wr, nullptr, &tv)) < 0) { Sleep(5); return; }
+    EnterCriticalSection(&s_cs);
+    ULONGLONG now = GetTickCount64();
+    if (s_server != INVALID_SOCKET && FD_ISSET(s_server, &rd)) {          // a player connects
+        sockaddr_in a = {}; int l = sizeof a; SOCKET s = accept(s_server, (sockaddr*)&a, &l);
+        if (s != INVALID_SOCKET) { NonBlocking(s); BOOL nd = TRUE; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&nd, sizeof nd);
+            int slot = -1; for (int i = 0; i < (int)s_conns.size(); i++) if (s_conns[i].s == INVALID_SOCKET) { slot = i; break; }
+            if (slot < 0) { s_conns.push_back(Conn()); slot = (int)s_conns.size() - 1; }
+            s_conns[slot] = Conn(); s_conns[slot].s = s; s_conns[slot].lastIn = now; }
+    }
+    if (s_door != INVALID_SOCKET && FD_ISSET(s_door, &rd)) for (int k = 0; k < 8; k++) {   // this PC's game connects to another player
+        sockaddr_in a = {}; int l = sizeof a; SOCKET s = accept(s_door, (sockaddr*)&a, &l); if (s == INVALID_SOCKET) break;
+        auto it = s_pending.find(ntohs(a.sin_port));
+        if (it == s_pending.end()) { CloseSock(s); continue; }
+        Pending pd = it->second; s_pending.erase(it);
+        NonBlocking(s); BOOL nd = TRUE; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&nd, sizeof nd);
+        uint32_t id = s_nextId++; uint64_t key = ((uint64_t)s_me << 32) | id;
+        s_streams[key] = { s, pd.v, true, false, "" };
+        std::string b; Put32(b, s_me); Put32(b, id); Put32(b, pd.v); Put16(b, pd.port); int r = Route(pd.v); if (r >= 0) Queue(r, Frame(tOpen, b)); else CloseStream(key, false);
+    }
+    for (int i = 0; i < (int)s_conns.size(); i++) {
+        Conn& c = s_conns[i]; if (c.s == INVALID_SOCKET) continue;
+        if (FD_ISSET(c.s, &rd)) {
+            char buf[65536]; int k = recv(c.s, buf, sizeof buf, 0);
+            if (k <= 0) { DropConn(i, k == 0 ? "closed" : "network error"); continue; }
+            InterlockedExchangeAdd(&s_bytesIn, k); c.in.append(buf, k); c.lastIn = now;
+            while (c.in.size() >= 5 && s_conns[i].s != INVALID_SOCKET) {
+                uint32_t len = Get32(c.in.data()); if (len < 1 || len > (1u << 20)) { DropConn(i, "garbled data"); break; }
+                if (c.in.size() < 4 + len) break;
+                std::string f = c.in.substr(4, len); c.in.erase(0, 4 + len);
+                Handle(i, (uint8_t)f[0], f.data() + 1, f.size() - 1);
+            }
+            if (s_conns[i].s == INVALID_SOCKET) continue;
+        }
+        if (!c.out.empty() && FD_ISSET(c.s, &wr)) SendSome(c.s, c.out);
+        if (c.lastIn == 1 && c.out.empty()) { DropConn(i, "turned away"); continue; }
+        if (c.hello && now - c.lastPing > 2000) { c.lastPing = now; std::string b; Put32(b, (uint32_t)now); Queue(i, Frame(tPing, b)); }
+        if (now - c.lastIn > (c.hello ? 20000u : 15000u) && c.lastIn > 1) DropConn(i, "no answer for 20 seconds");
+    }
+    std::vector<uint64_t> gone;
+    for (auto& kv : s_streams) {
+        Stream& st = kv.second;
+        if (st.connecting && FD_ISSET(st.s, &wr)) st.connecting = false;
+        if (FD_ISSET(st.s, &rd)) {
+            char buf[32768]; int k = recv(st.s, buf, sizeof buf, 0);
+            if (k <= 0) { gone.push_back(kv.first); continue; }
+            std::string b; Put32(b, (uint32_t)(kv.first >> 32)); Put32(b, (uint32_t)kv.first); Put32(b, st.peer); b.push_back(st.opener ? 1 : 0); b.append(buf, k);
+            int r = Route(st.peer); if (r >= 0) Queue(r, Frame(tData, b)); else gone.push_back(kv.first);
+        }
+        if (!st.connecting && !st.out.empty() && FD_ISSET(st.s, &wr)) SendSome(st.s, st.out);
+    }
+    for (uint64_t k : gone) CloseStream(k, true);
+    LeaveCriticalSection(&s_cs);
+}
+static DWORD WINAPI LinkThread(void*) { while (!s_stop) Pump(); return 0; }
+static void StartThread() { if (!s_thread) s_thread = CreateThread(nullptr, 0, LinkThread, nullptr, 0, nullptr); }
+
+// ------------------------------------------------------------ host and join
+static void MyName(char* out, size_t n) { DWORD k = (DWORD)n; if (!GetComputerNameA(out, &k)) snprintf(out, n, "Player"); }
+bool LinkHost(const char* secret) {
+    EnterCriticalSection(&s_cs);
+    bool ok = true;
+    if (s_role != 1) {
+        if (s_role) { for (int i = 0; i < (int)s_conns.size(); i++) if (s_conns[i].s != INVALID_SOCKET) DropConn(i, "hosting instead"); }
+        s_conns.clear(); s_members.clear();
+        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); s_serverPort = 0;
+        for (int k = 0; k < 4 && s != INVALID_SOCKET; k++) {
+            sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_port = htons(kLinkPort + k);
+            BOOL ex = TRUE; setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&ex, sizeof ex);
+            if (!bind(s, (sockaddr*)&a, sizeof a) && !(o_listen ? o_listen(s, 8) : listen(s, 8))) { s_serverPort = kLinkPort + k; break; }
+        }
+        if (!s_serverPort) { Log("Link: no port to host on (%d to %d are in use)", kLinkPort, kLinkPort + 3); CloseSock(s); ok = false; }
+        else {
+            NonBlocking(s); s_server = s; InterlockedExchange(&s_role, 1);
+            Member me = {}; me.v = s_me; MyName(me.name, sizeof me.name); me.conn = -1; me.listen = s_myListen; s_members.push_back(me);
+            Log("Link: hosting on port %d", s_serverPort);
+        }
+    }
+    snprintf(s_secret, sizeof s_secret, "%s", secret ? secret : "");
+    LeaveCriticalSection(&s_cs);
+    if (ok) StartThread();
+    return ok;
+}
+uint16_t LinkPort() { return s_serverPort; }
+void LinkStop() {
+    EnterCriticalSection(&s_cs);
+    if (s_role) {
+        Log("Link: closed");
+        for (int i = 0; i < (int)s_conns.size(); i++) if (s_conns[i].s != INVALID_SOCKET) { SendSome(s_conns[i].s, s_conns[i].out); CloseSock(s_conns[i].s); }
+        s_conns.clear();
+        std::vector<uint64_t> all; for (auto& kv : s_streams) all.push_back(kv.first); for (uint64_t k : all) CloseStream(k, false);
+        s_members.clear(); s_inbox.clear(); s_pending.clear(); InterlockedExchange(&s_mail, 0);
+        CloseSock(s_server); s_server = INVALID_SOCKET; s_serverPort = 0; InterlockedExchange(&s_role, 0); InterlockedExchange(&s_hostInWorld, 0);
+    }
+    LeaveCriticalSection(&s_cs);
+}
+// Connects to a host (an address and port); true once the connection is under way. LinkRole() is 3 once the host let us in.
+bool LinkJoin(const char* host, uint16_t port, const char* secret) {
+    LinkStop();
+    addrinfo hint = {}, *res = nullptr; hint.ai_family = AF_INET; hint.ai_socktype = SOCK_STREAM;
+    char ps[8]; snprintf(ps, sizeof ps, "%u", port ? port : kLinkPort);
+    if (getaddrinfo(host, ps, &hint, &res) || !res) { Log("Link: \"%s\" could not be found", host); return false; }
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); if (s == INVALID_SOCKET) { freeaddrinfo(res); return false; }
+    NonBlocking(s); BOOL nd = TRUE; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&nd, sizeof nd);
+    connect(s, res->ai_addr, (int)res->ai_addrlen); char where[64]; IpText(ntohl(((sockaddr_in*)res->ai_addr)->sin_addr.s_addr), where, sizeof where); freeaddrinfo(res);
+    EnterCriticalSection(&s_cs);
+    s_conns.clear(); s_conns.push_back(Conn()); s_conns[0].s = s; s_conns[0].lastIn = GetTickCount64(); *s_refused = 0;
+    Member me = {}; me.v = s_me; MyName(me.name, sizeof me.name); me.conn = -1; me.listen = s_myListen; s_members.push_back(me);
+    std::string h; Put32(h, kMagic); Put16(h, kProto); Put32(h, s_me); char ver[16] = {}; strncpy(ver, SOR_VERSION, 15); h.append(ver, 16);
+    h.append(me.name, 40); char sec[16] = {}; if (secret) strncpy(sec, secret, 15); h.append(sec, 16);
+    s_conns[0].out = Frame(tHello, h);
+    for (uint16_t p : s_myListen) { std::string b; Put32(b, s_me); Put16(b, p); s_conns[0].out += Frame(tListen, b); }
+    InterlockedExchange(&s_role, 2);
+    LeaveCriticalSection(&s_cs);
+    StartThread();
+    Log("Link: connecting to %s port %u", where, port ? port : kLinkPort);
+    return true;
+}
+// Host: tells every player whether the host is playing in the world. Client: whether the host is.
+void LinkSetInWorld(bool on) {
+    if (s_role != 1 || (s_hostInWorld != 0) == on) return;
+    EnterCriticalSection(&s_cs); InterlockedExchange(&s_hostInWorld, on ? 1 : 0); std::string st(1, on ? 1 : 0); Broadcast(Frame(tState, st), -1); LeaveCriticalSection(&s_cs);
+}
+bool LinkHostInWorld() { return s_hostInWorld != 0; }
+int LinkPlayers() { EnterCriticalSection(&s_cs); int n = (int)s_members.size(); LeaveCriticalSection(&s_cs); return n; }
+int LinkNames(char (*out)[40], int max) { EnterCriticalSection(&s_cs); int k = 0; for (auto& m : s_members) if (k < max) { memcpy(out[k], m.name, 40); out[k][39] = 0; k++; } LeaveCriticalSection(&s_cs); return k; }
+void LinkTraffic(long* in, long* out) { *in = s_bytesIn; *out = s_bytesOut; }
+
+// ------------------------------------------------------------ the game's sockets
+static uint16_t LocalPort(SOCKET s) {
+    auto it = s_udpPort.find(s); if (it != s_udpPort.end() && it->second) return it->second;
+    sockaddr_in me = {}; int l = sizeof me; if (getsockname(s, (sockaddr*)&me, &l)) return 0;
+    uint16_t p = ntohs(me.sin_port); s_udpPort[s] = p; return p;
+}
+// sendto: another player's address, or the room search, goes over the link while there is one.
+bool LinkSendTo(SOCKET s, const char* buf, int len, const sockaddr* a) {
+    if (!s_role || !a || a->sa_family != AF_INET || len < 0) return false;
+    uint32_t ip = ntohl(((const sockaddr_in*)a)->sin_addr.s_addr); uint16_t port = ntohs(((const sockaddr_in*)a)->sin_port);
+    bool search = ((ip >> 28) == 14 || (ip & 0xff) == 0xff) && port == 59003;      // RoomListLan's search
+    if (!search && !IsVirtual(ip)) return false;
+    EnterCriticalSection(&s_cs);
+    uint16_t from = LocalPort(s);
+    if (search) {   // the room search: only the host's game answers it
+        if (s_role == 1) { LeaveCriticalSection(&s_cs); return true; }   // the host does not search its own game
+        std::string b; Put32(b, s_me); Put16(b, from); Put32(b, 0); Put16(b, port); b.append(buf, len); Queue(0, Frame(tUdp, b));
+        static int shown = 0; if (shown++ < 4) Log("Link: room search sent to the host");
+    } else if (ip == s_me) {
+        Deliver(s_me, from, port, buf, len);
+    } else {
+        int r = Route(ip);
+        if (r >= 0) { std::string b; Put32(b, s_me); Put16(b, from); Put32(b, ip); Put16(b, port); b.append(buf, len); Queue(r, Frame(tUdp, b)); }
+    }
+    LeaveCriticalSection(&s_cs);
+    return true;
+}
+// connect: to another player's address -> to this copy's front door, remembering where it was meant for. True when
+// handled (*result is connect's result, with WinSock's error code kept for the game).
+typedef int (WSAAPI *connect_t)(SOCKET, const sockaddr*, int);
+bool LinkConnect(SOCKET s, const sockaddr* a, int n, int* result, connect_t real) {
+    if (!s_role || !a || a->sa_family != AF_INET || n < (int)sizeof(sockaddr_in)) return false;
+    uint32_t ip = ntohl(((const sockaddr_in*)a)->sin_addr.s_addr); uint16_t port = ntohs(((const sockaddr_in*)a)->sin_port);
+    if (!IsVirtual(ip) || ip == s_me) return false;
+    EnterCriticalSection(&s_cs);
+    bool ok = OpenDoor() && FindMember(ip) != nullptr;
+    sockaddr_in me = {}; int l = sizeof me;
+    if (ok && (getsockname(s, (sockaddr*)&me, &l) || !me.sin_port)) {     // not bound yet: bind it so its port is known
+        sockaddr_in lo = {}; lo.sin_family = AF_INET; lo.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        ok = bind(s, (sockaddr*)&lo, sizeof lo) == 0; l = sizeof me; if (ok) ok = getsockname(s, (sockaddr*)&me, &l) == 0;
+    }
+    if (ok) { ULONGLONG now = GetTickCount64(); for (auto it = s_pending.begin(); it != s_pending.end();) { if (now - it->second.at > 30000) it = s_pending.erase(it); else ++it; }
+        s_pending[ntohs(me.sin_port)] = { ip, port, now }; }
+    uint16_t door = s_doorPort;
+    LeaveCriticalSection(&s_cs);
+    if (!ok) { char t[24]; IpText(ip, t, sizeof t); Log("Link: the game connects to %s port %d, who is not in the game", t, port); return false; }
+    sockaddr_in d = {}; d.sin_family = AF_INET; d.sin_addr.s_addr = htonl(INADDR_LOOPBACK); d.sin_port = htons(door);
+    *result = real(s, (sockaddr*)&d, sizeof d);
+    return true;
+}
+// recvfrom: a packet another player's game sent, if one waits for this socket.
+int LinkRecvFrom(SOCKET s, char* buf, int len, sockaddr* from, int* fromLen) {
+    if (!s_mail) return -2;
+    EnterCriticalSection(&s_cs);
+    int r = -2; uint16_t port = LocalPort(s);
+    auto it = port ? s_inbox.find(port) : s_inbox.end();
+    if (it != s_inbox.end() && !it->second.empty()) {
+        Packet& p = it->second.front(); int n = (int)p.data.size() < len ? (int)p.data.size() : len;
+        memcpy(buf, p.data.data(), n);
+        if (from && fromLen && *fromLen >= (int)sizeof(sockaddr_in)) { sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(p.v); a.sin_port = htons(p.port); memcpy(from, &a, sizeof a); *fromLen = sizeof a; }
+        it->second.pop_front(); InterlockedDecrement(&s_mail); r = n;
+    }
+    LeaveCriticalSection(&s_cs);
+    return r;
+}
+static bool HasMail(SOCKET s) {
+    uint16_t port = LocalPort(s); if (!port) return false;
+    auto it = s_inbox.find(port); return it != s_inbox.end() && !it->second.empty();
+}
+static int WSAAPI Hook_select(int nfds, fd_set* rd, fd_set* wr, fd_set* ex, const timeval* tv) {
+    if (!rd || !rd->fd_count || !s_mail || !FromGame(__builtin_return_address(0))) return o_select(nfds, rd, wr, ex, tv);
+    EnterCriticalSection(&s_cs);
+    SOCKET ready[FD_SETSIZE]; u_int nr = 0;
+    for (u_int i = 0; i < rd->fd_count; i++) if (HasMail(rd->fd_array[i])) ready[nr++] = rd->fd_array[i];
+    LeaveCriticalSection(&s_cs);
+    if (!nr) return o_select(nfds, rd, wr, ex, tv);
+    timeval zero = { 0, 0 };
+    fd_set r2 = *rd; int k = o_select(nfds, &r2, wr, ex, &zero);
+    if (k < 0) { r2.fd_count = 0; k = 0; if (wr) wr->fd_count = 0; if (ex) ex->fd_count = 0; }
+    int extra = 0;
+    for (u_int i = 0; i < nr; i++) { bool have = false; for (u_int j = 0; j < r2.fd_count; j++) if (r2.fd_array[j] == ready[i]) have = true;
+        if (!have && r2.fd_count < FD_SETSIZE) { r2.fd_array[r2.fd_count++] = ready[i]; extra++; } }
+    *rd = r2; return k + extra;
+}
+static int WSAAPI Hook_listen(SOCKET s, int backlog) {
+    int r = o_listen(s, backlog);
+    if (r == 0 && FromGame(__builtin_return_address(0))) {
+        sockaddr_in me = {}; int l = sizeof me; getsockname(s, (sockaddr*)&me, &l); uint16_t port = ntohs(me.sin_port);
+        if (port && port != 7533 && port != 7534) {     // (7533/7534: Scaleform's profiler, not the game)
+            Log("net: the game listens for players on TCP port %d", port);
+            EnterCriticalSection(&s_cs);
+            bool have = false; for (uint16_t p : s_myListen) if (p == port) have = true;
+            if (!have) { s_myListen.push_back(port); if (s_myListen.size() > 16) s_myListen.erase(s_myListen.begin()); }
+            if (Member* m = FindMember(s_me)) { bool h2 = false; for (uint16_t p : m->listen) if (p == port) h2 = true; if (!h2) m->listen.push_back(port); }
+            if (s_role) { std::string b; Put32(b, s_me); Put16(b, port);
+                if (s_role == 1) { Member* m = FindMember(s_me); if (m) Broadcast(Frame(tMember, MemberBody(*m)), -1); } else Queue(0, Frame(tListen, b)); }
+            LeaveCriticalSection(&s_cs);
+        }
+    }
+    return r;
+}
+static int WSAAPI Hook_closesocket(SOCKET s) {
+    if (FromGame(__builtin_return_address(0))) { EnterCriticalSection(&s_cs); s_udpPort.erase(s); LeaveCriticalSection(&s_cs); }
+    return o_closesocket(s);
+}
+// The game looks up its own computer's name once at start to learn its address: it gets this copy's own address.
+static hostent* WSAAPI Hook_ghbn(const char* name) {
+    static char host[256]; if (!*host) gethostname(host, sizeof host);
+    if (name && s_me && FromGame(__builtin_return_address(0)) && (!_stricmp(name, host) || !*name)) {
+        static in_addr addr; static char* list[2]; static hostent he; static char nm[256];
+        addr.s_addr = htonl(s_me); list[0] = (char*)&addr; list[1] = nullptr; snprintf(nm, sizeof nm, "%s", name);
+        he.h_name = nm; he.h_aliases = list + 1; he.h_addrtype = AF_INET; he.h_length = 4; he.h_addr_list = list;
+        char ip[24]; IpText(s_me, ip, sizeof ip); Log("Link: the game's own address is %s (players reach each other through the mod)", ip);
+        return &he;
+    }
+    return o_ghbn(name);
+}
+void InstallLink() {
+    InitializeCriticalSection(&s_cs);
+    LARGE_INTEGER q; QueryPerformanceCounter(&q); uint32_t r = (uint32_t)(q.QuadPart ^ (q.QuadPart >> 21) ^ GetCurrentProcessId() * 2654435761u ^ GetTickCount() * 40503u);
+    s_me = (127u << 24) | ((64 + r % 62) << 16) | ((1 + (r >> 8) % 253) << 8) | (1 + (r >> 16) % 253);
+    HookExport("ws2_32.dll", "select", (void*)Hook_select, (void**)&o_select);
+    HookExport("ws2_32.dll", "listen", (void*)Hook_listen, (void**)&o_listen);
+    HookExport("ws2_32.dll", "closesocket", (void*)Hook_closesocket, (void**)&o_closesocket);
+    HookExport("ws2_32.dll", "gethostbyname", (void*)Hook_ghbn, (void**)&o_ghbn);
+}

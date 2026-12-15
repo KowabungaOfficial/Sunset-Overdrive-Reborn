@@ -153,11 +153,120 @@ static HRESULT STDMETHODCALLTYPE Hook_CreatePS(ID3D11Device* d, const void* code
     }
     return h;
 }
+// ------------------------------------------------------------ depth of field: the green glow / green flicker
+// Depth of field is a chain of compute shaders that write g_DofOutput / g_DofNghOutput. When one of them produces a
+// value that is not a number (a division by zero on some drivers: PCGamingWiki's "green glow and green flickering with
+// depth of field"), the blur spreads it and the tone map turns it into green blocks. After each of these passes the mod
+// replaces any such value with the average of its good neighbours (it costs one copy of a small picture and one tiny pass).
+static std::unordered_map<void*, int> s_dofCS;          // compute shader -> the UAV slot it writes its output to
+static void* volatile s_curCS = nullptr; static volatile int s_curDofSlot = -1;
+static volatile LONG s_dofCleaned = 0;
+static void ClassifyCS(const void* code, size_t n, void* cs) {
+    ID3D11ShaderReflection* r = nullptr;
+    if (!p_Reflect || FAILED(p_Reflect(code, n, kIIDReflect, (void**)&r)) || !r) return;
+    D3D11_SHADER_DESC d; r->GetDesc(&d);
+    for (UINT i = 0; i < d.BoundResources; i++) { D3D11_SHADER_INPUT_BIND_DESC b; if (FAILED(r->GetResourceBindingDesc(i, &b))) continue;
+        if (b.Type == D3D_SIT_UAV_RWTYPED && b.Dimension == D3D_SRV_DIMENSION_TEXTURE2D && (!strcmp(b.Name, "g_DofOutput") || !strcmp(b.Name, "g_DofNghOutput"))) {
+            AcquireSRWLockExclusive(&s_lock); s_dofCS[cs] = (int)b.BindPoint; ReleaseSRWLockExclusive(&s_lock); break; } }
+    r->Release();
+}
 static HRESULT STDMETHODCALLTYPE Hook_CreateCS(ID3D11Device* d, const void* code, SIZE_T n, ID3D11ClassLinkage* l, ID3D11ComputeShader** out) {
     HRESULT h = o_CreateCS(d, code, n, l, out);
-    if (SUCCEEDED(h) && out && *out && code) { ShaderInfo* si = Classify(code, n, "CS"); delete si; }
+    if (SUCCEEDED(h) && out && *out && code) { ShaderInfo* si = Classify(code, n, "CS"); delete si; ClassifyCS(code, n, *out); }
     return h;
 }
+typedef void (STDMETHODCALLTYPE *CSSetShader_t)(ID3D11DeviceContext*, ID3D11ComputeShader*, ID3D11ClassInstance* const*, UINT);
+typedef void (STDMETHODCALLTYPE *Dispatch_t)(ID3D11DeviceContext*, UINT, UINT, UINT);
+static CSSetShader_t o_CSSetShader; static Dispatch_t o_Dispatch;
+static void STDMETHODCALLTYPE Hook_CSSetShader(ID3D11DeviceContext* c, ID3D11ComputeShader* cs, ID3D11ClassInstance* const* ci, UINT n) {
+    int slot = -1;
+    if (cs && !s_dofCS.empty()) { AcquireSRWLockShared(&s_lock); auto it = s_dofCS.find(cs); if (it != s_dofCS.end()) slot = it->second; ReleaseSRWLockShared(&s_lock); }
+    s_curCS = cs; s_curDofSlot = slot;
+    o_CSSetShader(c, cs, ci, n);
+}
+static ID3D11ComputeShader* s_cleanCS; static ID3D11ComputeShader* s_poisonCS; static bool s_cleanBroken = false;
+static ID3D11Texture2D* s_dofCopy; static D3D11_TEXTURE2D_DESC s_dofCopyDesc;
+static const char kCleanHlsl[] =
+    "Texture2D<float4> src : register(t0); RWTexture2D<float4> dst : register(u0);\n"
+    "bool Bad(float4 v) { return any((asuint(v) & 0x7f800000) == 0x7f800000); }\n"
+    "[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID) {\n"
+    "  uint w, h; src.GetDimensions(w, h); if (id.x >= w || id.y >= h) return;\n"
+    "  float4 v = src[id.xy]; if (!Bad(v)) return;\n"
+    "  float4 s = 0; float n = 0;\n"
+    "  [unroll] for (int y = -1; y <= 1; y++) [unroll] for (int x = -1; x <= 1; x++) {\n"
+    "    int2 p = clamp(int2(id.xy) + int2(x, y), int2(0, 0), int2(w - 1, h - 1)); float4 q = src[p];\n"
+    "    if (!Bad(q)) { s += q; n += 1; } }\n"
+    "  dst[id.xy] = n > 0 ? s / n : float4(0, 0, 0, 0); }\n";
+static const char kPoisonHlsl[] =       // developer test: a square of values that are not numbers
+    "RWTexture2D<float4> dst : register(u0);\n"
+    "[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID) { uint w, h; dst.GetDimensions(w, h);\n"
+    "  uint2 p = uint2(w / 2 - 24, h / 2 - 24) + id.xy; if (p.x < w && p.y < h) dst[p] = asfloat(0x7fc00000); }\n";
+static ID3D11ComputeShader* CompileCS(ID3D11Device* d, const char* src, const char* what) {
+    ID3DBlob* b = nullptr; ID3DBlob* e = nullptr; ID3D11ComputeShader* cs = nullptr;
+    if (SUCCEEDED(D3DCompile(src, strlen(src), what, nullptr, nullptr, "main", "cs_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &b, &e)) && b)
+        o_CreateCS ? o_CreateCS(d, b->GetBufferPointer(), b->GetBufferSize(), nullptr, &cs) : d->CreateComputeShader(b->GetBufferPointer(), b->GetBufferSize(), nullptr, &cs);
+    else Log("Depth of field fix: the %s pass did not compile%s%s", what, e ? ": " : "", e ? (const char*)e->GetBufferPointer() : "");
+    if (b) b->Release(); if (e) e->Release(); return cs;
+}
+static void CleanDof(ID3D11DeviceContext* c, int slot) {
+    if (s_cleanBroken) return;
+    ID3D11UnorderedAccessView* uav = nullptr; c->CSGetUnorderedAccessViews(slot, 1, &uav); if (!uav) return;
+    D3D11_UNORDERED_ACCESS_VIEW_DESC ud; uav->GetDesc(&ud);
+    ID3D11Resource* res = nullptr; uav->GetResource(&res); ID3D11Texture2D* tex = nullptr;
+    if (ud.ViewDimension != D3D11_UAV_DIMENSION_TEXTURE2D || !res || FAILED(res->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&tex))) { if (res) res->Release(); uav->Release(); return; }
+    ID3D11Device* dev = nullptr; c->GetDevice(&dev);
+    if (!s_cleanCS) { s_cleanCS = CompileCS(dev, kCleanHlsl, "clean-up"); if (!s_cleanCS) s_cleanBroken = true; else Log("Depth of field fix: ready"); }
+#ifdef SOR_DEV
+    if (cfg.fixDofGreen >= 2 && !s_poisonCS) s_poisonCS = CompileCS(dev, kPoisonHlsl, "test");
+#endif
+    D3D11_TEXTURE2D_DESC td; tex->GetDesc(&td); UINT mip = ud.Texture2D.MipSlice;
+    UINT w = td.Width >> mip, h = td.Height >> mip; if (!w) w = 1; if (!h) h = 1;
+    if (s_cleanCS && (!s_dofCopy || s_dofCopyDesc.Width != w || s_dofCopyDesc.Height != h || s_dofCopyDesc.Format != td.Format)) {
+        if (s_dofCopy) { s_dofCopy->Release(); s_dofCopy = nullptr; }
+        D3D11_TEXTURE2D_DESC cd = {}; cd.Width = w; cd.Height = h; cd.MipLevels = 1; cd.ArraySize = 1; cd.Format = td.Format; cd.SampleDesc.Count = 1;
+        cd.Usage = D3D11_USAGE_DEFAULT; cd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(dev->CreateTexture2D(&cd, nullptr, &s_dofCopy))) { s_dofCopy = nullptr; s_cleanBroken = true; Log("Depth of field fix: no copy of format %d", (int)td.Format); }
+        else s_dofCopyDesc = cd;
+    }
+    ID3D11ShaderResourceView* srv = nullptr;
+    if (s_dofCopy && !s_cleanBroken) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC sd = {}; sd.Format = ud.Format; sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sd.Texture2D.MipLevels = 1;
+        if (FAILED(dev->CreateShaderResourceView(s_dofCopy, &sd, &srv))) { srv = nullptr; s_cleanBroken = true; Log("Depth of field fix: no view of format %d", (int)ud.Format); }
+    }
+    if (srv) {
+        // the game's compute state, put back afterwards
+        ID3D11ComputeShader* gcs = nullptr; ID3D11ClassInstance* gci[8]; UINT gn = 8; c->CSGetShader(&gcs, gci, &gn);
+        ID3D11ShaderResourceView* gsrv = nullptr; c->CSGetShaderResources(0, 1, &gsrv);
+        ID3D11UnorderedAccessView* gu0 = nullptr; c->CSGetUnorderedAccessViews(0, 1, &gu0);
+        UINT keep = (UINT)-1;
+        ID3D11ShaderResourceView* none = nullptr; ID3D11UnorderedAccessView* noneU = nullptr;
+        if (slot != 0) c->CSSetUnorderedAccessViews(slot, 1, &noneU, &keep);
+#ifdef SOR_DEV
+        if (cfg.fixDofGreen >= 2 && s_poisonCS) { o_CSSetShader(c, s_poisonCS, nullptr, 0); c->CSSetUnorderedAccessViews(0, 1, &uav, &keep); o_Dispatch(c, 6, 6, 1); }
+        if (cfg.fixDofGreen == 3) goto restore;     // the poison only: shows what the fix prevents
+#endif
+        c->CopySubresourceRegion(s_dofCopy, 0, 0, 0, 0, tex, D3D11CalcSubresource(mip, 0, td.MipLevels), nullptr);
+        o_CSSetShader(c, s_cleanCS, nullptr, 0);
+        c->CSSetShaderResources(0, 1, &srv); c->CSSetUnorderedAccessViews(0, 1, &uav, &keep);
+        o_Dispatch(c, (w + 7) / 8, (h + 7) / 8, 1);
+        InterlockedIncrement(&s_dofCleaned);
+#ifdef SOR_DEV
+    restore:
+#endif
+        c->CSSetShaderResources(0, 1, &none); c->CSSetUnorderedAccessViews(0, 1, &noneU, &keep);
+        o_CSSetShader(c, gcs, gn ? gci : nullptr, gn); c->CSSetShaderResources(0, 1, &gsrv); c->CSSetUnorderedAccessViews(0, 1, &gu0, &keep);
+        if (slot != 0) c->CSSetUnorderedAccessViews(slot, 1, &uav, &keep);
+        if (gcs) gcs->Release(); for (UINT i = 0; i < gn; i++) if (gci[i]) gci[i]->Release(); if (gsrv) gsrv->Release(); if (gu0) gu0->Release();
+        srv->Release();
+    }
+    dev->Release(); tex->Release(); res->Release(); uav->Release();
+}
+static void STDMETHODCALLTYPE Hook_Dispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z) {
+    o_Dispatch(c, x, y, z);
+    int slot = s_curDofSlot;
+    if (slot >= 0 && cfg.fixDofGreen && s_curCS) CleanDof(c, slot);
+}
+long DofCleanCount() { return s_dofCleaned; }
 static HRESULT STDMETHODCALLTYPE Hook_CreateDeferred(ID3D11Device* d, UINT f, ID3D11DeviceContext** out) {
     HRESULT h = o_CreateDeferred(d, f, out); static int n = 0; if (SUCCEEDED(h) && n++ < 8) Log("The game made a deferred context (multi-threaded rendering)"); return h;
 }
@@ -269,6 +378,8 @@ static void HookDevice(ID3D11Device* d, ID3D11DeviceContext* c) {
     Hook(VT(d, 18), (void*)Hook_CreateCS, (void**)&o_CreateCS, "CreateComputeShader");
     Hook(VT(d, 27), (void*)Hook_CreateDeferred, (void**)&o_CreateDeferred, "CreateDeferredContext");
     Hook(VT(c, 9), (void*)Hook_PSSetShader, (void**)&o_PSSetShader, "PSSetShader");
+    Hook(VT(c, 69), (void*)Hook_CSSetShader, (void**)&o_CSSetShader, "CSSetShader");
+    Hook(VT(c, 41), (void*)Hook_Dispatch, (void**)&o_Dispatch, "Dispatch");
     Hook(VT(c, 12), (void*)Hook_DrawIndexed, (void**)&o_DrawIndexed, "DrawIndexed");
     Hook(VT(c, 13), (void*)Hook_Draw, (void**)&o_Draw, "Draw");
     Hook(VT(c, 20), (void*)Hook_DrawIdxInst, (void**)&o_DrawIdxInst, "DrawIndexedInstanced");
@@ -309,10 +420,29 @@ static void Limit() {
     }
     next.QuadPart += period;
 }
+// Frame times, recorded on request (the stutter measurement: "ftime start" / "ftime stop" in developer builds, and the
+// frame time graph in the menu): every frame's time until the buffer is full.
+static float s_ft[65536]; static volatile LONG s_ftN = 0, s_ftOn = 0;
+void FrameTimesStart() { InterlockedExchange(&s_ftN, 0); InterlockedExchange(&s_ftOn, 1); }
+static int CmpF(const void* a, const void* b) { float x = *(const float*)a, y = *(const float*)b; return x < y ? -1 : x > y; }
+// Stops recording and writes a summary to the log: median, the slow end, and how many frames took far longer than usual.
+void FrameTimesStop(const char* label) {
+    InterlockedExchange(&s_ftOn, 0); int n = s_ftN; if (n < 10) { Log("Frame times (%s): too few frames (%d)", label, n); return; }
+    static float t[65536]; memcpy(t, s_ft, n * sizeof(float)); double sum = 0; for (int i = 0; i < n; i++) sum += t[i];
+    int spikes2 = 0, s33 = 0, s50 = 0, s100 = 0; qsort(t, n, sizeof(float), CmpF); float med = t[n / 2];
+    for (int i = 0; i < n; i++) { float v = s_ft[i]; if (v > med * 2.5f && v > 8.0f) spikes2++; if (v > 33.4f) s33++; if (v > 50) s50++; if (v > 100) s100++; }
+    Log("Frame times (%s): %d frames in %.1f s, average %.1f fps; median %.2f ms, 99%% %.2f ms, 99.9%% %.2f ms, worst %.1f ms; "
+        "hitches (2.5x the median) %d, over 33 ms %d, over 50 ms %d, over 100 ms %d",
+        label, n, sum / 1000.0, n * 1000.0 / sum, med, t[(int)(n * 0.99)], t[(int)(n * 0.999)], t[n - 1], spikes2, s33, s50, s100);
+    char line[512]; int k = 0;                 // the worst frames, in the order they happened
+    for (int i = 0; i < n && k < (int)sizeof line - 24; i++) if (s_ft[i] > med * 2.5f && s_ft[i] > 8.0f) k += snprintf(line + k, sizeof line - k, " %.0f@%d", s_ft[i], i);
+    if (k) Log("Frame times (%s): hitches (ms@frame):%s", label, line);
+}
 static void Measure() {
     static LARGE_INTEGER freq, last; if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
     LARGE_INTEGER now; QueryPerformanceCounter(&now);
-    if (last.QuadPart) { float ms = (float)((now.QuadPart - last.QuadPart) * 1000.0 / freq.QuadPart); g_frameMs = g_frameMs ? g_frameMs * 0.9f + ms * 0.1f : ms; g_fps = g_frameMs > 0 ? 1000.0f / g_frameMs : 0; }
+    if (last.QuadPart) { float ms = (float)((now.QuadPart - last.QuadPart) * 1000.0 / freq.QuadPart); g_frameMs = g_frameMs ? g_frameMs * 0.9f + ms * 0.1f : ms; g_fps = g_frameMs > 0 ? 1000.0f / g_frameMs : 0;
+        if (s_ftOn) { LONG i = s_ftN; if (i < 65536) { s_ft[i] = ms; s_ftN = i + 1; } } }
     last = now;
 }
 

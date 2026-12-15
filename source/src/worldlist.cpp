@@ -3,13 +3,14 @@
 // Join button for each. This is the mod's own small message on UDP port 59011, next to the game's own game search
 // (which joins the first game it finds and cannot list them).
 //
-// Message: "SORGAME1|<host name>|<players>|<in the world 0/1>|<mod version>" (plain text, at most 200 bytes).
+// Message: "SORGAME2|<host name>|<players>|<in the world 0/1>|<mod version>|<link port>|<invite code, if the game needs
+// one>" (plain text, at most 200 bytes). Joining goes through the link (link.cpp) to that port.
 #include "common.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
 
 static const u_short kPort = 59011;
-struct WorldEntry { char ip[48]; char name[64]; int players; bool inWorld; char version[16]; DWORD seen; };
+struct WorldEntry { char ip[48]; char name[64]; int players; bool inWorld; char version[16]; int port; char code[16]; DWORD seen; };
 static WorldEntry s_list[32]; static int s_n = 0;
 static CRITICAL_SECTION s_cs; static bool s_started = false;
 static SOCKET s_send = INVALID_SOCKET;
@@ -25,9 +26,10 @@ static DWORD WINAPI Listen(void*) {
         sockaddr_in from; int fl = sizeof from;
         int n = recvfrom(s, buf, sizeof buf - 1, 0, (sockaddr*)&from, &fl);
         if (n <= 0) { Sleep(200); continue; }
-        buf[n] = 0; if (strncmp(buf, "SORGAME1|", 9)) continue;
-        WorldEntry e = {}; char* f[5] = {}; int k = 0; for (char* p = buf; p && k < 5; k++) { f[k] = p; p = strchr(p, '|'); if (p) *p++ = 0; }
-        if (k < 5) continue;
+        buf[n] = 0; if (strncmp(buf, "SORGAME2|", 9)) continue;
+        WorldEntry e = {}; char* f[7] = {}; int k = 0; for (char* p = buf; p && k < 7; k++) { f[k] = p; p = strchr(p, '|'); if (p) *p++ = 0; }
+        if (k < 6) continue;
+        e.port = atoi(f[5]); if (k > 6 && f[6]) strncpy(e.code, f[6], sizeof e.code - 1);
         inet_ntop(AF_INET, &from.sin_addr, e.ip, sizeof e.ip);
         strncpy(e.name, f[1], sizeof e.name - 1); e.players = atoi(f[2]); e.inWorld = atoi(f[3]) != 0; strncpy(e.version, f[4], sizeof e.version - 1);
         e.seen = GetTickCount();
@@ -40,13 +42,13 @@ static DWORD WINAPI Listen(void*) {
         if (fresh) Log("Game list: found \"%s\" at %s (%d player(s))", e.name, e.ip, e.players);
     }
 }
-static volatile LONG s_hosting = 0, s_players = 0, s_inWorld = 0;
+static volatile LONG s_hosting = 0, s_players = 0, s_inWorld = 0, s_port = 0; static char s_code[16];
 static DWORD WINAPI Announce(void*) {
     for (;; Sleep(2000)) {
         if (!s_hosting || s_send == INVALID_SOCKET) continue;
         char name[64] = "Sunset Overdrive"; DWORD nl = sizeof name; GetComputerNameA(name, &nl);
         for (char* p = name; *p; p++) if (*p == '|') *p = ' ';
-        char msg[200]; int n = snprintf(msg, sizeof msg, "SORGAME1|%s|%d|%d|%s", name, (int)s_players, s_inWorld ? 1 : 0, SOR_VERSION);
+        char msg[200]; int n = snprintf(msg, sizeof msg, "SORGAME2|%s|%d|%d|%s|%d|%s", name, (int)s_players, s_inWorld ? 1 : 0, SOR_VERSION, (int)s_port, s_code);
         sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_port = htons(kPort);
         a.sin_addr.s_addr = INADDR_BROADCAST; sendto(s_send, msg, n, 0, (sockaddr*)&a, sizeof a);
         // each network card's own broadcast address too (VPN adapters do not always pass 255.255.255.255)
@@ -73,8 +75,9 @@ static void Start() {
 void WorldListStart() { Start(); }
 
 // Called every game tick with what the Announce thread says while this copy hosts.
-void WorldListTick(bool hosting, int players, bool inWorld) {
-    Start(); InterlockedExchange(&s_hosting, hosting); InterlockedExchange(&s_players, players); InterlockedExchange(&s_inWorld, inWorld);
+void WorldListTick(bool hosting, int players, bool inWorld, int port, const char* code) {
+    Start(); InterlockedExchange(&s_hosting, hosting && port > 0); InterlockedExchange(&s_players, players); InterlockedExchange(&s_inWorld, inWorld); InterlockedExchange(&s_port, port);
+    snprintf(s_code, sizeof s_code, "%s", code ? code : "");
 }
 // The games heard in the last six seconds (this PC's own game included, marked by its address).
 int WorldListGet(WorldListItem* out, int max) {
@@ -83,7 +86,8 @@ int WorldListGet(WorldListItem* out, int max) {
     EnterCriticalSection(&s_cs);
     for (int i = 0; i < s_n && k < max; i++) if (now - s_list[i].seen < 6000) {
         strncpy(out[k].ip, s_list[i].ip, sizeof out[k].ip); strncpy(out[k].name, s_list[i].name, sizeof out[k].name);
-        out[k].players = s_list[i].players; out[k].inWorld = s_list[i].inWorld; strncpy(out[k].version, s_list[i].version, sizeof out[k].version); k++;
+        out[k].players = s_list[i].players; out[k].inWorld = s_list[i].inWorld; strncpy(out[k].version, s_list[i].version, sizeof out[k].version);
+        out[k].port = s_list[i].port; snprintf(out[k].code, sizeof out[k].code, "%s", s_list[i].code); out[k].peer[0] = 0; out[k].lan = true; k++;
     }
     LeaveCriticalSection(&s_cs);
     return k;

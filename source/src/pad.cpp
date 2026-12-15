@@ -136,6 +136,17 @@ static void VirtualJoystickJob() {
     Log("dev: virtual controller %s %s", ids[r - 1].name, idx >= 0 ? "plugged in" : SDL_GetError());
 }
 #endif
+// Split screen: each player's copy reads one controller. Controllers count in the order they were plugged in (Steam's
+// virtual controllers only when there is no real one). -1 every controller, -2 none, else the slot of the n-th.
+extern int g_padOnly;
+static int OnlySlot() {
+    if (g_padOnly == -1) return -1; if (g_padOnly < 0) return -3;
+    int order[kMax], n = 0; bool real = RealPadPresent();
+    for (int i = 0; i < kMax; i++) if (s_slot[i].js && (!s_slot[i].steamVirtual || !real)) order[n++] = i;
+    for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++) if (s_slot[order[b]].connectedAt < s_slot[order[a]].connectedAt) { int t = order[a]; order[a] = order[b]; order[b] = t; }
+    return g_padOnly < n ? order[g_padOnly] : -3;
+}
+int PadCount() { int n = 0; bool real = RealPadPresent(); for (int i = 0; i < kMax; i++) if (s_slot[i].js && (!s_slot[i].steamVirtual || !real)) n++; return n; }
 static DWORD WINAPI PadThread(void*) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
@@ -159,8 +170,9 @@ static DWORD WINAPI PadThread(void*) {
             else if (e.type == SDL_JOYDEVICEREMOVED) Close(e.jdevice.which);
         }
         DWORD now = GetTickCount(); XPad all; memset(&all, 0, sizeof all); bool any = false;
+        int only = OnlySlot();
         for (int i = 0; i < kMax; i++) {
-            Slot& s = s_slot[i]; if (!s.js) continue;
+            Slot& s = s_slot[i]; if (!s.js || (only != -1 && i != only)) continue;
             XPad p; Read(s, p); any = true;
             if (memcmp(&p, &s.pad, sizeof p)) {
                 if (Active(s.pad, p)) { InputSawPad(); if (s_last != i && (!s.steamVirtual || !RealPadPresent())) { if (s_last >= 0 && s_slot[s_last].js) RumbleOff(s_slot[s_last]); s_last = i; s.vibSent = s_vibSeq - 1; }
@@ -231,7 +243,8 @@ static DWORD WINAPI GameGetState(DWORD i, XState* s) {
     if (FromMod(__builtin_return_address(0))) return o_Get ? o_Get(i, s) : ERROR_DEVICE_NOT_CONNECTED;   // the controller library itself (old Windows without xinput1_4)
     if (i < 4) InterlockedIncrement(&s_gameCalls[i]);
     if (!Sdl()) {
-        e = o_Get ? o_Get(i, s) : ERROR_DEVICE_NOT_CONNECTED;
+        DWORD pi = i; if (g_padOnly != -1) { if (i != 0 || g_padOnly < 0 || g_padOnly > 3) pi = 99; else pi = (DWORD)g_padOnly; }   // split screen: this player's controller only
+        e = pi < 4 && o_Get ? o_Get(pi, s) : ERROR_DEVICE_NOT_CONNECTED;
         if (e == ERROR_SUCCESS && s && i == 0) { static XPad prev; if (Active(prev, s->pad)) InputSawPad(); prev = s->pad; }
     } else { e = ERROR_DEVICE_NOT_CONNECTED; if (i == 0 && s) { EnterCriticalSection(&s_cs); if (s_any) { s->packet = s_mergedPacket; s->pad = s_merged; e = ERROR_SUCCESS; } LeaveCriticalSection(&s_cs); } }
     if (VirtualPad(i, s, e)) e = ERROR_SUCCESS;
