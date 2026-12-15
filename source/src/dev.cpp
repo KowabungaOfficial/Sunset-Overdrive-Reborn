@@ -156,6 +156,8 @@ static void Run(char* line) {
     else if (IEquals(cmd, "menu")) { OverlayToggle(); Sleep(300); }
     else if (IEquals(cmd, "page") && a1) OverlaySetPage(atoi(a1));
     else if (IEquals(cmd, "stacks")) DumpStacks();
+    else if (IEquals(cmd, "vklost")) { extern void DevFakeDeviceLost(); DevFakeDeviceLost(); }
+    else if (IEquals(cmd, "iotrace") && a1) { extern void IoTrace(bool); IoTrace(IEquals(a1, "on")); }
     else if (IEquals(cmd, "hwbp") && a1) Hwbp(a1, a2, a3);
     else if (IEquals(cmd, "peek") && a1) {     // peek <rva or address> [qwords]: log memory, with module offsets for pointers
         uintptr_t a = strtoull(a1, nullptr, 16); if (a < 0x10000000) a += (uintptr_t)g_exe; int n = a2 ? atoi(a2) : 4;
@@ -223,7 +225,8 @@ static void Run(char* line) {
         else { int n = a1 ? atoi(a1) : 2; bool ok = SplitStart(n < 2 ? 2 : n > 8 ? 8 : n, a2 ? atoi(a2) : 0, a3 && atoi(a3)); Log("dev: split screen start -> %s", ok ? "started" : "failed"); }
         Sleep(300); Log("dev: split screen copies running: %d", SplitRunning()); }
     else if (IEquals(cmd, "mem")) { MEMORYSTATUSEX m = { sizeof m }; GlobalMemoryStatusEx(&m); PROCESS_MEMORY_COUNTERS pc = { sizeof pc }; GetProcessMemoryInfo(GetCurrentProcess(), &pc, sizeof pc);
-        Log("dev: memory: %llu MB of %llu MB free (%lu%% used), page file %llu MB free; this copy %llu MB", m.ullAvailPhys >> 20, m.ullTotalPhys >> 20, m.dwMemoryLoad, m.ullAvailPageFile >> 20, (unsigned long long)(pc.WorkingSetSize >> 20)); }
+        PROCESS_MEMORY_COUNTERS_EX px = { sizeof px }; GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&px, sizeof px);
+        Log("dev: memory: %llu MB of %llu MB free (%lu%% used), commit %llu MB free of %llu MB; this copy %llu MB in RAM, %llu MB committed", m.ullAvailPhys >> 20, m.ullTotalPhys >> 20, m.dwMemoryLoad, m.ullAvailPageFile >> 20, m.ullTotalPageFile >> 20, (unsigned long long)(pc.WorkingSetSize >> 20), (unsigned long long)(px.PrivateUsage >> 20)); }
     else if (IEquals(cmd, "collect")) { extern void CollectDev(const char*, const char*); CollectDev(a1, a2); Sleep(300); }
     else if (IEquals(cmd, "riot")) { extern void ChaosDev(const char*, const char*, const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1 ? a1 : "info", a2 ? a2 : ""); ChaosDev(w, nullptr, nullptr); Sleep(300); }
     else if (IEquals(cmd, "chaos")) { extern void ChaosDev(const char*, const char*, const char*); ChaosDev(a1, a2, a3); Sleep(300); }

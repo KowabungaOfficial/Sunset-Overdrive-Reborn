@@ -271,6 +271,7 @@ static bool StartSeats() {
         extern const char* OnlineCode(); wchar_t wcode[16] = L""; MultiByteToWideChar(CP_UTF8, 0, OnlineCode(), -1, wcode, 16);
         wchar_t dev[420] = L"", name[80] = L"", hk[410];
         if (seats[p].kind == 1) { wcscpy(dev, L" -sor_seatkbm"); s_kbmElsewhere = true; }
+        if (cfg.splitRenderer == 1) wcscat(dev, L" -sor_dx11");
         else { ToHex(seats[p].key, hk, 410); _snwprintf(dev, 420, L" -sor_padkey %ls", hk); }
         ToHex(SplitNameOf(p), name, 80);
         wchar_t cmd[1400];

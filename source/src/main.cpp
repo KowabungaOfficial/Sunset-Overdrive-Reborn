@@ -32,7 +32,7 @@ static const Field kFields[] = {
     I("Display", "WindowMode", windowMode, 0, 2), I("Display", "Width", resWidth, 0, 16384), I("Display", "Height", resHeight, 0, 16384),
     I("Display", "RenderScale", renderScale, 25, 200), I("Display", "Monitor", monitor, 0, 16), I("Display", "FrameRateCap", fpsCap, 0, 500),
     I("Display", "ShowFrameRate", showFps, 0, 2), I("Display", "KeepCursorInWindow", clipCursor, 0, 1),
-    I("Display", "FieldOfView", fov, -10, 120), I("Display", "Vulkan", vulkan, 0, 1), I("General", "FixKeybinds", fixKeybinds, 0, 1), I("Display", "UltrawideFix", ultrawide, 0, 1), I("Display", "HudAtEdges", hudEdges, 0, 1), I("Graphics", "TaaSharpening", taaSharpen, 0, 100), I("Graphics", "HudCracks", hudCracks, 0, 1),
+    I("Display", "FieldOfView", fov, -10, 120), I("Display", "Vulkan", vulkan, 0, 1), I("SplitScreen", "OthersRenderer", splitRenderer, 0, 1), I("General", "FixKeybinds", fixKeybinds, 0, 1), I("Display", "UltrawideFix", ultrawide, 0, 1), I("Display", "HudAtEdges", hudEdges, 0, 1), I("Graphics", "TaaSharpening", taaSharpen, 0, 100), I("Graphics", "HudCracks", hudCracks, 0, 1),
     I("General", "FixSaveList", fixSaveList, 0, 1), I("Graphics", "FixDepthOfFieldGreen", fixDofGreen, 0, 3),
     I("Graphics", "Vignette", vignette, 0, 1), I("Graphics", "LensDirt", lensDirt, 0, 1), I("Graphics", "LensFlare", lensFlare, 0, 1),
     I("Graphics", "ColorGrading", colorGrading, 0, 1), I("Graphics", "EnemyOutlines", outlines, 0, 1), I("Graphics", "FilmGrain", filmGrain, 0, 1),
@@ -145,7 +145,10 @@ static void PrepareCommandLine() {
     Log("Launch options added by the mod: %s%s%s", *add ? add : "(none)", s_overridden ? "  [this run's own mod options]" : "", pw ? "" : "  [C runtime not found: only GetCommandLine carries them]");
 }
 
-void RestartGame() {
+bool SettingsOverridden() { return s_overridden; }
+void RestartGameWith(const wchar_t* extra);
+void RestartGame() { RestartGameWith(L""); }
+void RestartGameWith(const wchar_t* extra) {
     SaveSettings();
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
     // the original command line, without what the mod added (the new process adds it again from the settings)
@@ -153,7 +156,8 @@ void RestartGame() {
     wchar_t base[4096]; wcsncpy(base, orig, 4095); base[4095] = 0;
     for (wchar_t* w; (w = wcsstr(base, L" -sor_wait ")) != nullptr;) {   // from an earlier restart: only this process is waited for
         wchar_t* e = w + 11; while (*e && *e != L' ') e++; memmove(w, e, (wcslen(e) + 1) * sizeof(wchar_t)); }
-    wchar_t cmd[4096]; _snwprintf(cmd, 4096, L"%ls -sor_wait %lu", base, GetCurrentProcessId());
+    for (wchar_t* w; *extra && (w = wcsstr(base, extra)) != nullptr;) memmove(w, w + wcslen(extra), (wcslen(w + wcslen(extra)) + 1) * sizeof(wchar_t));   // added once only
+    wchar_t cmd[4096]; _snwprintf(cmd, 4096, L"%ls%ls -sor_wait %lu", base, extra, GetCurrentProcessId());
     STARTUPINFOW si = { sizeof si }; PROCESS_INFORMATION pi = {};
     wchar_t dir[MAX_PATH]; wcscpy(dir, exe); if (wchar_t* s = wcsrchr(dir, L'\\')) *s = 0;
     if (CreateProcessW(exe, cmd, nullptr, nullptr, FALSE, 0, nullptr, dir, &si, &pi)) {
@@ -269,6 +273,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD why, LPVOID) {
     extern void InstallLink(); InstallLink();
     { extern void InstallSplit(); InstallSplit(); extern void InstallNames(); InstallNames(); }
     extern void InstallSaves(); InstallSaves();
+    extern void InstallIo(); InstallIo();
     InstallMovies();
     InstallPads();
     HooksEnable();

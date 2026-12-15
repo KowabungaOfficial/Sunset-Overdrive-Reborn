@@ -575,7 +575,10 @@ static void ReleaseTargets() {
     if (s_rtv) { s_rtv->Release(); s_rtv = nullptr; }
     if (s_copySRV) { s_copySRV->Release(); s_copySRV = nullptr; } if (s_copy) { s_copy->Release(); s_copy = nullptr; }
 }
+static volatile ULONGLONG s_lastPresentAt = 0;    // when the game last showed a frame (the Vulkan watch below)
+static volatile LONG s_fakeFreeze = 0;            // dev test: frames stop counting, as if the game froze
 static void OnPresent(IDXGISwapChain* sw) {
+    if (!s_fakeFreeze) s_lastPresentAt = GetTickCount64();
     if (!s_ready) {
         DXGI_SWAP_CHAIN_DESC d; if (FAILED(sw->GetDesc(&d))) return;
         ID3D11Device* dev = nullptr; if (FAILED(sw->GetDevice(__uuidof(ID3D11Device), (void**)&dev)) || !dev) return;
@@ -695,6 +698,7 @@ static void** FindImport(HMODULE mod, const char* dll, const char* fn) {
 }
 static bool PatchSlot(void** slot, void* to, void** old) { DWORD pr; if (!slot || !VirtualProtect(slot, sizeof(void*), PAGE_READWRITE, &pr)) return false; *old = *slot; *slot = to; VirtualProtect(slot, sizeof(void*), pr, &pr); return true; }
 static void MarkerPath(char* out, size_t n) { snprintf(out, n, "%s\\SunsetOverdriveReborn.vulkan-starting", ModDir()); }
+static DWORD WINAPI VulkanWatch(void*);
 static bool VulkanReady() {
     if (s_vkTried) return s_vkOn; s_vkTried = true;
     if (!cfg.vulkan) { Log("Renderer: DirectX 11"); return false; }
@@ -727,7 +731,55 @@ static bool VulkanReady() {
     a->Release(); f->Release();
     if (HANDLE m = CreateFileA(marker, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); m != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(m, "starting", 8, &w, nullptr); CloseHandle(m); }
     Log("Renderer: Vulkan through DXVK " DXVK_VERSION " on %s", s_vkGpu);
+    CloseHandle(CreateThread(nullptr, 0, VulkanWatch, nullptr, 0, nullptr));
     return s_vkOn = true;
+}
+// ------------------------------------------------------------ Vulkan: the graphics driver lost the device
+// On some drivers the GPU can hang under Vulkan (seen on an AMD Radeon RX 9070 XT with DXVK 3.2.1: the game sitting on
+// the title screen, alone or in split screen): the driver resets the GPU and DXVK reports VK_ERROR_DEVICE_LOST. DXVK
+// cannot go on after that: the game's next wait for the GPU (a Map that reads a result back) never ends and the picture
+// freezes for good. The mod watches for it (no frame for 6 seconds, and DXVK's log saying the device was lost) and
+// restarts the game with DirectX 11 at once, so a freeze costs only what was played since the last autosave. When it
+// happens again within a day, Vulkan is turned off in the settings (Display page) until the player turns it back on.
+static bool DxvkSaysLost(const char* path, const FILETIME& since) {
+    HANDLE f = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    FILETIME w; LARGE_INTEGER sz; bool lost = false;
+    if (GetFileTime(f, nullptr, nullptr, &w) && CompareFileTime(&w, &since) >= 0 && GetFileSizeEx(f, &sz)) {
+        static char buf[65537]; LONGLONG from = sz.QuadPart > 65536 ? sz.QuadPart - 65536 : 0; LARGE_INTEGER at; at.QuadPart = from;
+        DWORD got = 0; if (SetFilePointerEx(f, at, nullptr, FILE_BEGIN) && ReadFile(f, buf, 65536, &got, nullptr)) { buf[got] = 0; lost = strstr(buf, "VK_ERROR_DEVICE_LOST") != nullptr; }
+    }
+    CloseHandle(f); return lost;
+}
+void RestartGameWith(const wchar_t* extra);
+#ifdef SOR_DEV
+// Dev test of the watch: DXVK's log gets a device-lost line and frames stop counting.
+void DevFakeDeviceLost() {
+    char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dxvk\\Sunset_d3d11.log", GameDir());
+    HANDLE f = CreateFileA(p, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, 0, nullptr);
+    if (f != INVALID_HANDLE_VALUE) { const char t[] = "err:   DxvkSubmissionQueue: Command submission failed: VK_ERROR_DEVICE_LOST (test)\n"; DWORD w; WriteFile(f, t, sizeof t - 1, &w, nullptr); CloseHandle(f); }
+    InterlockedExchange(&s_fakeFreeze, 1); Log("dev: pretending the Vulkan device was lost");
+}
+#endif
+static DWORD WINAPI VulkanWatch(void*) {
+    FILETIME start; GetSystemTimeAsFileTime(&start);
+    char logp[MAX_PATH]; snprintf(logp, sizeof logp, "%s\\dxvk\\Sunset_d3d11.log", GameDir());
+    for (;;) {
+        Sleep(2000);
+        ULONGLONG last = s_lastPresentAt; if (!last || GetTickCount64() - last < 6000) continue;
+        HWND w = GameWindow(); if (w && IsIconic(w)) continue;          // minimized: no frames is normal
+        if (!DxvkSaysLost(logp, start)) continue;
+        char mk[MAX_PATH]; snprintf(mk, sizeof mk, "%s\\SunsetOverdriveReborn.vulkan-lost", ModDir());
+        WIN32_FILE_ATTRIBUTE_DATA md; FILETIME now; GetSystemTimeAsFileTime(&now);
+        bool again = GetFileAttributesExA(mk, GetFileExInfoStandard, &md) &&
+            ((((uint64_t)now.dwHighDateTime << 32) | now.dwLowDateTime) - (((uint64_t)md.ftLastWriteTime.dwHighDateTime << 32) | md.ftLastWriteTime.dwLowDateTime)) < 864000000000ull;
+        if (again) { DeleteFileA(mk); cfg.vulkan = 0; SaveOneSetting("Display", "Vulkan", 0);
+            Log("Renderer: the graphics driver lost the Vulkan device again (VK_ERROR_DEVICE_LOST, the second time today): Vulkan is now off (Display page), and the game restarts with DirectX 11"); }
+        else { if (HANDLE m = CreateFileA(mk, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); m != INVALID_HANDLE_VALUE) { DWORD wr; WriteFile(m, "lost", 4, &wr, nullptr); CloseHandle(m); }
+            Log("Renderer: the graphics driver lost the Vulkan device (VK_ERROR_DEVICE_LOST in DXVK's log, no frame for %llu s): the game froze there, so it restarts with DirectX 11 (Vulkan stays on for the next start)", (unsigned long long)((GetTickCount64() - last) / 1000)); }
+        RestartGameWith(L" -sor_dx11");
+        return 0;
+    }
 }
 void VulkanFirstFrame() { if (s_vkOn) { char m[MAX_PATH]; MarkerPath(m, sizeof m); DeleteFileA(m); } }
 bool IsDxvkObject(void* com) { void** vt = *(void***)com; return InDxvk((uintptr_t)vt[0]) || InDxvk((uintptr_t)vt[1]) || InDxvk((uintptr_t)vt[2]) || InDxvk((uintptr_t)vt[10]); }
@@ -772,7 +824,7 @@ static HRESULT WINAPI Vk_CD(IDXGIAdapter* a, D3D_DRIVER_TYPE t, HMODULE s, UINT 
     return h;
 }
 static void PointGameAtDxvk() {
-    if (!cfg.vulkan) return;
+    if (!cfg.vulkan) { extern bool SettingsOverridden(); Log("Renderer: DirectX 11%s", SettingsOverridden() ? " for this run (chosen on the command line, or after Vulkan stopped working)" : ""); return; }
     char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dxvk\\d3d11.dll", GameDir()); if (GetFileAttributesA(p) == INVALID_FILE_ATTRIBUTES) return;
     bool a = PatchSlot(FindImport(GetModuleHandleA(nullptr), "dxgi.dll", "CreateDXGIFactory1"), (void*)Vk_CF1, (void**)&s_iatCF1);
     bool b = PatchSlot(FindImport(GetModuleHandleA(nullptr), "d3d11.dll", "D3D11CreateDevice"), (void*)Vk_CD, (void**)&s_iatCD);

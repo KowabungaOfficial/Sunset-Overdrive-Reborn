@@ -1,7 +1,11 @@
 // Save safety.
 //
-// 1. A backup of the game's saves (%LOCALAPPDATA%\Sunset\Saves) every time the game starts, in
-//    SunsetOverdriveReborn\SaveBackups\<date and time>\, the last 10 kept.
+// 1. A backup of the game's saves (%LOCALAPPDATA%\Sunset\Saves) when the game starts and the saves changed since the
+//    last backup, in SunsetOverdriveReborn\SaveBackups\<date and time>\, the last 10 kept. A save that is only in a
+//    backup about to go is kept in OldSaves first.
+// 0. The game never deletes a save. Each time it saves, it writes a new file (a new date in its name) and deletes the
+//    one before; the Load Game menu deletes too. Every save the game deletes, or writes over, is moved (or copied) to
+//    SunsetOverdriveReborn\OldSaves\ instead, the last 500 kept there, so no save is ever lost to a bug or a mistake.
 // 2. A player who joins someone else's game is a guest in the host's world, and the game would save that world over the
 //    guest's own story. While a guest, every save the game writes, renames or deletes goes to
 //    SunsetOverdriveReborn\GuestSaves\ instead, so the guest's own progress is never touched.
@@ -30,6 +34,43 @@ static void MakeDirs(const wchar_t* path) {     // every folder in path up to it
 // A path inside the save folder -> the same path inside GuestSaves (false when it is not a save path).
 // The game names a save file two ways: a plain path (writing) and one with the long path prefix \\?\ (deleting an old
 // autosave, through 0x1e4f1b0), sometimes with forward slashes. Both are matched, so neither reaches the real file.
+static bool GuestPath(const wchar_t* in, wchar_t* out);
+// ------------------------------------------------------------ OldSaves: the game never deletes a save
+static wchar_t s_old[MAX_PATH];     // OldSaves in the mod folder (Player N\ below it for a split screen player's copy)
+static bool IsSaveName(const wchar_t* n);
+static bool IsPrefs(const wchar_t* n) { wchar_t l[MAX_PATH]; size_t i = 0; for (; n[i] && i < MAX_PATH - 1; i++) l[i] = towlower(n[i]); l[i] = 0; return wcsstr(l, L"userprefs") != nullptr; }
+// The part of a save path below the save folder ("1638\Sunset_....save"), for a real save file (not the settings).
+static const wchar_t* SaveRel(const wchar_t* in) {
+    if (!in || !s_rootLen) return nullptr;
+    if (in[0] == L'\\' && in[1] == L'\\' && (in[2] == L'?' || in[2] == L'.') && in[3] == L'\\') in += 4;
+    size_t n = wcslen(in); if (n <= s_rootLen || n >= MAX_PATH) return nullptr;
+    for (size_t i = 0; i < s_rootLen; i++) { wchar_t a = in[i] == L'/' ? L'\\' : in[i]; if (towlower(a) != towlower(s_root[i])) return nullptr; }
+    const wchar_t* rel = in + s_rootLen;
+    const wchar_t* base = rel; for (const wchar_t* c = rel; *c; c++) if (*c == L'\\' || *c == L'/') base = c + 1;
+    if (!IsSaveName(base) || IsPrefs(base)) return nullptr;
+    return rel;
+}
+static void PruneOld();
+typedef BOOL (WINAPI *MoveFileExW_t)(LPCWSTR, LPCWSTR, DWORD); static MoveFileExW_t o_MoveFileExW;
+static SRWLOCK s_oldLock = SRWLOCK_INIT;
+// Moves (or copies) a save into OldSaves, under the same sub-folder; a name already there gets " (2)", " (3)"...
+static bool KeepOld(const wchar_t* path, const wchar_t* rel, bool move) {
+    if (!*s_old || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return false;
+    wchar_t dst[MAX_PATH]; _snwprintf(dst, MAX_PATH, L"%ls%ls", s_old, rel); dst[MAX_PATH - 1] = 0;
+    for (wchar_t* c = dst; *c; c++) if (*c == L'/') *c = L'\\';
+    AcquireSRWLockExclusive(&s_oldLock);
+    MakeDirs(dst);
+    if (GetFileAttributesW(dst) != INVALID_FILE_ATTRIBUTES) {
+        wchar_t stem[MAX_PATH]; wcscpy(stem, dst); wchar_t* dot = wcsrchr(stem, L'.'); if (dot) *dot = 0;
+        for (int k = 2; k < 1000; k++) { _snwprintf(dst, MAX_PATH, L"%ls (%d).save", stem, k); if (GetFileAttributesW(dst) == INVALID_FILE_ATTRIBUTES) break; }
+    }
+    BOOL ok = move ? (o_MoveFileExW ? o_MoveFileExW(path, dst, MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH) : MoveFileExW(path, dst, MOVEFILE_COPY_ALLOWED))
+                   : CopyFileW(path, dst, TRUE);
+    ReleaseSRWLockExclusive(&s_oldLock);
+    if (ok) { static int shown = 0; if (shown++ < 40) Log("Saves: %ls kept in SunsetOverdriveReborn\\OldSaves (the game %ls it)", rel, move ? L"deleted" : L"wrote over"); PruneOld(); }
+    else Log("Saves: %ls could not be kept in OldSaves (%lu)%ls", rel, GetLastError(), move ? L": it stays in the save folder" : L"");
+    return ok != 0;
+}
 static bool GuestPath(const wchar_t* in, wchar_t* out) {
     if (!in || !s_rootLen) return false;
     if (in[0] == L'\\' && in[1] == L'\\' && (in[2] == L'?' || in[2] == L'.') && in[3] == L'\\') in += 4;
@@ -52,9 +93,8 @@ void SavesSetChaos(bool on) {
 
 typedef HANDLE (WINAPI *CreateFileW_t)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 typedef BOOL (WINAPI *DeleteFileW_t)(LPCWSTR);
-typedef BOOL (WINAPI *MoveFileExW_t)(LPCWSTR, LPCWSTR, DWORD);
 typedef BOOL (WINAPI *ReplaceFileW_t)(LPCWSTR, LPCWSTR, LPCWSTR, DWORD, LPVOID, LPVOID);
-static CreateFileW_t o_CreateFileW; static DeleteFileW_t o_DeleteFileW; static MoveFileExW_t o_MoveFileExW; static ReplaceFileW_t o_ReplaceFileW;
+static CreateFileW_t o_CreateFileW; static DeleteFileW_t o_DeleteFileW; static ReplaceFileW_t o_ReplaceFileW;
 
 static HANDLE WINAPI Hook_CreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags, HANDLE tmpl) {
     wchar_t g[MAX_PATH];
@@ -66,12 +106,20 @@ static HANDLE WINAPI Hook_CreateFileW(LPCWSTR name, DWORD access, DWORD share, L
             return o_CreateFileW(g, access, share, sa, disp, flags, tmpl);
         }
     }
+    if ((disp == CREATE_ALWAYS || disp == TRUNCATE_EXISTING) && !s_isGuest && !s_chaos)
+        if (const wchar_t* rel = SaveRel(name)) KeepOld(name, rel, false);     // about to be written over
+#ifdef SOR_DEV
+    { extern void IoOpened(LPCWSTR, DWORD, HANDLE, void*); HANDLE h = o_CreateFileW(name, access, share, sa, disp, flags, tmpl); DWORD e = GetLastError(); IoOpened(name, flags, h, __builtin_return_address(0)); SetLastError(e); return h; }
+#endif
     return o_CreateFileW(name, access, share, sa, disp, flags, tmpl);
 }
 static BOOL WINAPI Hook_DeleteFileW(LPCWSTR name) {
     wchar_t g[MAX_PATH];
     if ((s_isGuest || s_chaos) && GuestPath(name, g)) { Log("Saves: the game deleted a save while you were a guest or in a Chaos Squad match: only the copy in %ls was removed (%ls)", s_isGuest ? L"GuestSaves" : L"ChaosSquadSaves", g + wcslen(s_isGuest ? s_guest : s_chaosDir)); o_DeleteFileW(g); return TRUE; }
-    if (GuestPath(name, g)) { static int shown = 0; if (shown++ < 20) Log("Saves: the game deleted %ls from the save folder", g + wcslen(s_isGuest ? s_guest : s_chaosDir)); }
+    if (const wchar_t* rel = SaveRel(name)) {
+        if (KeepOld(name, rel, true)) return TRUE;
+        if (GetFileAttributesW(name) != INVALID_FILE_ATTRIBUTES) { SetLastError(ERROR_ACCESS_DENIED); return FALSE; }   // never deleted
+    }
     return o_DeleteFileW(name);
 }
 static BOOL WINAPI Hook_MoveFileExW(LPCWSTR from, LPCWSTR to, DWORD fl) {
@@ -81,6 +129,8 @@ static BOOL WINAPI Hook_MoveFileExW(LPCWSTR from, LPCWSTR to, DWORD fl) {
         if (t) MakeDirs(t);
         return o_MoveFileExW(f, t, fl);
     }
+    if (to && (fl & MOVEFILE_REPLACE_EXISTING)) if (const wchar_t* rel = SaveRel(to)) KeepOld(to, rel, false);     // about to be replaced
+    if (!to) if (const wchar_t* rel = SaveRel(from)) { if (KeepOld(from, rel, true)) return TRUE; SetLastError(ERROR_ACCESS_DENIED); return FALSE; }   // a delete
     return o_MoveFileExW(from, to, fl);
 }
 static BOOL WINAPI Hook_ReplaceFileW(LPCWSTR repl, LPCWSTR with, LPCWSTR backup, DWORD fl, LPVOID e, LPVOID r) {
@@ -90,6 +140,7 @@ static BOOL WINAPI Hook_ReplaceFileW(LPCWSTR repl, LPCWSTR with, LPCWSTR backup,
         MakeDirs(x);
         return o_ReplaceFileW(x, y, z, fl, e, r);
     }
+    if (const wchar_t* rel = SaveRel(repl)) KeepOld(repl, rel, false);
     return o_ReplaceFileW(repl, with, backup, fl, e, r);
 }
 
@@ -182,20 +233,96 @@ static void RemoveTree(const wchar_t* dir) {    // only ever called on a backup 
     RemoveDirectoryW(dir);
 }
 static int CmpW(const void* a, const void* b) { return wcscmp((const wchar_t*)a, (const wchar_t*)b); }
+// A fingerprint of a folder's files (names, sizes and times), to tell whether the saves changed since the last backup.
+static uint64_t TreePrint(const wchar_t* dir, uint64_t h = 1469598103934665603ull) {
+    wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", dir);
+    WIN32_FIND_DATAW fd; HANDLE f = FindFirstFileW(pat, &fd); if (f == INVALID_HANDLE_VALUE) return h;
+    static wchar_t names[256][MAX_PATH / 2]; int k = 0;   // sorted, so the order Windows lists them in does not matter
+    struct E { wchar_t n[MAX_PATH / 2]; uint64_t sz, t; bool dir; }; static E es[256]; k = 0;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") || k >= 256) continue;
+        wcsncpy(es[k].n, fd.cFileName, MAX_PATH / 2 - 1); es[k].n[MAX_PATH / 2 - 1] = 0; es[k].dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        es[k].sz = ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow; es[k].t = (((uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime) / 20000000ull;   // 2 s, as FAT keeps it
+        k++;
+    } while (FindNextFileW(f, &fd));
+    FindClose(f); (void)names;
+    qsort(es, k, sizeof(E), [](const void* a, const void* b) { return _wcsicmp(((const E*)a)->n, ((const E*)b)->n); });
+    E list[256]; memcpy(list, es, sizeof(E) * k);    // es is reused by the recursion
+    for (int i = 0; i < k; i++) {
+        for (const wchar_t* c = list[i].n; *c; c++) h = (h ^ (uint64_t)towlower(*c)) * 1099511628211ull;
+        if (list[i].dir) { wchar_t sub[MAX_PATH]; _snwprintf(sub, MAX_PATH, L"%ls%ls\\", dir, list[i].n); h = TreePrint(sub, h ^ 0x9e37); }
+        else { h = (h ^ list[i].sz) * 1099511628211ull; h = (h ^ list[i].t) * 1099511628211ull; }
+    }
+    return h;
+}
+// Before an old backup goes: any save in it that is nowhere else (the save folder, the newer backups, OldSaves) is
+// copied to OldSaves.
+static int KeepUniqueSaves(const wchar_t* dir, const wchar_t* rel, const wchar_t* base, wchar_t (*keep)[32], int nKeep) {
+    wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls%ls*", dir, rel);
+    WIN32_FIND_DATAW fd; HANDLE f = FindFirstFileW(pat, &fd); if (f == INVALID_HANDLE_VALUE) return 0;
+    int n = 0;
+    do {
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+        wchar_t r[MAX_PATH]; _snwprintf(r, MAX_PATH, L"%ls%ls", rel, fd.cFileName);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { wcscat(r, L"\\"); n += KeepUniqueSaves(dir, r, base, keep, nKeep); continue; }
+        if (!IsSaveName(fd.cFileName) || IsPrefs(fd.cFileName)) continue;
+        wchar_t p[MAX_PATH]; bool found = false;
+        _snwprintf(p, MAX_PATH, L"%ls%ls", s_root, r); found = GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
+        for (int i = 0; !found && i < nKeep; i++) { _snwprintf(p, MAX_PATH, L"%ls%ls\\%ls", base, keep[i], r); found = GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES; }
+        if (!found) { _snwprintf(p, MAX_PATH, L"%ls%ls", s_old, r); found = GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES; }
+        if (!found) { wchar_t src[MAX_PATH]; _snwprintf(src, MAX_PATH, L"%ls%ls", dir, r); if (KeepOld(src, r, false)) n++; }
+    } while (FindNextFileW(f, &fd));
+    FindClose(f); return n;
+}
+// OldSaves keeps the last 500 saves (about 75 MB); older ones go, oldest first.
+static void PruneOld() {
+    static volatile LONG busy = 0; if (InterlockedExchange(&busy, 1)) return;
+    struct F { wchar_t p[MAX_PATH]; FILETIME t; }; static F fs[1200]; int k = 0;
+    wchar_t stack[16][MAX_PATH]; int sp = 0; wcscpy(stack[sp++], s_old);
+    while (sp && k < 1200) {
+        wchar_t dir[MAX_PATH]; wcscpy(dir, stack[--sp]); wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", dir);
+        WIN32_FIND_DATAW fd; HANDLE f = FindFirstFileW(pat, &fd); if (f == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (sp < 16) _snwprintf(stack[sp++], MAX_PATH, L"%ls%ls\\", dir, fd.cFileName); }
+            else if (IsSaveName(fd.cFileName) && k < 1200) { _snwprintf(fs[k].p, MAX_PATH, L"%ls%ls", dir, fd.cFileName); fs[k].t = fd.ftLastWriteTime; k++; }
+        } while (FindNextFileW(f, &fd));
+        FindClose(f);
+    }
+    if (k > 500) {
+        qsort(fs, k, sizeof(F), [](const void* a, const void* b) -> int { return (int)CompareFileTime(&((const F*)a)->t, &((const F*)b)->t); });
+        for (int i = 0; i < k - 500; i++) DeleteFileW(fs[i].p);
+        Log("Saves: OldSaves keeps the last 500 saves: %d older one(s) removed", k - 500);
+    }
+    InterlockedExchange(&busy, 0);
+}
 static DWORD WINAPI BackupThread(void*) {
     wchar_t mod[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, ModDir(), -1, mod, MAX_PATH);
     wchar_t base[MAX_PATH]; _snwprintf(base, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\SaveBackups", mod); MakeDirs(base); wcscat(base, L"\\"); MakeDirs(base);
-    SYSTEMTIME t; GetLocalTime(&t);
-    wchar_t dst[MAX_PATH]; _snwprintf(dst, MAX_PATH, L"%ls%04u-%02u-%02u_%02u-%02u-%02u\\", base, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-    int n = CopyTree(s_root, dst);
-    if (n) Log("Saves: %d file(s) backed up to SunsetOverdriveReborn\\SaveBackups\\%04u-%02u-%02u_%02u-%02u-%02u", n, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-    else { dst[wcslen(dst) - 1] = 0; RemoveDirectoryW(dst); }
-    // keep the last 10
-    static wchar_t names[64][32]; int k = 0; wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", base);
+    static wchar_t names[256][32]; int k = 0; wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", base);
     WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(pat, &fd);
-    if (h != INVALID_HANDLE_VALUE) { do { if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] == L'2' && wcslen(fd.cFileName) < 32 && k < 64) wcscpy(names[k++], fd.cFileName); } while (FindNextFileW(h, &fd)); FindClose(h); }
+    if (h != INVALID_HANDLE_VALUE) { do { if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] == L'2' && wcslen(fd.cFileName) < 32 && k < 256) wcscpy(names[k++], fd.cFileName); } while (FindNextFileW(h, &fd)); FindClose(h); }
     qsort(names, k, sizeof names[0], CmpW);
-    for (int i = 0; i + 10 < k; i++) { wchar_t p[MAX_PATH]; _snwprintf(p, MAX_PATH, L"%ls%ls", base, names[i]); RemoveTree(p); }
+    // a new backup only when the saves changed since the newest one, so starting the game again and again does not
+    // push the older backups out
+    bool same = false;
+    if (k) { wchar_t last[MAX_PATH]; _snwprintf(last, MAX_PATH, L"%ls%ls\\", base, names[k - 1]); same = TreePrint(last) == TreePrint(s_root); }
+    if (same) Log("Saves: unchanged since the last backup (SunsetOverdriveReborn\\SaveBackups\\%ls)", names[k - 1]);
+    else {
+        SYSTEMTIME t; GetLocalTime(&t);
+        wchar_t dst[MAX_PATH]; _snwprintf(dst, MAX_PATH, L"%ls%04u-%02u-%02u_%02u-%02u-%02u\\", base, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+        int n = CopyTree(s_root, dst);
+        if (n) { Log("Saves: %d file(s) backed up to SunsetOverdriveReborn\\SaveBackups\\%04u-%02u-%02u_%02u-%02u-%02u", n, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+                 if (k < 256) _snwprintf(names[k++], 32, L"%04u-%02u-%02u_%02u-%02u-%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond); }
+        else { dst[wcslen(dst) - 1] = 0; RemoveDirectoryW(dst); }
+    }
+    // keep the last 10; a save that is only in a backup about to go is kept in OldSaves first
+    for (int i = 0; i + 10 < k; i++) {
+        wchar_t p[MAX_PATH]; _snwprintf(p, MAX_PATH, L"%ls%ls\\", base, names[i]);
+        int kept = KeepUniqueSaves(p, L"", base, names + (k - 10), 10);
+        if (kept) Log("Saves: %d save(s) found only in the old backup %ls kept in OldSaves", kept, names[i]);
+        p[wcslen(p) - 1] = 0; RemoveTree(p);
+    }
     return 0;
 }
 
@@ -207,6 +334,8 @@ void InstallSaves() {
     wchar_t mod[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, ModDir(), -1, mod, MAX_PATH);
     _snwprintf(s_guest, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\GuestSaves\\", mod);
     _snwprintf(s_chaosDir, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\ChaosSquadSaves\\Copy %d\\", mod, g_instance);
+    if (split) _snwprintf(s_old, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\OldSaves\\Split screen copy %d\\", mod, g_instance);
+    else _snwprintf(s_old, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\OldSaves\\", mod);
     if (!s_rootLen) { Log("Saves: the save folder was not found"); return; }
     const char* kb = GetModuleHandleA("kernelbase.dll") ? "kernelbase.dll" : "kernel32.dll";
     HookExport(kb, "CreateFileW", (void*)Hook_CreateFileW, (void**)&o_CreateFileW);
