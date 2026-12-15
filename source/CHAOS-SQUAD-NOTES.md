@@ -497,3 +497,32 @@ The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, i
   (0x1e4da9e, 0x1e4db62, 0x1e4dc4f: 596, 256, 200, 180 MB and smaller, about 1.6 GB in blocks of 16 MB or more); the
   rest is smaller blocks and the graphics driver. On a 32 GB PC with a small page file (34 GB commit limit), eight
   copies in the world (about 45 GB committed, about 16 GB in RAM) need a larger page file.
+
+## Mod 1.11
+
+- **Story missions in a free roam game for 8** (`src/story.cpp`, `src/players.cpp`). `MissionState::StartMission`
+  (0x1244e00, `(state, name, flag)`) is hooked as before; its first argument is the mission system itself (the static
+  object at 0x39e5bd0, which `[0x41fb948]` points to). It returns at once unless the caller is the host (0x552940) or
+  the start came from the network (`+0x4d6a6`), finds the mission by the CRC of its name (0x1e422f0 with 0xedb88320) in
+  its list at `+0x20` (0x30 bytes each: the definition, whose name is at `+0x18`, then the CRC at `+8`), and starts it
+  only when its state (`[+0x58][index]`, read with 0x2c55d0; the mission's index from 0x1240f90) is 0. State 1 is
+  running and 2 done (0x12451f4 lists the done ones for the network); a save can keep a mission at 1 while the player
+  roams. `+0x4d6c0` holds the index of the save's current main mission. In the test save almost every story mission
+  was 2, a few quests 1, and the repeatable Night Defense, riot squad and DLC missions 0.
+- The guard (host of a free roam game for 8, not a Chaos Squad match, not from the network, not the crafting Night
+  Defense caller, not a `COLL_` collection) now asks `StoryMayStart`: a mission whose state is not 0 is left to the
+  game (it does nothing); with 4 link players or fewer it starts and is tracked; with more, the call is dropped and the
+  host's picker opens (`overlay.cpp` draws it; `pad.cpp` sends every controller's presses to it, and the overlay's
+  window hook the keys). START: the link (`src/link.cpp`) holds joins at 4 (`s_cap`, a new refusal reason), sends
+  `tKick` with a note to each player not picked and drops them 3 s later; the mission is started past the guard on the
+  game thread once the link and the game's session (`+0x5a88`) have 4 players or fewer (15 s at most), with the
+  name pointer the mission list keeps. Every 2 s the tracked missions are read: done (2) or back to 0 (given up) ends
+  the hold, a mission not seen running within 10 s is dropped.
+- **A player sent back** gets `tKick`, shows the note and leaves the game (`OnlineLeave`: back to the title screen,
+  their own session; the link stops 1.5 s later). A split screen copy reaches the host's game directly on the PC (the
+  game's LAN search answers with the PC's address), not through the link, so the first test's copy joined the host's
+  world again at once from its stale state. Now a copy that was sent back waits until the link takes it again (asking
+  every 15 s while it is turned away) and then joins from the title screen.
+- Developer commands: `missiontest list` (every mission with its state), `missiontest <part of a name>` (start it on the
+  game thread as the host's game would), `missiontest reset <name>` (state back to 0), `storypad <hex>` (the picker as
+  a controller: 1 up, 2 down, 1000 A, 10 START, 2000 B).

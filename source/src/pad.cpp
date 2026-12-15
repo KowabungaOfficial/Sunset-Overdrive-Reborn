@@ -145,6 +145,7 @@ static void VirtualJoystickJob() {
 // virtual controllers only when there is no real one). -1 every controller, -2 none, else the slot of the n-th.
 extern int g_padOnly; extern char g_padKey[200];
 bool SplitJoinOpen(); void SplitJoinPad(const char* key, const char* name, int kind, WORD pressed);
+bool StoryPickOpen(); void StoryPickPad(WORD pressed);
 static int OnlySlot() {
     if (*g_padKey) { for (int i = 0; i < kMax; i++) if (s_slot[i].js && !strcmp(s_slot[i].key, g_padKey)) return i; return -3; }   // this player's controller
     if (g_padOnly == -1) return -1; if (g_padOnly < 0) return -3;
@@ -178,9 +179,11 @@ static DWORD WINAPI PadThread(void*) {
         }
         DWORD now = GetTickCount(); XPad all; memset(&all, 0, sizeof all); bool any = false;
         int only = OnlySlot();
-        bool joining = SplitJoinOpen();
+        bool joining = SplitJoinOpen(), picking = !joining && StoryPickOpen();
         for (int i = 0; i < kMax; i++) {
             Slot& s = s_slot[i]; if (!s.js) continue;
+            if (picking) { XPad p; Read(s, p); WORD pressed = p.b & ~s.pad.b; s.pad = p;      // the story mission picker: every controller, to it only
+                if (pressed && (!s.steamVirtual || !RealPadPresent())) StoryPickPad(pressed); any = true; continue; }
             if (joining) { XPad p; Read(s, p); WORD pressed = p.b & ~s.pad.b; s.pad = p;          // split screen's join screen: every controller, to it only
                 if (pressed && (!s.steamVirtual || !RealPadPresent())) SplitJoinPad(s.key, s.name, s.kind, pressed); any = true; continue; }   // still connected, nothing pressed
             if (only != -1 && i != only) continue;

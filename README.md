@@ -4,6 +4,15 @@ Sunset Overdrive on PC, fixed up. The PCGamingWiki issues are fixed, and you get
 slider up to 120, an ultrawide fix, post-processing switches the game never had, a frame rate cap of your choice,
 support for almost every controller, and a modern in-game menu that works with mouse, keyboard or controller.
 
+**New in 1.11: story missions in a free roam game for 8.** In a **Free Roam** game the host can now start story
+missions and quests. With 4 players or fewer nothing changes: the mission starts as in story co-op. With 5 to 8, the
+host gets a **Story Mission** screen with everyone's names: tick the 3 who come along (the first 3 to join are ticked)
+and press START or ENTER, or B or ESC to keep roaming. The others go back to the title screen with a note saying why
+(their own games are untouched), and the mission starts by itself a few seconds later, once they have left. While a
+story mission runs the game takes no more than 4 players, and when it is done (or given up) it is open to 8 again; a
+split screen player who was sent back joins again on their own then. Collections and Night Defense still start as
+before.
+
 **New in 1.10: no save is ever deleted, Vulkan recovers from a driver reset, and every reported issue checked.** The
 game deletes a save every time it saves (it writes a new file and deletes the one before), and the Load Game menu
 deletes too: each of those saves is now moved to `SunsetOverdriveReborn\OldSaves` instead (the last 500 kept), and
@@ -241,7 +250,7 @@ Xbox servers shut down. The mod brings it back for co-op in the host's world. Th
 | Game type | Players | What you can do |
 | --- | --- | --- |
 | **Story co-op** (default) | Up to **4** (the host and 3 friends) | The host's story, missions and cutscenes, with friends tagging along |
-| **Free roam** | Up to **8** | Free roam in the host's world. Story missions do not start in this game |
+| **Free roam** | Up to **8** | Free roam in the host's world. A story mission takes 4: with more players, the host picks the 3 who come along (see below) |
 | **Chaos Squad** | Up to **8** | A Chaos Squad match in the host's world: its riot missions, one after another, with the vote for the next one (see below) |
 
 In a story co-op game:
@@ -253,6 +262,17 @@ In a story co-op game:
   or fast travel moved the host on), the game's own hero warp brings them next to the host, with a loading screen when
   it is far. **Go to the host** on the Multiplayer page does it at once, and **Follow the host** turns the automatic
   part off for free roaming on your own. When the host dies, the checkpoint restart brings everyone back anyway.
+
+In a free roam game:
+
+- **Up to 8 players** roam the host's world together.
+- **Story missions and quests:** with 4 players or fewer, one starts just as in story co-op. With more, the host gets
+  the **Story Mission** screen: up and down (D-pad or arrows), A or SPACE ticks a player, START or ENTER starts, B or
+  ESC keeps everyone roaming. Up to 3 players come along; the others are sent back to the title screen with a note
+  (their own saves are never touched), and the mission starts by itself once they have left.
+- **While the mission runs** the game takes no more than 4 players: anyone else who tries to join is told the host is
+  on a story mission. When it is done, or given up, the game is open to 8 again, and a split screen player who was sent
+  back joins again on their own.
 
 In a Chaos Squad match:
 
@@ -269,7 +289,7 @@ In a Chaos Squad match:
 - **Saves:** while the match is on, the game's saves go to `SunsetOverdriveReborn\ChaosSquadSaves`, so your story
   save never changes. Going back to the title screen ends the match.
 
-Everyone needs the same version of Sunset Overdrive Reborn (1.10) and the same Steam version of the game.
+Everyone needs the same version of Sunset Overdrive Reborn (1.11) and the same Steam version of the game.
 
 **Your name:** the first time the game starts, the mod asks for it (type one, or **Use the default**: your Steam name);
 a controller types on the on-screen keyboard (D-pad and A, then **Use this name**), a keyboard just types (ENTER when
@@ -485,6 +505,20 @@ host (4 heroes in the world), and when the host started "Urban Jungle Gym I" all
 moment (the same save and cutscene in each copy's log). Eight real copies on one PC need about 45 GB of commit: a
 page file of about 16 GB or more on a 32 GB PC.
 
+In 1.11 (developer build, DirectX 11): a free roam game with the host, 3 split screen copies and 3 test players (7
+players). Starting a quest on the host opened the Story Mission screen with the 6 other names, the first 3 ticked;
+ticking a fourth and pressing ENTER was refused ("Pick up to 3 players"). With the keyboard, and again with controller
+presses, Player 2 (a split screen copy) was swapped for Tester 1: Player 2 and Testers 2 and 3 were sent back (Player
+2's copy showed the note and went to its title screen), Player 2 was turned away while it tried to join again, and
+the quest started on its own 3 seconds later with 4 players (its state in the game went from "can start" to
+"running"). When the quest was set back to "can start" by hand (its end was not played), the game opened to 8 again
+within 2 seconds, Player 2's copy joined again on its own, and the host's world had 4 heroes again. With 4 players, a quest
+started with no screen, a 5th player was turned away until it was over and let in after. B and ESC kept everyone
+roaming. The first test found that a split screen copy that was sent back went straight back into the host's world
+(split screen copies reach the host's game directly): fixed. Not tested in 1.11: a quest started by talking to its
+giver in the world (the test called the game's own mission start, the call the quest giver makes), a story mission
+played to its end, and players on another PC.
+
 
 Supported game versions
 -------
@@ -514,6 +548,9 @@ Not there yet
   looks like the driver's state rather than the game (a restart of the PC or a driver update may clear it). The mod
   cannot stop a driver reset; it restarts the game with DirectX 11 when one happens (see New in 1.10). If it keeps
   happening, use DirectX 11 (Display page), or `OthersRenderer=1` under `[SplitScreen]` for split screen.
+- **Names over heroes in split screen:** when several split screen heroes stand within a metre or two of each other
+  (as they do just after joining), a name can show over the wrong one, and a name stays on a marker the HUD already
+  named.
 - **TAA:** the game's own temporal anti-aliasing (SMAA 2x) went back to SMAA when applied on the test PC; TAA Sharpness
   is ready for when it is on.
 - **Flicker on Windows 7 below 1080p** is not reproduced on Windows 11 (see the table above).

@@ -27,7 +27,7 @@
 static const uint32_t kMagic = 0x4c524f53;   // "SORL"
 static const uint16_t kProto = 1;
 const uint16_t kLinkPort = 39750;
-enum { tHello = 1, tWelcome, tMember, tLeave, tListen, tUdp, tOpen, tData, tClose, tRefuse, tPing, tPong, tState, tPos, tShare };
+enum { tHello = 1, tWelcome, tMember, tLeave, tListen, tUdp, tOpen, tData, tClose, tRefuse, tPing, tPong, tState, tPos, tShare, tKick };
 
 // ------------------------------------------------------------ this copy's own address
 static uint32_t s_me = 0;                    // host order, 127.x.y.z
@@ -45,7 +45,7 @@ static select_t o_select; static listen_t o_listen; static closesocket_t o_close
 // ------------------------------------------------------------ state (the link thread and the game's threads share it)
 static CRITICAL_SECTION s_cs;
 struct Member { uint32_t v; char name[40]; char base[40] = {}; /* host: the name as the player chose it; name: as shown (numbered when two match) */ std::vector<uint16_t> listen; int conn; /* host: index in s_conns, -1 = this PC */ uint64_t steam = 0; float pos[3] = {}; ULONGLONG posAt = 0; };
-struct Conn { SOCKET s = INVALID_SOCKET; std::string in, out; uint32_t v = 0; bool hello = false; ULONGLONG lastIn = 0, lastPing = 0; };
+struct Conn { SOCKET s = INVALID_SOCKET; std::string in, out; uint32_t v = 0; bool hello = false; ULONGLONG lastIn = 0, lastPing = 0, kickAt = 0; };
 struct Stream { SOCKET s; uint32_t peer; bool opener; bool connecting; std::string out; };
 struct Packet { uint32_t v; uint16_t port; std::string data; };
 static std::vector<Member> s_members;            // everybody in the game, this PC included
@@ -65,10 +65,14 @@ static volatile LONG s_mail = 0;                 // packets waiting for the game
 static volatile LONG s_hostType = 0;     // guests: the host's kind of game
 static volatile LONG s_hostInWorld = 0;          // client: the host is playing in the world (split screen joins then)
 static volatile LONG s_max = 4;                  // host: players allowed (4 story co-op; 8 free roam or Chaos Squad)
+static volatile LONG s_cap = 0;                  // host: 4 while a story mission runs in a free roam game (story.cpp), else 0
 int LinkMaxPlayers() { return s_role == 1 ? (int)s_max : cfg.gameType ? 8 : 4; }
 
 int LinkRole() { return s_role; }
 const char* LinkRefused() { return s_refused; }
+static volatile ULONGLONG s_kickedAt = 0;          // the host sent this player back to the title screen (tKick)
+bool LinkKickedRecently() { return s_kickedAt && GetTickCount64() - s_kickedAt < 10000; }
+bool LinkWasKicked() { return s_kickedAt != 0; }
 static void Put32(std::string& b, uint32_t v) { b.append((const char*)&v, 4); }
 static void Put16(std::string& b, uint16_t v) { b.append((const char*)&v, 2); }
 static uint32_t Get32(const char* p) { uint32_t v; memcpy(&v, p, 4); return v; }
@@ -165,6 +169,7 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         else if (strcmp(ver, SOR_VERSION)) why = "a different version of Sunset Overdrive Reborn";
         else if (*s_secret && _stricmp(secret, s_secret)) why = "the invite code is wrong";
         else if (!IsVirtual(v) || FindMember(v)) why = "the player's address is already taken (restart the game)";
+        else if (s_cap && (int)s_members.size() >= s_cap) why = "the host is on a story mission (4 players): join again when it is over";
         else if ((int)s_members.size() >= s_max) why = s_max == 8 ? "the game is full (8 players)" : "the game is full (4 players: story co-op)";
         if (why) { std::string b(why); b.resize(128); Queue(ci, Frame(tRefuse, b)); Log("Link: %s was turned away: %s", name, why); c.hello = false; c.lastIn = 1; return; }
         c.hello = true; c.v = v;
@@ -228,6 +233,12 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         else { extern void SplitShared(int, const char*, size_t); SplitShared((uint8_t)p[4], p + 5, n - 5); }
         break; }
     case tPing: Queue(ci, Frame(tPong, std::string(p, n))); break;
+    case tKick: {                                     // the host sent this player back to the title screen
+        if (s_role == 1) break;
+        static char why[129]; memset(why, 0, sizeof why); memcpy(why, p, n < 128 ? n : 128);
+        Log("Link: the host sent this player back to the title screen: %s", why); s_kickedAt = GetTickCount64();
+        CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { extern void OnlineLeave(); OverlayNotify(why); OnlineLeave(); return 0; }, nullptr, 0, nullptr));
+        break; }
     case tPong: break;
     }
 }
@@ -297,6 +308,7 @@ static void Pump() {
         }
         if (!c.out.empty() && FD_ISSET(c.s, &wr)) SendSome(c.s, c.out);
         if (c.lastIn == 1 && c.out.empty()) { DropConn(i, "turned away"); continue; }
+        if (c.kickAt && now > c.kickAt) { DropConn(i, "sent back to the title screen for the host's story mission"); continue; }
         if (c.hello && now - c.lastPing > 2000) { c.lastPing = now; std::string b; Put32(b, (uint32_t)now); Queue(i, Frame(tPing, b)); }
         if (now - c.lastIn > (c.hello ? 20000u : 15000u) && c.lastIn > 1) DropConn(i, "no answer for 20 seconds");
     }
@@ -324,6 +336,7 @@ bool LinkHost(const char* secret) {
     EnterCriticalSection(&s_cs);
     bool ok = true;
     if (s_role != 1) {
+        InterlockedExchange(&s_cap, 0);              // a new game: no story mission holds it
         if (s_role) { for (int i = 0; i < (int)s_conns.size(); i++) if (s_conns[i].s != INVALID_SOCKET) DropConn(i, "hosting instead"); }
         s_conns.clear(); s_members.clear();
         SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); s_serverPort = 0;
@@ -484,6 +497,26 @@ void LinkDebugPos(const float* xyz) {
     LeaveCriticalSection(&s_cs);
 }
 #endif
+// Story missions in a free roam game (story.cpp): joins are held at 4 while one runs, and players can be sent back to
+// the title screen (they get the reason, leave by themselves, and the host closes their connection 3 s later).
+void LinkStoryCap(int cap) {
+    if (InterlockedExchange(&s_cap, cap) != cap) Log("Link: %s", cap ? "joins held at 4 players for the host's story mission" : "joins open to the game's full size again");
+}
+int LinkStoryCapNow() { return s_cap; }
+bool LinkKick(uint32_t v, const char* why) {
+    EnterCriticalSection(&s_cs); bool ok = false;
+    if (s_role == 1) for (int i = 0; i < (int)s_conns.size(); i++) if (s_conns[i].s != INVALID_SOCKET && s_conns[i].v == v) {
+        std::string b(why ? why : ""); b.resize(128); Queue(i, Frame(tKick, b)); s_conns[i].kickAt = GetTickCount64() + 3000; ok = true;
+        if (Member* m = FindMember(v)) Log("Link: %s is sent back to the title screen (the host's story mission)", m->name);
+    }
+    LeaveCriticalSection(&s_cs); return ok;
+}
+// The other players (not this PC's), in the order they joined.
+int LinkOthers(uint32_t* vs, char (*names)[40], int max) {
+    EnterCriticalSection(&s_cs); int k = 0;
+    for (auto& m : s_members) if (m.v != s_me && k < max) { vs[k] = m.v; memcpy(names[k], m.name, 40); names[k][39] = 0; k++; }
+    LeaveCriticalSection(&s_cs); return k;
+}
 int LinkPlayers() { EnterCriticalSection(&s_cs); int n = (int)s_members.size(); LeaveCriticalSection(&s_cs); return n; }
 int LinkNames(char (*out)[40], int max) { EnterCriticalSection(&s_cs); int k = 0; for (auto& m : s_members) if (k < max) { memcpy(out[k], m.name, 40); out[k][39] = 0; k++; } LeaveCriticalSection(&s_cs); return k; }
 void LinkTraffic(long* in, long* out) { *in = s_bytesIn; *out = s_bytesOut; }

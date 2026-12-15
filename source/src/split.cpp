@@ -396,12 +396,17 @@ void SplitTick(bool inSession) {
     if (g_seatKbm && !focused) { HWND w = GameWindow(); if (w && IsWindowVisible(w)) { focused = true; SetForegroundWindow(w); Log("Split screen: this player has the keyboard and mouse: window in front (%s)", GetForegroundWindow() == w ? "yes" : "Windows refused"); } }
     static ULONGLONG next = 0; ULONGLONG now = GetTickCount64(); if (now < next) return;
     int role = LinkRole();
-    if (role == 0) { next = now + 3000; LinkJoin("127.0.0.1", (uint16_t)s_linkPort, s_code); return; }
-    if (role != 3 || inSession || !LinkHostInWorld()) { next = now + 1000; return; }
+    // Turned away (the host's story mission holds the game at 4 players): ask again every 15 seconds, and join the
+    // host's game only once the link takes this player again (a split screen copy reaches the host's game directly).
+    extern const char* LinkRefused(); extern bool LinkKickedRecently();
+    if (role == 0) { next = now + (*LinkRefused() ? 15000 : 3000); LinkJoin("127.0.0.1", (uint16_t)s_linkPort, s_code); return; }
+    if (role != 3 || inSession || !LinkHostInWorld() || LinkKickedRecently()) { next = now + 1000; return; }
     // own save: join from this player's own world once it is loaded. A player with no save of their own (the title
     // screen never continued one within 40 seconds) joins from the title screen instead, as without the setting.
+    // A player the host sent back to the title screen (a story mission for 4) joins again from there.
     static ULONGLONG since = 0; if (!since) since = now;
-    bool own = cfg.splitOwnSave && (s_autoContinued || now - s_lastPoll < 3000 || now - since < 40000);
+    extern bool LinkWasKicked();
+    bool own = cfg.splitOwnSave && !LinkWasKicked() && (s_autoContinued || now - s_lastPoll < 3000 || now - since < 40000);
     if (InWorld() != own) { next = now + 1000; return; }
     next = now + 15000; Log("Split screen: player 1 is playing; joining their game%s", cfg.splitOwnSave ? " from this player's own game" : ""); OnlineFind();
 }
