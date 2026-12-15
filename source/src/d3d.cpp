@@ -549,7 +549,7 @@ static void TakeShot(ID3D11Texture2D* bb) {
     ID3D11Texture2D* stg = nullptr; if (FAILED(s_dev->CreateTexture2D(&sd, nullptr, &stg))) { if (res) res->Release(); return; }
     s_ctx->CopyResource(stg, src); D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(s_ctx->Map(stg, 0, D3D11_MAP_READ, 0, &m))) {
-        Shot* s = new Shot(); s->w = d.Width; s->h = d.Height; s->px.resize((size_t)d.Width * d.Height * 4); strcpy(s->path, s_shotPath); s->jpeg = *s_shotPath != 0; *s_shotPath = 0;
+        Shot* s = new Shot(); s->w = d.Width; s->h = d.Height; s->px.resize((size_t)d.Width * d.Height * 4); strcpy(s->path, s_shotPath); s->jpeg = *s_shotPath != 0 && !strstr(s_shotPath, ".png"); *s_shotPath = 0;   // dev: .png = full size
         for (UINT y = 0; y < d.Height; y++) { const uint8_t* row = (const uint8_t*)m.pData + (size_t)y * m.RowPitch; uint8_t* o = &s->px[(size_t)y * d.Width * 4];
             for (UINT x = 0; x < d.Width; x++, o += 4) {
                 switch (d.Format) {

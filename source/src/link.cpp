@@ -461,6 +461,7 @@ const char* LinkNameNear(const float* xyz, float maxDist) {
 #ifdef SOR_DEV
 // Dev: test players who only knock on this PC's door (no game behind them), to check how many the host lets in.
 // "fakejoin <n>": n more; "fakejoin 0": they all leave.
+int g_fakeNameFrom = 0;
 void LinkFakeJoin(int n) {
     static std::vector<SOCKET> fakes;
     if (n <= 0) { for (SOCKET f : fakes) closesocket(f); Log("dev: %d test players left", (int)fakes.size()); fakes.clear(); return; }
@@ -470,7 +471,7 @@ void LinkFakeJoin(int n) {
         DWORD to = 1000; setsockopt(f, SOL_SOCKET, SO_RCVTIMEO, (const char*)&to, sizeof to);
         sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = htonl(0x7f000001);
         if (connect(f, (sockaddr*)&a, sizeof a)) { Log("dev: test player %d could not connect (%d)", i + 1, WSAGetLastError()); closesocket(f); continue; }
-        uint32_t v = 0x7f5a0100 + (uint32_t)fakes.size() + 1; char name[40] = {}; snprintf(name, sizeof name, "Tester %d", (int)fakes.size() + 1);
+        uint32_t v = 0x7f5a0100 + (uint32_t)fakes.size() + 1; char name[40] = {}; if (g_fakeNameFrom > 0) snprintf(name, sizeof name, "Player %d", g_fakeNameFrom + (int)fakes.size()); else snprintf(name, sizeof name, "Tester %d", (int)fakes.size() + 1);
         std::string h; Put32(h, kMagic); Put16(h, kProto); Put32(h, v); char ver[16] = {}; strncpy(ver, SOR_VERSION, 15); h.append(ver, 16);
         h.append(name, 40); char sec[16] = {}; strncpy(sec, s_secret, 15); h.append(sec, 16); uint64_t st = 0; h.append((const char*)&st, 8);
         std::string fr = Frame(tHello, h); send(f, fr.data(), (int)fr.size(), 0);
