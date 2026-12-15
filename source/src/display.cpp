@@ -93,11 +93,18 @@ void MuteProcess(bool mute) {
 
 // ------------------------------------------------------------ the window procedure (on the window's own thread)
 static bool s_focus = true;
+// Tells the game its window is the active one (WM_ACTIVATEAPP and WM_SETFOCUS, posted so they arrive on the window's
+// thread) without taking the focus from any other window.
+void GameTellActive() { if (s_hwnd) { PostMessageW(s_hwnd, WM_ACTIVATEAPP, TRUE, 0); PostMessageW(s_hwnd, WM_SETFOCUS, 0, 0); } }
 static LRESULT CALLBACK Hook_WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     bool eaten = false; LRESULT r = OverlayWndProc(h, m, w, l, &eaten);
     if (eaten) return r;
     switch (m) {
-    case WM_SOR_PLACE: Place(); return 0;
+    case WM_SOR_PLACE: Place();
+        // split screen: another player's copy never takes the focus, so tell the game it is active once (it then reads
+        // its controller like a game in front)
+        if (SplitGuest()) { static bool told = false; if (!told) { told = true; GameTellActive(); Log("Split screen: this copy told it is the active game"); } }
+        return 0;
     case WM_MOUSEACTIVATE: if (SplitNoFocus()) return MA_NOACTIVATE; break;    // split screen: only the keyboard player's copy takes the focus
     case WM_ACTIVATEAPP:
         s_focus = w != 0; if (!s_focus) ClipCursor(nullptr);
@@ -193,6 +200,10 @@ static BOOL WINAPI Hook_SetWindowPos(HWND w, HWND after, int x, int y, int cx, i
 typedef HWND (WINAPI *GetFocus_t)(); static GetFocus_t o_GetFocus;
 static HWND WINAPI Hook_GetFocus() {
     HWND r = o_GetFocus();
+#ifdef SOR_DEV
+    { static int n = 0; static DWORD last = 0; if (n < 12 && GetTickCount() - last > 2000) { n++; last = GetTickCount();
+        Log("dev: GetFocus from +0x%llx: %p (game window %p, background %d)", (unsigned long long)((uintptr_t)__builtin_return_address(0) - (uintptr_t)g_exe), (void*)r, (void*)s_hwnd, cfg.runInBackground); } }
+#endif
     if (cfg.runInBackground && s_hwnd && r != s_hwnd && FromGame(__builtin_return_address(0))) return s_hwnd;
     return r;
 }

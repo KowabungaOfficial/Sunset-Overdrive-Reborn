@@ -2,7 +2,7 @@
 //
 // Sunset Overdrive draws one player's view and plays co-op only over its network code, so each extra player runs in a
 // copy of the game that player 1's copy starts. Every copy fills its own part of the screen (one above the other for
-// two players, quarters for three or four), reads only its own player's controller (or the keyboard and mouse), keeps
+// two players; for three, two side by side on top and one across the bottom; quarters for four), reads only its own player's controller (or the keyboard and mouse), keeps
 // its own saves and joins player 1's game through the link on this PC (link.cpp), as a friend over the internet would.
 // Player 1's copy plays the sound; the others are muted.
 //
@@ -65,13 +65,15 @@ void SplitSettings() {
 }
 
 // ------------------------------------------------------------ the parts of the screen
-// Two players: one above the other (the game's picture is 16:9 at most this tall, and the ultrawide fix widens it to
-// the half's shape). Three or four: quarters.
+// Two players: one above the other (the picture fills each half, and the ultrawide fix widens the view to it). Three:
+// players 1 and 2 side by side on the top half, player 3 across the whole bottom half. Four: quarters.
 void SplitTiles(int players, RECT m, RECT* t /* [5] */) {
     memset(t, 0, sizeof(RECT) * 5); LONG w = m.right - m.left, h = m.bottom - m.top, x = m.left, y = m.top;
     if (players <= 1) { t[1] = m; return; }
     if (players == 2) { t[1] = { x, y, x + w, y + h / 2 }; t[2] = { x, y + h / 2, x + w, y + h }; return; }
-    t[1] = { x, y, x + w / 2, y + h / 2 }; t[2] = { x + w / 2, y, x + w, y + h / 2 }; t[3] = { x, y + h / 2, x + w / 2, y + h }; t[4] = { x + w / 2, y + h / 2, x + w, y + h };
+    t[1] = { x, y, x + w / 2, y + h / 2 }; t[2] = { x + w / 2, y, x + w, y + h / 2 };
+    if (players == 3) { t[3] = { x, y + h / 2, x + w, y + h }; return; }
+    t[3] = { x, y + h / 2, x + w / 2, y + h }; t[4] = { x + w / 2, y + h / 2, x + w, y + h };
 }
 
 // ------------------------------------------------------------ each player's saves
@@ -122,7 +124,7 @@ static volatile LONG s_startReq = 0;
 bool SplitJoinOpen() { return s_join != 0; }
 const char* SplitNameOf(int p) {
     static char b[5][32];
-    if (p == 1) snprintf(b[1], sizeof b[1], "%s", *cfg.playerName ? cfg.playerName : "Player 1");
+    if (p == 1) { extern const char* PlayerDisplayName(); snprintf(b[1], sizeof b[1], "%s", PlayerDisplayName()); }   // your name, else your Steam name
     else snprintf(b[p], sizeof b[p], "%s", *cfg.splitName[p] ? cfg.splitName[p] : (p == 2 ? "Player 2" : p == 3 ? "Player 3" : "Player 4"));
     return b[p];
 }
@@ -223,7 +225,7 @@ static bool StartSeats() {
     cfg.windowMode = 1; cfg.renderScale = 100; cfg.runInBackground = 1; cfg.muteInBackground = 0;
     if (s_kbmElsewhere) cfg.inputMode = 2;
     UseTile(s_tiles[1]);
-    Log("Split screen started: %d players, %s; player 1 plays with %s", n, n == 2 ? "one above the other" : "quarters", seats[1].kind == 1 ? "the keyboard and mouse" : seats[1].dev);
+    Log("Split screen started: %d players, %s; player 1 plays with %s", n, n == 2 ? "one above the other" : n == 3 ? "two on top, one across the bottom" : "quarters", seats[1].kind == 1 ? "the keyboard and mouse" : seats[1].dev);
     OverlayNotify(n == 2 ? "Split screen: player 2's game is starting" : "Split screen: the other players' games are starting");
     return true;
 }
@@ -304,6 +306,8 @@ void InstallCutsceneWatch() {
 // copy, then, once player 1 is playing in the world, the game's own join (the way a friend joins), again every
 // 15 seconds until it worked.
 bool LinkJoin(const char* host, uint16_t port, const char* secret); bool LinkHostInWorld();
+static volatile bool s_guestInSession = false;
+static volatile LONG s_autoContinued = 0;      // this player's own game was continued (own-save mode)
 void SplitTick(bool inSession) {
     if (!SplitGuest()) {
         if (InterlockedExchange(&s_startReq, 0) && s_join) { if (StartSeats()) CloseJoin(); }
@@ -317,19 +321,85 @@ void SplitTick(bool inSession) {
         return;
     }
     if (!s_linkPort) return;
+    s_guestInSession = inSession;
     static bool focused = false;
     if (g_seatKbm && !focused) { HWND w = GameWindow(); if (w && IsWindowVisible(w)) { focused = true; SetForegroundWindow(w); Log("Split screen: this player has the keyboard and mouse: window in front (%s)", GetForegroundWindow() == w ? "yes" : "Windows refused"); } }
     static ULONGLONG next = 0; ULONGLONG now = GetTickCount64(); if (now < next) return;
     int role = LinkRole();
     if (role == 0) { next = now + 3000; LinkJoin("127.0.0.1", (uint16_t)s_linkPort, s_code); return; }
-    if (role != 3 || inSession || InWorld() || !LinkHostInWorld()) { next = now + 1000; return; }
-    next = now + 15000; Log("Split screen: player 1 is playing; joining their game"); OnlineFind();
+    if (role != 3 || inSession || !LinkHostInWorld()) { next = now + 1000; return; }
+    // own save: join from this player's own world once it is loaded. A player with no save of their own (the title
+    // screen never continued one within 40 seconds) joins from the title screen instead, as without the setting.
+    static ULONGLONG since = 0; if (!since) since = now;
+    bool own = cfg.splitOwnSave && (s_autoContinued || now - since < 40000);
+    if (InWorld() != own) { next = now + 1000; return; }
+    next = now + 15000; Log("Split screen: player 1 is playing; joining their game%s", cfg.splitOwnSave ? " from this player's own game" : ""); OnlineFind();
+}
+
+// The HUD (HUD.gfx, patched in menu_patch_data.h) is a 1920x1080 stage shown whole and centred, so on a window wider
+// than 16:9 the window reaches past the stage on both sides. The HUD asks this to move its side elements out there:
+// how far, in stage pixels (0 when the setting is off or the window is not wider than 16:9).
+const char* HudWide() {
+    static char b[32]; static float last = -1; float w = 0, h = 0;
+    RECT r; HWND hw = GameWindow(); if (hw && GetClientRect(hw, &r)) { w = (float)r.right; h = (float)r.bottom; }
+    if ((w <= 0 || h <= 0) && g_exe) { int* vp = (int*)((uint8_t*)g_exe + 0x42aeea0); if (vp[0] > 0 && vp[1] > 0) { w = (float)vp[0]; h = (float)vp[1]; } }
+    float d = 0; if (cfg.hudEdges && w > 0 && h > 0) { d = (1080.f * w / h - 1920.f) * 0.5f; if (d < 1) d = 0; }
+    if (d != last) { last = d; Log("HUD: %s (window %.0fx%.0f)", d > 0 ? "side elements moved out to the screen's sides" : "the 16:9 layout", w, h); if (d > 0) Log("HUD: %.0f stage pixels each side", d); }
+    snprintf(b, sizeof b, "%.1f", d); return b;
+}
+
+// The HUD asks this all the time (HUDManager.UpdateList): "1" once after a HUD setting or the window's shape changed,
+// so it moves its elements and shows or hides the cracks again.
+volatile LONG g_hudGen = 0;
+const char* HudDirty() {
+    static LONG seen = -1; static LONG lastW = 0, lastH = 0;
+    RECT r = {}; HWND hw = GameWindow(); if (hw) GetClientRect(hw, &r);
+    LONG g = g_hudGen; bool changed = g != seen || r.right != lastW || r.bottom != lastH;
+    seen = g; lastW = r.right; lastH = r.bottom;
+    return changed ? "1" : "0";
+}
+
+// Split screen with each player's own save (GuestsLoadOwnSave): another player's copy continues its own game by
+// itself once (the title screen asks when its list of saves is ready), then joins player 1 from there.
+const char* SplitAutoContinue() {
+    static LONG done = 0;
+    if (!SplitGuest() || !cfg.splitOwnSave || InterlockedExchange(&done, 1)) return "0";
+    InterlockedExchange(&s_autoContinued, 1);
+    Log("Split screen: continuing this player's own game (their own hero, weapons and gear), then joining player 1");
+    return "1";
+}
+
+// What another player's copy shows until it is in player 1's game (the overlay draws it at the bottom of its part).
+const char* SplitGuestStatus() {
+    static char t[128];
+    if (!SplitGuest() || !s_linkPort || s_guestInSession) return nullptr;
+    bool own = cfg.splitOwnSave && s_autoContinued, world = InWorld();
+    if (!own && world) return nullptr;
+    int role = LinkRole();
+    if (role != 3) snprintf(t, sizeof t, "Player %d: connecting to player 1's game...", g_player);
+    else if (own && !world) snprintf(t, sizeof t, "Player %d: loading your own game (your hero, weapons and gear). You then join player 1 by yourself.", g_player);
+    else if (!LinkHostInWorld()) snprintf(t, sizeof t, "Player %d: waiting for player 1 to start playing. You join by yourself.", g_player);
+    else snprintf(t, sizeof t, "Player %d: joining player 1's game...", g_player);
+    return t;
 }
 
 // ------------------------------------------------------------ set-up
+// The game claims each controller slot with a system-wide mutex ("Global\{987F1146-...}Pad<n>", 0x195eac0) so that a
+// second copy of the game cannot read a controller the first one uses: with it, the other players' copies never heard
+// their controllers. Each other player's copy gets slots of its own name (it only ever sees its own controller).
+typedef HANDLE (WINAPI *CreateMutexW_t)(LPSECURITY_ATTRIBUTES, BOOL, LPCWSTR); static CreateMutexW_t o_CreateMutexW;
+static HANDLE WINAPI Hook_CreateMutexW(LPSECURITY_ATTRIBUTES sa, BOOL own, LPCWSTR name) {
+    if (name && wcsstr(name, L"{987F1146-E960-11E0-81E8-FB744824019B}Pad")) {
+        wchar_t mine[200]; _snwprintf(mine, 199, L"%s-SorPlayer%d", name, g_player); mine[199] = 0;
+        static int told = 0; if (!told++) Log("Split screen: this player's controller is this copy's own (not taken by player 1's copy)");
+        return o_CreateMutexW(sa, own, mine);
+    }
+    return o_CreateMutexW(sa, own, name);
+}
 void InstallSplit() {
     if (!SplitGuest()) return;
     PrepareSaves();
     MuteProcess(true);
     HookExport("shell32.dll", "SHGetFolderPathW", (void*)Hook_SHGFP, (void**)&o_SHGFP);
+    HookExport("kernel32.dll", "CreateMutexW", (void*)Hook_CreateMutexW, (void**)&o_CreateMutexW);
 }

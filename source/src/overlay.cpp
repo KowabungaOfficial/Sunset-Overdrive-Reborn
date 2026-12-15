@@ -179,6 +179,9 @@ static void PageDisplay() {
       if (SliderI("Field of view", &v, 60, 120, fmt, "Horizontal, measured on a 16:9 screen. The game's own is 69. The camera still widens when you sprint and grind and narrows when you aim, in the same proportion. 90 to 100 suits a monitor close to you.")) { cfg.fov = v == kGameFovDeg ? 0 : v; UpdateGameHooks(); }
       if (cfg.fov) { ImGui::SameLine(); if (ImGui::SmallButton("Reset")) { cfg.fov = 0; s_dirty = true; UpdateGameHooks(); } } }
     if (Toggle("Ultrawide: keep the full picture", &cfg.ultrawide, "On screens wider than 16:9 (21:9, 32:9) the game crops the top and bottom of the view. This keeps the 16:9 height and shows more at the sides instead.")) UpdateGameHooks();
+    extern volatile LONG g_hudGen;
+    if (Toggle("Ultrawide: HUD at the sides", &cfg.hudEdges, "On screens wider than 16:9, and in wide split screen parts, the health bar, weapon gauge, minimap and the other side parts of the HUD sit at the screen's sides instead of the middle 16:9.")) InterlockedIncrement(&g_hudGen);
+    if (Toggle("HUD screen cracks", &cfg.hudCracks, "The cracked-glass art at the screen's corners (around the health bar, the minimap and the style meter). Off hides only the cracks: the health bar, weapon gauge and minimap stay.")) InterlockedIncrement(&g_hudGen);
     if (FovActive() && g_lastAspect > 0) ImGui::TextColored(kGood, "   Camera: %.1f degrees across at %.2f:1", g_lastFov * 57.2958f, g_lastAspect);
     Section("Frame rate");
     static const int caps[] = { 0, 30, 60, 90, 120, 144, 165, 240 }; static const char* capNames[] = { "Off", "30", "60", "90", "120", "144", "165", "240" };
@@ -339,7 +342,7 @@ static void PageMultiplayer() {
             ImGui::SameLine();
             Note(locked ? "Starts from the title screen (or while you host): quit to the title screen first." :
                  "Also SPLIT SCREEN on the title screen. Each player presses A on their controller, or ENTER for the keyboard and mouse. "
-                 "2 players: one above the other; 3 or 4: quarters. Each extra player gets their own copy of the game and their own saves.");
+                 "2 players: one above the other; 3: two on top and one across the bottom; 4: quarters. Each extra player gets their own copy of the game and their own saves.");
             for (int p = 2; p <= 4; p++) {
                 char id[16], hint[16]; snprintf(id, sizeof id, "##sn%d", p); snprintf(hint, sizeof hint, "Player %d", p);
                 ImGui::TextUnformatted(hint); ImGui::SameLine(130 * s_scale); ImGui::SetNextItemWidth(300 * s_scale);
@@ -437,7 +440,9 @@ void OverlayNotify(const char* text) {
 static bool NoteShown() { return s_noteTick && GetTickCount() - (DWORD)s_noteTick < 5000; }
 static void Toast(unsigned w, unsigned h) {
     char note[160] = ""; DWORD age;
-    if (NoteShown()) { EnterCriticalSection(s_noteCs); memcpy(note, s_note, sizeof note); LeaveCriticalSection(s_noteCs); age = GetTickCount() - (DWORD)s_noteTick + 4000; }
+    extern const char* SplitGuestStatus(); const char* wait = NoteShown() ? nullptr : SplitGuestStatus();
+    if (wait) { snprintf(note, sizeof note, "%s", wait); age = 4000; }
+    else if (NoteShown()) { EnterCriticalSection(s_noteCs); memcpy(note, s_note, sizeof note); LeaveCriticalSection(s_noteCs); age = GetTickCount() - (DWORD)s_noteTick + 4000; }
     else age = GetTickCount() - s_startTick;
     if (age > 9000) return;
     float a = age < 400 ? age / 400.f : age > 8000 ? (9000 - age) / 1000.f : 1;
@@ -480,7 +485,7 @@ static void JoinScreen(float w, float h) {
         }
     }
     float yl = y0 + ch + 50 * u;
-    text(s_body, 28 * u, cx, yl, kT, n >= 3 ? "Three or four players: the screen in quarters" : "Two players: one above the other", .5f);
+    text(s_body, 28 * u, cx, yl, kT, n >= 4 ? "Four players: the screen in quarters" : n == 3 ? "Three players: two on top, one across the bottom" : "Two players: one above the other", .5f);
     text(s_body, 24 * u, cx, yl + 44 * u, kD, "Player 1 plays on your own save. Players 2 to 4 each get their own copy of the game and their own saves (a copy of yours the first time).", .5f);
     text(s_body, 24 * u, cx, yl + 78 * u, kD, "Names: F10 > Multiplayer. Cutscenes play full screen on player 1's game.", .5f);
     if (*SplitJoinNote()) text(s_head, 28 * u, cx, yl + 126 * u, IM_COL32(255, 110, 90, 255), SplitJoinNote(), .5f);
@@ -494,7 +499,7 @@ void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     if (open != s_wasOpen) { s_wasOpen = open;
         if (open) { ClipCursor(nullptr); }
         else { if (s_dirty) { SaveSettings(); s_dirty = false; } D3DSettingsChanged(); } }
-    bool toast = GetTickCount() - s_startTick < 9000 || NoteShown();
+    extern const char* SplitGuestStatus(); bool toast = GetTickCount() - s_startTick < 9000 || NoteShown() || SplitGuestStatus();
     extern bool SplitJoinOpen(); bool join = SplitJoinOpen() && !open;
     if (!open && !cfg.showFps && !toast && !join) return;
     ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)w, (float)h);

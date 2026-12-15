@@ -145,7 +145,7 @@ static void Run(char* line) {
     else if (IEquals(cmd, "trig") && a1 && a2) { int v = atoi(a2); bool L = toupper(*a1) == 'L'; DevPad(0, 0, 0, 0, 0, L ? v : 0, L ? 0 : v); Sleep(a3 ? atoi(a3) : 300); DevPad(0, 0, 0, 0, 0, 0, 0); Sleep(100); }
     else if (IEquals(cmd, "key") && a1) Key(Vk(a1), a2 ? atoi(a2) : 120);
     else if ((IEquals(cmd, "shot") || IEquals(cmd, "shotui")) && a1) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dev_%s.jpg", ModDir(), a1); RequestScreenshotTo(p, IEquals(cmd, "shotui")); Sleep(1500); }
-    else if (IEquals(cmd, "set") && a1 && a2) { if (SetSettingByName(a1, a2)) { D3DSettingsChanged(); UpdateGameHooks(); DisplayApply(); } else Log("dev: no setting %s", a1); }
+    else if (IEquals(cmd, "set") && a1 && a2) { if (SetSettingByName(a1, a2)) { extern volatile LONG g_hudGen; InterlockedIncrement(&g_hudGen); D3DSettingsChanged(); UpdateGameHooks(); DisplayApply(); } else Log("dev: no setting %s", a1); }
     else if (IEquals(cmd, "wheel") && a1) { HWND w = GameWindow(); RECT r; GetWindowRect(w, &r); Front();
         PostMessageA(w, WM_MOUSEWHEEL, MAKEWPARAM(0, (short)(atoi(a1) * WHEEL_DELTA)), MAKELPARAM((r.left + r.right) / 2, (r.top + r.bottom) / 2)); Sleep(200); }
     else if (IEquals(cmd, "click") && a1 && a2) {   // click at a fraction of the window (0..1, 0..1)
@@ -204,6 +204,10 @@ static void Run(char* line) {
     else if (IEquals(cmd, "splitjoin")) { extern void SplitJoinShow(); SplitJoinShow(); Sleep(300); }
     else if (IEquals(cmd, "splitkey") && a1) { extern bool SplitJoinKey(UINT); SplitJoinKey((UINT)Vk(a1)); Sleep(200); }
     else if (IEquals(cmd, "splitpad") && a1) { extern void SplitJoinPad(const char*, const char*, int, WORD); SplitJoinPad(a1, a2 ? a2 : "Test controller", 2, (WORD)(a3 ? strtol(a3, nullptr, 16) : 0x1000)); Sleep(200); }
+    else if (IEquals(cmd, "fg")) { HWND w = GameWindow(), f = GetForegroundWindow(); Log("dev: the game's window is %sin front (focus %p, game %p)", f == w ? "" : "not ", (void*)f, (void*)w); }
+    else if (IEquals(cmd, "activate")) { extern void GameTellActive(); GameTellActive(); Log("dev: told the game it is active"); }
+    else if (IEquals(cmd, "padcalls")) { extern int PadCalls(int); int a[4], b[4]; for (int i = 0; i < 4; i++) a[i] = PadCalls(i); Sleep(1000); for (int i = 0; i < 4; i++) b[i] = PadCalls(i);
+        Log("dev: the game read controllers %d %d %d %d times in a second", b[0] - a[0], b[1] - a[1], b[2] - a[2], b[3] - a[3]); }
     else if (IEquals(cmd, "fakejoin") && a1) { extern void LinkFakeJoin(int); LinkFakeJoin(atoi(a1)); }
     else if (IEquals(cmd, "missiontest")) {      // 8-player game only: ask the game to start its first mission (the guard should refuse)
         extern int LinkRole(); extern int LinkMaxPlayers();

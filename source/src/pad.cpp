@@ -265,6 +265,9 @@ static DWORD WINAPI GameGetState(DWORD i, XState* s) {
     bool block = OverlayOpen() || KbmBlocksPad();
     if (block) { if (!s_wasBlocked) s_neutralPacket = s->packet + 1; memset(&s->pad, 0, sizeof s->pad); s->packet = s_neutralPacket; }   // still connected, nothing pressed
     s_wasBlocked = block;
+#ifdef SOR_DEV
+    if (i == 0 && s_vb) { static int n = 0; static DWORD last = 0; if (n < 30 && GetTickCount() - last > 100) { n++; last = GetTickCount(); Log("dev: controller 0 for the game: result %lu, buttons %04x, packet %lu%s", e, s->pad.b, s->packet, block ? ", blocked" : ""); } }
+#endif
     return e;
 }
 extern "C" DWORD WINAPI XInputGetState(DWORD i, XState* s) { return GameGetState(i, s); }

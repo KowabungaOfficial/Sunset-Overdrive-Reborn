@@ -4,6 +4,15 @@ Sunset Overdrive on PC, fixed up. The PCGamingWiki issues are fixed, and you get
 slider up to 120, an ultrawide fix, post-processing switches the game never had, a frame rate cap of your choice,
 support for almost every controller, and a modern in-game menu that works with mouse, keyboard or controller.
 
+**New in 1.7: split screen players' controllers work, and every player keeps their own hero.** The game claims each
+controller with a lock that only one copy of the game can hold, so until now only player 1's copy could read a
+controller: each copy now has locks of its own. The other players' copies **load their own game first** (their own
+saves, so their own look, weapons and ammo) and then **join player 1 by themselves** as soon as player 1 is playing,
+with a message on their screen while they wait. **Three players** now get two parts on top and one wide part across
+the bottom. On screens wider than 16:9, and in wide split screen parts, the **health bar, weapon gauge, minimap and
+the other side parts of the HUD sit at the screen's sides**, and a new **HUD Screen Cracks** setting hides only the
+cracked-glass art. Story cutscenes were tested in split screen with a new game: they play on player 1's whole screen.
+
 **New in 1.6: your own name, your own controller, and 8 players in free roam.** Set **Your name** on the
 Multiplayer page: it shows in the world list, to the other players and over your hero in their game (where the game
 used to show its leftover "BashUrFace"). **Split screen** starts with a join screen like Iron Brigade Reborn's: each
@@ -58,7 +67,7 @@ works offline.
 Installation
 -------
 
-1. Download `Sunset-Overdrive-Reborn-1.6.zip` from the [Releases](../../releases) page.
+1. Download `Sunset-Overdrive-Reborn-1.7.zip` from the [Releases](../../releases) page.
 2. Copy everything in it into the folder that contains `Sunset.exe`.
 3. Start the game. The mod's settings are in the game's Options menu; **F10** (or **Back + Start** on a controller)
    opens the mod's own menu with every option and its explanation.
@@ -98,6 +107,9 @@ Features
   (halves one above the other, or quarters), the controller or keyboard and mouse they pick on the join screen, and
   their own saves, and joins player 1's game by itself. Cutscenes play on player 1's whole screen. See
   [Split screen](#split-screen).
+- **HUD on wide screens:** the health bar, weapon gauge, minimap, objectives and style meter move out to the screen's
+  sides instead of the middle 16:9 (Options, Advanced Video, **Ultrawide: HUD at the Sides**), and **HUD Screen
+  Cracks** off hides the cracked-glass art at the corners while keeping the health bar, gauge and minimap.
 - **Ultrawide:** on 21:9 and 32:9 screens the game cropped the top and bottom of the picture; now it shows more at
   the sides instead (Hor+).
 - **Post-processing the game never offered:** vignette, color grading, lens dirt, lens flare and enemy outlines on
@@ -169,7 +181,7 @@ In a story co-op game:
   it is far. **Go to the host** on the Multiplayer page does it at once, and **Follow the host** turns the automatic
   part off for free roaming on your own. When the host dies, the checkpoint restart brings everyone back anyway.
 
-Everyone needs the same version of Sunset Overdrive Reborn (1.6) and the same Steam version of the game.
+Everyone needs the same version of Sunset Overdrive Reborn (1.7) and the same Steam version of the game.
 
 **Your name:** type it in **Your name** on the Multiplayer page (title screen, **MULTIPLAYER**, or F10). It is what
 the world list, the join screen and the other players see, and the name over your hero in their game. Left empty, your
@@ -230,25 +242,33 @@ gets **a copy of the game of their own**, in their part of the screen, and it jo
 2. On the title screen, choose **SPLIT SCREEN** (or F10, **Multiplayer**, **Choose players**). The join screen opens.
 3. Each player presses **A** on the controller they will play with, or **ENTER** on the keyboard to play with the
    keyboard and mouse. Players are numbered in the order they join. **B** or **ESC** leaves.
-4. When everyone is in, press **START** or **SPACE**. The other players' games start in their parts of the screen.
-5. Press Continue Game or Load Game. The other players' games join as soon as you are in the world.
+4. When everyone is in, press **START** or **SPACE**. The other players' games start in their parts of the screen and
+   **load their own game** (Continue): their own hero, weapons, ammo and progress.
+5. Player 1 presses Continue Game, Load Game or New Game. As soon as player 1 is playing, the other players' games
+   **join by themselves** (a few seconds; even during player 1's opening cutscene). Until then each of them shows
+   what it is doing at the bottom of its part ("loading your own game", "waiting for player 1 to start playing").
 
-- **Screen layout:** 2 players one above the other, 3 or 4 players in quarters. Each picture fills its part (wider
-  than 16:9, the way the ultrawide fix does it); the HUD stays in the middle.
+- **Screen layout:** 2 players one above the other; 3 players with players 1 and 2 side by side on top and player 3
+  across the whole bottom; 4 players in quarters. Each picture fills its part.
+- **HUD:** in a wide part the health bar, weapon gauge, minimap, objectives and style meter sit at the part's sides
+  (Options, Advanced Video, **Ultrawide: HUD at the Sides**).
 - **Controls:** each player plays with what they chose on the join screen, and a game only reads its own player's
   controller. One player can have the keyboard and mouse: any player, not only player 1.
+- **Each player's own hero:** players 2 to 4 keep their saves in `SunsetOverdriveReborn\SplitScreen\Player N` (a copy
+  of player 1's the first time), and their copy continues the newest of them before joining, so they keep their own
+  look, weapons and ammo. To change a player's look, body type or gender, use the game's Wardrobe in that player's own
+  game: start split screen and let them play while player 1 is still on the title screen (they join when player 1
+  starts). A player with no save of their own joins from the title screen with the game's default hero. This is
+  `GuestsLoadOwnSave=1` under `[SplitScreen]` in `SunsetOverdriveReborn.ini` (0: everyone joins from the title screen).
 - **Cutscenes** play on player 1's whole screen, on top of the other parts, and the parts come back when it ends.
 - **Names:** player 1 uses **Your name**; players 2 to 4 can be named on the Multiplayer page (F10), under Split
   screen. Each name shows over that player's hero.
-- **Saves:** each extra player's game keeps its saves in `SunsetOverdriveReborn\SplitScreen\Player N` (a copy of
-  player 1's the first time), and never writes to player 1's.
 - **Sound** comes from player 1's game only.
 - Split screen hosts a story co-op game (up to 4), so friends on the internet can join too.
 - **End split screen** (F10, Multiplayer) closes the other games and gives player 1 the whole screen back; closing
   player 1's game closes them too.
 - Every copy of the game uses memory and graphics power of its own: 4 players need a strong PC (tested on a Radeon
   RX 9070 XT at 3840x2160).
-- Split screen starts from the title screen: from inside a single-player game, quit to the title screen first.
 
 Tested
 -------
@@ -290,6 +310,16 @@ with test connections (a story co-op host let in 4 and turned the 5th away, a fr
 9th away); and a story mission asked for in a free roam game for 8 (it did not start, and the notice showed). Not
 tested in 1.6: eight real copies of the game in one world, 3 or 4 players in split screen, and a real story cutscene
 during split screen.
+In 1.7: a new game in split screen (an empty save slot): its opening story cutscene took player 1's game to the whole
+screen and gave player 1 the top half back when it ended, and player 2 joined by itself during it; player 2's
+controller (a test controller) opening its pause menu and turning its camera, which did nothing before 1.7; player 2
+loading its own save and joining player 1 from it with its own hero and weapon (player 1 had just started a new game
+with no weapon); three players (two quarters on top, player 3 across the bottom, all in player 1's world); the HUD at
+the sides of 32:9 parts (health bar, weapon gauge and minimap at the left edge) and back to 16:9 for the full-screen
+cutscene; HUD Screen Cracks off and on while playing; and the waiting message on player 2's screen. Not done in 1.7:
+idle animations are not kept the same between players (each game still picks a hero's idle fidgets itself). Not
+tested: a 21:9 monitor (the HUD was tested in 32:9 split screen parts), the Wardrobe in a split screen player's game,
+and real controllers.
 
 
 Supported game versions

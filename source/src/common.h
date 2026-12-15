@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "1.6"
+#define SOR_VERSION "1.7"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
@@ -30,6 +30,8 @@ struct Settings {
     int   fixSaveList = 1;       // only .save files in the game's save list (no "corrupted save" from steam_autocloud.vdf)
     int   fixDofGreen = 1;       // clean up depth of field's output (the green glow and green flicker)
     int   ultrawide = 1;         // wider than 16:9: keep the 16:9 vertical view and widen the sides (Hor+)
+    int   hudEdges = 1;          // wider than 16:9: the HUD's side elements at the screen's sides (not the middle 16:9)
+    int   hudCracks = 1;         // the HUD's cracked-glass art (health bar, minimap, style meter corners)
     // Graphics (the game's own menu still has motion blur, depth of field, film grain, bloom, SSAO, AA, anisotropy)
     int   vignette = 1, lensDirt = 1, lensFlare = 1, colorGrading = 1, outlines = 1, filmGrain = 1;
     int   noMotionBlur = 0;      // engine launch option: motion blur off everywhere, cutscenes included
@@ -55,6 +57,7 @@ struct Settings {
     char  playerName[32] = "";   // the name other players see (empty: the Steam name)
     int   gameType = 0;          // hosting: 0 story co-op (up to 4 players), 1 free roam and Chaos Squad (up to 8, no story missions)
     char  splitName[5][32] = {}; // split screen: the names of players 2 to 4 (empty: "Player 2" and so on)
+    int   splitOwnSave = 1;      // split screen: each other player first loads their own save, then joins (their own hero and gear)
     char  mpArgs[256] = "";      // extra engine options for the multiplayer launch
     // Advanced
     char  extraArgs[512] = "";   // extra engine launch options, every launch

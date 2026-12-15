@@ -330,3 +330,35 @@ the host is in the world. Player 1 becomes a borderless window on its own tile f
 - **Join screen.** Like Iron Brigade Reborn's: the mod reads every controller (SDL) while it is open and gives the game
   a still controller; each controller is known by its device path, passed to its player's copy as `-sor_padkey`, and
   the keyboard and mouse go to one player's copy (`-sor_seatkbm`), which takes the focus.
+
+## Split screen controllers, each player's own hero, and the HUD on wide screens (1.7)
+
+- **Controller locks.** The game polls XInput on its own thread (0x195f280, context 0x44e07e0: pad count +0x5e8, a ring
+  of 0x58-byte states at +0x5a0) and claims a controller slot with 0x195eac0(slot, 1): `CreateMutexW("Global\{987F1146-
+  E960-11E0-81E8-FB744824019B}Pad<n>")`; if the mutex already exists (ERROR_ALREADY_EXISTS) the slot is another copy's
+  and its input is ignored. Player 1's copy holds Pad0, so before 1.7 the other players' copies never used their
+  controller (the mod delivered it, the game dropped it). Their copies now name their locks `...Pad<n>-SorPlayer<N>`
+  (hook of `CreateMutexW`, other players' copies only). Tested: a test controller on player 2 opened the pause menu
+  and turned the camera.
+- **Each player's own hero.** Joining from the title screen gives a player the game's default hero and loadout: the
+  campaign's player data is only loaded with a save. Joining from inside a loaded single-player game is the original
+  Chaos Squad path (a photo booth): the Chaos Squad search (0x5a2560 on the manager from 0x5a1c00) leaves the offline world and loads
+  the host's, keeping the player's own data. So the other players' copies continue their own newest save first, then
+  search: `title.gfx` `TitleMenu.UpdatePlayAsData` is patched to call `ContinueGame()` when it has saves and the mod
+  answers `SOR_AUTOCONTINUE` with "1" (once, other players' copies, `GuestsLoadOwnSave`). Tested: player 2 joined a
+  new game with its own hero and weapon.
+- **HUD on wide screens.** `HUD.gfx` is a 1920x1080 stage shown whole and centred (Scaleform ShowAll), so a wider
+  window shows space past the stage on both sides, and content placed there is drawn. Each HUD element is a child of a
+  manager (`HUDManager.Init` adds the managers at 0,0; each manager places its element at fixed stage coordinates in
+  `OnContentReady`). The patch moves whole managers: health, ammo, radar, overdrive, objectives, progress bar and
+  scrap by -d, style by +d, and single elements (`scrapManager.scoreCounter` 1560+2d; `messageManager` connection,
+  help and phone queues home+d), where d = (1080 * width / height - 1920) / 2 from `SOR_HUDWIDE`. The cracked-glass
+  clips are `Health.crack` and `top_cracks`, `Radar.cracks` and `cracks_shadow`, `StyleMeter.white_cracks` and
+  `black_cracks` (`SOR_HUDCRACKS`). The block runs at the end of `HUDManager.Init`, at the start of `ShowHUD`, at the
+  start of `UpdateList` when `SOR_HUDDIRTY` says a setting or the window changed, and at the end of the five managers'
+  `OnContentReady`. Markers (POIs) are placed by the game itself (0x12a0760 sets each marker's display position).
+- **Cutscenes in split screen** were tested with a new game: the bus intro (flag 8, this PC's actor) took player 1's
+  window to the whole screen and back.
+- **Idle animations** are not synced. The local idle state (`HeroStateIdleLocal`, update 0x38cf30) only sends its
+  state; fidgets come from animation data (for example a weapon config's `CustomIdleFidgetAnimDriver`) and each game
+  picks them for every hero itself.

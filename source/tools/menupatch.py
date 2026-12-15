@@ -39,6 +39,8 @@ ROWS_VIDEO = [
     ('grading',    'Color Grading',            ['Off', 'On']),
     ('outlines',   'Enemy Outlines',           ['Off', 'On']),
     ('ultrawide',  'Ultrawide: Full Picture',  ['Off', 'On']),
+    ('hudedges',   'Ultrawide: HUD at the Sides', ['Off', 'On']),
+    ('hudcracks',  'HUD Screen Cracks',        ['Off', 'On']),
     ('showfps',    'Frame Rate Counter',       ['Off', 'On', 'With Frame Time']),
     ('vulkan',     'Graphics API (Restart)',   ['DirectX 11', 'Vulkan']),
     ('nomblur',    'Motion Blur Off Everywhere (Restart)', ['Off', 'On']),
@@ -312,7 +314,19 @@ class Patch:
         ins = instrs(a, s.code(m))
         jumps = [(at, ln, ops) for at, c, ops, ln in ins if c == 0x10]
         at, ln, ops = jumps[0]; join = at + ln + ops[0]
-        s.patch_body(m, [(join, items)], 1)
+        # split screen, a player's own save: the other players' copies continue their own game by themselves once the
+        # list is ready (if they have a save), then join player 1 from it.
+        #   if (saveData.length > 0 && ExternalInterface.call('localize', 'SOR_AUTOCONTINUE') == '1') ContinueGame();
+        C = Asm()
+        C.op('getlocal0'); C.op('getproperty', s.harvest(m, 'getproperty', 'saveData')); C.op('getproperty', s.harvest(m, 'getproperty', 'length'))
+        C.op('pushbyte', 0); C.op('ifngt', 'skip')
+        C.op('getlex', s.harvest_any('getlex', 'ExternalInterface')); C.op('pushstring', s.string('localize'))
+        C.op('pushstring', s.string('SOR_AUTOCONTINUE')); C.op('callproperty', s.harvest_any('callpropvoid', 'call'), 2)
+        C.op('pushstring', s.string('1')); C.op('equals'); C.op('iffalse', 'skip')
+        C.op('getlocal0'); C.op('callpropvoid', s.harvest(m, 'getproperty', 'ContinueGame'), 0)
+        C.label('skip')
+        last = [x for x, c, o2, l2 in ins if c == 0x47][-1]
+        s.patch_body(m, [(join, items), (last, C.build())], 3)
         # itemsToShow 5 -> 7 where the stage sets up playAsList (pushbyte 5; setproperty itemsToShow after getproperty playAsList)
         n = 0
         for mm, b in s.P.bodies.items():
@@ -345,6 +359,109 @@ class Patch:
         A.op('pushstring', s.string('|')); A.op('add'); A.op('getlocal', 3); A.op('add')
         A.op('callproperty', s.harvest_any('callproperty', 'call'), 2); A.op('coerce_s'); A.op('setlocal', 6)
         s.patch_body(m, [(at, A.build())], 4)
+        return s
+
+    def var_mn(s, ci, name):
+        """The multiname of a var or const the class declares (its own namespace)."""
+        for tr in s.a.inst[ci]['traits']:
+            if tr[0] in ('var', 'const') and s.a.mn(tr[1]) == name: return tr[1]
+        raise SystemExit('var %s not found' % name)
+
+    def hud_block(s, A, base, R, tag):
+        """The HUD's ultrawide and crack settings, applied to the managers of the HUDManager in register R['base'] (loaded
+        by base(A)). Asks the mod for SOR_HUDWIDE (how far the screen reaches past the 16:9 stage on each side, in stage
+        pixels) and SOR_HUDCRACKS ('0' hides the cracked-glass art). Everything is null-checked: an element that has not
+        loaded yet is left for the next time (ShowHUD, or its manager's OnContentReady)."""
+        a = s.a; H = s.hudcls
+        EI = s.harvest_any('getlex', 'ExternalInterface'); CALL = s.harvest_any('callpropvoid', 'call')
+        X = s.harvest_any('setproperty', 'x'); VIS = s.harvest_any('getproperty', 'visible')
+        n = [0]
+        def lab():
+            n[0] += 1; return '%s_%d' % (tag, n[0])
+        def ask(key):
+            A.op('getlex', EI); A.op('pushstring', s.string('localize')); A.op('pushstring', s.string(key)); A.op('callproperty', CALL, 2)
+        end = lab()
+        base(A); A.op('coerce_a'); A.op('setlocal', R['base'])
+        A.op('getlocal', R['base']); A.op('iffalse', end)
+        ask('SOR_HUDWIDE'); A.op('convert_d'); A.op('setlocal', R['d'])
+        ask('SOR_HUDCRACKS'); A.op('pushstring', s.string('0')); A.op('equals'); A.op('not'); A.op('setlocal', R['c'])
+        def get(src, mn, dst, skip):         # dst = src.mn; if (!dst) goto skip
+            A.op('getlocal', src); A.op('getproperty', mn); A.op('coerce_a'); A.op('setlocal', dst)
+            A.op('getlocal', dst); A.op('iffalse', skip)
+        def push_d(k):                       # k * d
+            A.op('getlocal', R['d'])
+            if k == -1: A.op('negate')
+            elif k != 1: A.op('pushbyte', k & 0xff); A.op('multiply')
+        # whole managers to one side (every element of theirs is on that side of the 16:9 stage)
+        for name, k in s.HUD_SIDES:
+            L = lab(); get(R['base'], s.var_mn(H['HUDManager'], name), R['m'], L)
+            A.op('getlocal', R['m']); push_d(k); A.op('setproperty', X); A.label(L)
+        # single elements: x = home + k * d (their manager stays put, or moves the other way)
+        for mgr, cls, item, home, k in s.HUD_ITEMS:
+            L = lab(); get(R['base'], s.var_mn(H['HUDManager'], mgr), R['m'], L)
+            get(R['m'], s.var_mn(H[cls], item), R['e'], L)
+            A.op('getlocal', R['e']); A.op('pushshort', home); push_d(k); A.op('add'); A.op('setproperty', X); A.label(L)
+        # the cracked-glass art
+        for mgr, cls, item, clips in s.HUD_CRACKS:
+            L = lab(); get(R['base'], s.var_mn(H['HUDManager'], mgr), R['m'], L)
+            get(R['m'], s.var_mn(H[cls], item), R['e'], L)
+            for clip in clips:
+                L2 = lab(); get(R['e'], s.qname(clip), R['t'], L2)
+                A.op('getlocal', R['t']); A.op('getlocal', R['c']); A.op('setproperty', VIS); A.label(L2)
+            A.label(L)
+        A.label(end)
+
+    HUD_SIDES = [('healthManager', -1), ('ammoManager', -1), ('radarManager', -1), ('overdriveManager', -1),
+                 ('objectivesManager', -1), ('progressBarManager', -1), ('scrapManager', -1), ('styleManager', 1)]
+    HUD_ITEMS = [('scrapManager', 'ScrapManager', 'scoreCounter', 1560, 2),              # top right, in a left-side manager
+                 ('messageManager', 'MessageManager', 'connectionQueue', 1840, 1),        # bottom right
+                 ('messageManager', 'MessageManager', 'helpMessageQueue', 1370, 1),
+                 ('messageManager', 'MessageManager', 'phoneMessage', 1784, 1)]
+    HUD_CRACKS = [('healthManager', 'HealthManager', 'health', ['crack', 'top_cracks']),
+                  ('radarManager', 'RadarManager', 'radar', ['cracks', 'cracks_shadow']),
+                  ('styleManager', 'StyleManager', 'styleMeter', ['white_cracks', 'black_cracks'])]
+
+    def build_hud(s):
+        """HUD.gfx: on screens wider than 16:9 the HUD's side elements move out to the screen's sides (the movie is shown
+        whole and centred, so the screen reaches past the 1920-wide stage), and the cracked-glass art can be hidden.
+        The same block runs at the end of HUDManager.Init, at the start of ShowHUD, at the start of UpdateList when the
+        mod says a setting or the window's shape changed (SOR_HUDDIRTY), and when each manager that the block moves or
+        changes has loaded its element."""
+        a = s.a
+        s.pubns = next(i for i, ns in enumerate(a.nss) if ns and ns[0] == 0x16 and a.s(ns[1]) == '')
+        s.class_traits = {}
+        H = s.hudcls = {}
+        for i, ins in enumerate(s.P.inst):
+            nm = a.mn(ins['name'])
+            if nm in ('HUDManager', 'HUDManagerBase', 'HealthManager', 'RadarManager', 'StyleManager', 'ScrapManager', 'MessageManager') and nm not in H:
+                H[nm] = i
+        assert all(H.get(k) is not None for k in ('HUDManager', 'HUDManagerBase', 'HealthManager', 'RadarManager', 'StyleManager', 'ScrapManager', 'MessageManager')), H
+        HUD_MN = s.var_mn(H['HUDManagerBase'], 'hud')
+        def plan(ci, mname, where, from_manager, tag, dirty=False):
+            m = s.method_of(ci, mname); b = s.P.bodies[m]; ins = instrs(a, s.code(m))
+            if where == 'end':
+                at = [x for x, c, ops, ln in ins if c == 0x47][-1]                    # the last returnvoid
+            elif where == 'start':
+                at = next(x + ln for x, c, ops, ln in ins if c == 0x30)               # after pushscope
+            else:
+                at = next(x for x, c, ops, ln in ins if c == 0x5d and a.mn(ops[0]) == where)   # findpropstrict <where>
+            L0 = b['locals']; R = dict(base=L0, d=L0 + 1, c=L0 + 2, m=L0 + 3, e=L0 + 4, t=L0 + 5)
+            A = Asm()
+            def base(A):
+                A.op('getlocal', 0)
+                if from_manager: A.op('getproperty', HUD_MN)
+            if dirty:      # only when the mod says the settings or the window changed (UpdateList runs all the time)
+                EI = s.harvest_any('getlex', 'ExternalInterface'); CALL = s.harvest_any('callpropvoid', 'call')
+                A.op('getlex', EI); A.op('pushstring', s.string('localize')); A.op('pushstring', s.string('SOR_HUDDIRTY'))
+                A.op('callproperty', CALL, 2); A.op('pushstring', s.string('1')); A.op('equals'); A.op('iffalse', tag + '_skip')
+            s.hud_block(A, base, R, tag)
+            if dirty: A.label(tag + '_skip')
+            s.patch_body(m, [(at, A.build())], 6, 6)
+        plan(H['HUDManager'], 'Init', 'Layout', False, 'init')
+        plan(H['HUDManager'], 'ShowHUD', 'start', False, 'show')
+        plan(H['HUDManager'], 'UpdateList', 'start', False, 'upd', True)
+        for nm in ('HealthManager', 'RadarManager', 'StyleManager', 'ScrapManager', 'MessageManager'):
+            plan(H[nm], 'OnContentReady', 'end', True, nm[:3].lower())
         return s
 
     def swap_wheel_icons(s):
@@ -585,9 +702,9 @@ def apply(data, edits):
     out += data[cur:]
     return bytes(out)
 
-def make(path, wheel_only=False, title=False, pois=False):
+def make(path, wheel_only=False, title=False, pois=False, hud=False):
     data = open(path, 'rb').read()
-    p = Patch(data).build_pois() if pois else Patch(data).build_title() if title else Patch(data).build(wheel_only)
+    p = Patch(data).build_hud() if hud else Patch(data).build_pois() if pois else Patch(data).build_title() if title else Patch(data).build(wheel_only)
     edits = p.finish()
     new = apply(data, edits)
     # check: the result parses and the new code disassembles cleanly
@@ -608,6 +725,7 @@ def main():
     root = sys.argv[4] if len(sys.argv) > 4 else None      # ui/export/uimanageras3.swf
     title = sys.argv[5] if len(sys.argv) > 5 else None     # ui/export/lobby/title.gfx
     pois = sys.argv[6] if len(sys.argv) > 6 else None      # ui/export/HUD/POIs.gfx
+    hud = sys.argv[7] if len(sys.argv) > 7 else None       # ui/export/HUD.gfx
     lines = ['// Generated by source/tools/menupatch.py from the game\'s own Options menu files. Do not edit.',
              '// Each entry: the file it fits (size, CRC-32) and the edits (offset, bytes removed, bytes inserted).',
              '#pragma once', '#include <stdint.h>', '',
@@ -615,8 +733,8 @@ def main():
              'struct MenuPatch { const char* name; uint32_t size, crc, newSize; int edits; const MenuEdit* list; };',
              'struct MenuRow { const char* group; const char* key; const char* title; int values; const char* const* labels; };', '']
     patches = []
-    for name, path in (('pause', pause), ('lobby', lobby)) + ((('root', root),) if root else ()) + ((('title', title),) if title else ()) + ((('pois', pois),) if pois else ()):
-        data, edits, new = make(path, name == 'root', name == 'title', name == 'pois')
+    for name, path in (('pause', pause), ('lobby', lobby)) + ((('root', root),) if root else ()) + ((('title', title),) if title else ()) + ((('pois', pois),) if pois else ()) + ((('hud', hud),) if hud else ()):
+        data, edits, new = make(path, name == 'root', name == 'title', name == 'pois', name == 'hud')
         for i, (o, l, n) in enumerate(edits):
             lines.append('static const uint8_t k_%s_%d[] = { %s };' % (name, i, cbytes(n) or '0'))
         lines.append('static const MenuEdit k_%s_edits[] = {' % name)

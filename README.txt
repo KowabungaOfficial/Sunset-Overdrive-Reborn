@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 1.6
+Sunset Overdrive Reborn 1.7
 ===========================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -46,7 +46,7 @@ Playing together (experimental)
   the game's saves go to SunsetOverdriveReborn\GuestSaves, so a friend's world never overwrites your
   story. A friend who falls more than 75 m behind the host is brought next to them ("Follow the host",
   and "Go to the host" on the Multiplayer page).
-  Everyone needs this mod (1.6) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (1.7) and the same Steam version of the game. No VPN needed.
   Your name: "Your name" on the Multiplayer page. It shows in the world list, to the other players
   and over your hero in their game (empty: your Steam name).
 
@@ -69,9 +69,17 @@ Split screen (2 to 4 players on one PC)
   (SunsetOverdriveReborn\SplitScreen\Player N, a copy of yours the first time).
   On the title screen choose SPLIT SCREEN. On the join screen each player presses A on their
   controller, or ENTER for the keyboard and mouse (one player, any number); B or ESC leaves.
-  START or SPACE starts, then Continue Game or Load Game: the others join.
-  2 players: one above the other; 3 or 4: quarters. Cutscenes play on player 1's whole screen.
-  Names for players 2 to 4: F10 > Multiplayer. Each copy uses its own memory and graphics power.
+  START or SPACE starts. The other players' games load their own game (their own hero, weapons
+  and ammo) and join you by themselves once you are playing (Continue, Load or New Game).
+  2 players: one above the other; 3: two on top and one across the bottom; 4: quarters.
+  Cutscenes play on player 1's whole screen. Names for players 2 to 4: F10 > Multiplayer.
+  To change a player's look (body type, gender too), use the Wardrobe in their own game while
+  you are still on the title screen. Each copy uses its own memory and graphics power.
+
+HUD
+  On screens wider than 16:9 (and wide split screen parts) the health bar, weapon gauge and
+  minimap sit at the screen's sides: Options > Advanced Video > Ultrawide: HUD at the Sides.
+  HUD Screen Cracks (same page) Off hides only the cracked-glass art.
 
 Files
   SunsetOverdriveReborn.ini   your settings (the menu writes it)

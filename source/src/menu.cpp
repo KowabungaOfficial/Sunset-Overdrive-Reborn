@@ -78,6 +78,7 @@ static void PatchMovie(uint8_t* e) {
         static bool told[3]; int k = (int)(&p - k_menuPatches);
         if (k < 2 && !told[k]) { told[k] = true; Log("Options menu (%s): the mod's rows added (Gameplay and Advanced Video pages)", p.name); }
         if (k == 2 && !told[k]) { told[k] = true; Log("Keybinds screen: the mouse wheel pictures put the right way round (Next Weapon = wheel down)"); }
+        static bool toldName[8]; if (k >= 3 && k < 8 && !toldName[k]) { toldName[k] = true; Log("Menu file patched: %s", p.name); }
         return;
     }
 }
@@ -127,7 +128,7 @@ static int* RowSetting(const char* key, bool* numeric) {
         { "fov", &cfg.fov, true }, 
         { "fpscap", &cfg.fpsCap, true }, { "sharpen", &cfg.sharpen, true }, { "vignette", &cfg.vignette, false },
         { "lensdirt", &cfg.lensDirt, false }, { "lensflare", &cfg.lensFlare, false }, { "grading", &cfg.colorGrading, false },
-        { "outlines", &cfg.outlines, false }, { "ultrawide", &cfg.ultrawide, false }, { "showfps", &cfg.showFps, false },
+        { "outlines", &cfg.outlines, false }, { "ultrawide", &cfg.ultrawide, false }, { "hudedges", &cfg.hudEdges, false }, { "hudcracks", &cfg.hudCracks, false }, { "showfps", &cfg.showFps, false },
         { "vulkan", &cfg.vulkan, false }, { "drawdist", &cfg.drawDistance, false }, { "detail", &cfg.lodDetail, false }, { "prompts", &cfg.buttonPrompts, false }, { "input", &cfg.inputMode, false },
         { "deadzone", &cfg.deadzone, true }, { "runbg", &cfg.runInBackground, false }, { "mutebg", &cfg.muteInBackground, false },
         { "skipintro", &cfg.skipIntro, false }, { "renderscale", &cfg.renderScale, true }, { "windowmode", &cfg.windowMode, false },
@@ -196,6 +197,7 @@ static void RowSet(int row, int choice) {
     else if (!strcmp(k, "skipintro")) {}
     else if (!strcmp(k, "renderscale") || !strcmp(k, "windowmode")) s_resizePending = true;
     else if (!strcmp(k, "drawdist") || !strcmp(k, "detail")) { extern void ApplyDrawDistance(); ApplyDrawDistance(); }
+    else if (!strcmp(k, "hudedges") || !strcmp(k, "hudcracks")) { extern volatile LONG g_hudGen; InterlockedIncrement(&g_hudGen); }
     SaveSettings();
 }
 
@@ -228,6 +230,14 @@ static const char* Answer(const char* key) {
     }
     if (!strcmp(key, "SOR_CLOSED")) { MenuClosed(); return ""; }
     if (!strncmp(key, "SOR_ALLY|", 9)) { extern const char* AllyName(const char*); return AllyName(key + 9); }
+    if (!strcmp(key, "SOR_HUDWIDE")) { extern const char* HudWide(); return HudWide(); }
+    if (!strcmp(key, "SOR_AUTOCONTINUE")) { extern const char* SplitAutoContinue(); return SplitAutoContinue(); }
+    if (!strcmp(key, "SOR_HUDDIRTY")) { extern const char* HudDirty(); return HudDirty(); }
+    if (!strcmp(key, "SOR_HUDCRACKS")) {
+#ifdef SOR_DEV
+        static int asked = 0; if (asked++ < 40) Log("dev: the HUD asks about its cracks (%s)", cfg.hudCracks ? "shown" : "hidden");
+#endif
+        return cfg.hudCracks ? "1" : "0"; }
     // The title screen's MULTIPLAYER item (after Continue / New Game / Load Game, the single player ones): its label, and
     // choosing it opens the mod's Multiplayer page (host, the list of games, invite codes).
     if (!strcmp(key, "SOR_TITLE_MULTIPLAYER")) return "MULTIPLAYER";
