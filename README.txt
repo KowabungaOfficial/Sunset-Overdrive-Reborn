@@ -1,16 +1,18 @@
-Sunset Overdrive Reborn 1.4
+Sunset Overdrive Reborn 1.8
 ===========================
 
 A mod for the Steam release of Sunset Overdrive (2018).
 
 Install
-  Copy xinput9_1_0.dll and the dxvk folder into the folder that contains Sunset.exe, then start the game.
+  Copy everything in the zip (xinput9_1_0.dll, the dxvk folder and the SunsetOverdriveReborn folder) into the
+  folder that contains Sunset.exe, then start the game.
   The mod's settings are in the game's own Options menu (title screen and pause menu).
   Press F10 (or Back + Start on a controller) for the mod's own menu with every option.
 
 Uninstall
   Delete xinput9_1_0.dll, the dxvk folder, SunsetOverdriveReborn.ini, SunsetOverdriveReborn.log and the
-  SunsetOverdriveReborn folder (it holds your save backups: keep a copy if you want them).
+  SunsetOverdriveReborn folder (it holds the P2P helper, your save backups and the split-screen players' saves:
+  keep a copy of the saves if you want them).
 
 What it does
   - The mod's settings in the game's own Options menu, with a resolution picker (any resolution
@@ -19,11 +21,17 @@ What it does
     the one you use (Options > Gameplay)
   - Draw Distance and Level of Detail settings the engine really uses (Options > Video > Advanced)
   - Controllers work with the Steam overlay on
-  - Fixes the weapon-switch keybind mix-up (the Keybinds screen showed the mouse wheel the wrong way)
+  - Fixes the weapon-switch keybinds: Next and Previous Weapon no longer swap when you apply, and a
+    change takes at once (before, only after leaving the menu)
+  - Fixes the false "Save files have been corrupted" warning (Steam Cloud's steam_autocloud.vdf in the
+    save folder was read as a save)
+  - Guards the depth of field passes against the green glow (pixels that are not numbers are replaced)
   - Vulkan through DXVK by default (DirectX 11 one click away on the Display page)
   - Field of view slider up to 120 and an ultrawide fix (Hor+)
   - Vignette, color grading, lens dirt, lens flare and enemy outlines on or off
-  - Sharpening, and motion blur off everywhere
+  - Sharpening, TAA Sharpness (used while the game's TAA, "TAA (SMAA 2x)", is on), and motion blur off
+    everywhere
+  - Every setting of the F10 menu is also in the game's Options (Monitor, Your Name, multiplayer, split screen)
   - Borderless fullscreen or a window that fits the resolution, on the monitor you pick
   - A frame rate cap of your choice and a frame rate counter
   - PlayStation, Switch and most other controllers, shown to the game as an Xbox pad
@@ -33,27 +41,64 @@ What it does
   - Your saves are backed up every time the game starts (SunsetOverdriveReborn\SaveBackups, the last 10)
 
 Playing together (experimental)
-  One player hosts, friends join their world: free roam and the host's story together. The host
-  keeps every cutscene and their own progress; while you are a guest, the game's saves go to
-  SunsetOverdriveReborn\GuestSaves, so a friend's world never overwrites your story.
-  A friend who falls more than 75 m behind the host is brought next to them ("Follow the host",
+  Game type (chosen by the host on the Multiplayer page):
+    Story co-op (default)       up to 4 players (you and 3 friends): free roam and the host's story
+    Free roam and Chaos Squad   up to 8 players: free roam only, story missions do not start
+  The host keeps every cutscene and their own progress; friends tag along. While you are a guest,
+  the game's saves go to SunsetOverdriveReborn\GuestSaves, so a friend's world never overwrites your
+  story. A friend who falls more than 75 m behind the host is brought next to them ("Follow the host",
   and "Go to the host" on the Multiplayer page).
-  Title screen: MULTIPLAYER (host, the list of games on your network, invite codes).
-  Everyone needs this mod (1.4) and the same Steam version of the game.
+  Everyone needs this mod (1.8) and the same Steam version of the game. No VPN needed.
+  Your name: asked the first time the game starts (type one or keep your Steam name; a controller
+  uses the on-screen keyboard). Change it in Options > Gameplay > Your Name, on the Multiplayer
+  page or in F10. It shows in the world list, to the other players and over your hero in their
+  game. It is kept in SunsetOverdriveReborn.ini only, never in a save. Two players with the same
+  name are shown as "Tommy (1)" and "Tommy (2)".
+  Collectables are shared: whatever one player collects (Fizzie balloons, security cameras, smelly
+  shoes, toilet paper, Overcharge hologram signs and the rest) every player in the game gets too,
+  with the count and the rewards.
 
-  Host:  main menu, F10, Multiplayer page, "Host a game", then Continue or Load Game as usual.
-         The page shows an invite code.
-  Join:  main menu, F10, Multiplayer page, "Find games on this network", or type the host's
-         invite code (SO-XXXX-XXX) or address and press Join.
-  Internet: use a VPN such as Tailscale, ZeroTier or Radmin VPN and join by the host's VPN address.
+  How players connect (MULTIPLAYER on the title screen, or F10 > Multiplayer):
+    Internet          the host's game is the server (a listen server); the router is asked to open
+                      TCP port 39750 (UPnP), and if it won't, friends get in through P2P anyway
+    P2P               through both routers, or through a relay behind strict firewalls
+    Your own network  players on the same network only (a VPN such as Tailscale still works)
+
+  Host:  MULTIPLAYER, "Host a game", then Continue Game or Load Game as usual. The page shows an
+         invite code (Copy button); "Show my game on the world list" lets anyone find it.
+  Join:  MULTIPLAYER, then Join next to a game in the list, or type the host's invite code or
+         address (192.168.1.20 or 203.0.113.7:39750) and press Join.
 
   It is early: the network code was made for Chaos Squad, not the story, and things can go out of
   sync or crash. Chaos Squad matches themselves are not playable yet.
 
+Split screen (2 to 4 players on one PC)
+  Each extra player gets a copy of the game in their part of the screen and their own saves
+  (SunsetOverdriveReborn\SplitScreen\Player N, a copy of yours the first time).
+  On the title screen choose SPLIT SCREEN. On the join screen each player presses A on their
+  controller, or ENTER for the keyboard and mouse (one player, any number); B or ESC leaves.
+  Each player names themselves there (on-screen keyboard: D-pad, A types, X deletes, Y done).
+  START or SPACE starts. The other players' games wait on their title screen for your choice:
+    Continue or Load Game: they load their own game (their own hero, weapons and ammo) and join
+      you by themselves once you are playing.
+    New Game: every player picks an empty slot in their own game and makes their own character;
+      the ready board at the top ("PLAYER 1 READY  PLAYER 2 NOT READY") keeps everyone on the last
+      step until all are done, then A starts, and the other players join you.
+  2 players: one above the other; 3: two on top and one across the bottom; 4: quarters.
+  Cutscenes play on player 1's whole screen. Names for players 2 to 4: F10 > Multiplayer.
+  To change a player's look later (body type, gender too), use the Wardrobe in their own game.
+  Each copy uses its own memory and graphics power (about 4 GB of memory each).
+
+HUD
+  On screens wider than 16:9 (and wide split screen parts) the health bar, weapon gauge and
+  minimap sit at the screen's sides: Options > Advanced Video > Ultrawide: HUD at the Sides.
+  HUD Screen Cracks (same page) Off hides only the cracked-glass art.
+
 Files
   SunsetOverdriveReborn.ini   your settings (the menu writes it)
   SunsetOverdriveReborn.log   what the mod found and did; send it with any bug report
-  SunsetOverdriveReborn\      save backups and guest saves
+  SunsetOverdriveReborn\      save backups, guest saves, split-screen saves
+  SunsetOverdriveReborn\p2p\  sor_p2p.exe and ibr_net.dll (from Iron Brigade Reborn): P2P and the world list
   dxvk\                       DXVK 3.2.1 (zlib licence)
 
 Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.

@@ -240,3 +240,167 @@ The game's own LAN search joins the first game that answers and cannot list game
 255.255.255.255 and each network card's /24 broadcast address); every copy listens on that port (SO_REUSEADDR, so two
 copies on one PC both hear it) and the Multiplayer page lists what it heard in the last six seconds, with Join
 buttons (src/worldlist.cpp).
+
+## Internet play without a VPN, 4 players and split screen (1.5)
+
+The game's network layer is its LAN code (`Net::SessionLan`, `ConnectionManagerLan`, `RoomListLan`). What stops it
+working across routers, found in 1.5:
+
+- It finds rooms with a multicast search (226.0.0.1, UDP 59003; `RoomListLan` binds 59003).
+- It announces the address it got from `gethostbyname(own computer name)` once at start, and players connect to that
+  address with TCP (`send`/`recv`) and UDP (`sendto`/`recvfrom` with `select`, timeout 0). Ports are ephemeral.
+- The UDP receive loop (0x18fc2e0) drops every packet whose source address and port are not exactly the ones the
+  connection announced.
+
+So the mod keeps the game off the real network (`source/src/link.cpp`):
+
+- Every copy of the game gets an address of its own, 127.x.y.z, picked at random at start and returned by the
+  `gethostbyname` hook. Nothing else ever uses that address.
+- UDP: a `sendto` to a player's address becomes a link message; the receiving player's mod hands the packet to its
+  game through `recvfrom` (and makes `select` report it), with the sender's address and port as source, so the filter
+  at 0x18fc2e0 is satisfied. The room search goes to the host's game.
+- TCP: a `connect` to a player's address goes to this copy's own "front door" (a listener on 127.0.0.1), keyed by the
+  game socket's local port; the stream is carried over the link, and the other player's mod connects to its own game
+  from the connecting player's address. (1.5's first try used one proxy listener per player address with
+  SO_REUSEADDR: with several copies on one PC, player 3's connection was accepted by player 2's mod, and copies 3 and
+  4 hung in GameNet state 1. The front door is per copy, so that cannot happen.)
+- The link is one TCP connection per player to the host's mod (port 39750, falling back to 39751 to 39753). Frames are
+  `[u32 length][u8 type][body]`: Hello (version, invite code, address), Welcome, Member, Leave, Listen, Udp, Open,
+  Data, Close, Refuse, Ping, Pong, State (the host is in the world). The host relays between guests, and refuses a
+  fifth player, a wrong invite code or another mod version.
+- The link reaches the host directly (your own network, Internet with the port open by UPnP or by hand) or through a
+  P2P tunnel: `SunsetOverdriveReborn\p2p\sor_p2p.exe` (32-bit) runs Iron Brigade Reborn's `ibr_net.dll` (iroh for the
+  connection, Nostr relays for the world list and invite codes) and talks JSON lines to the mod
+  (`source/src/p2p.cpp`). The lists are namespaced by `sunset-overdrive-reborn/<version>`.
+
+Tested: 4 copies on one PC in the host's world (each sees 4 heroes); P2P between two copies (relay, then direct).
+
+Split screen (`source/src/split.cpp`): player 1's mod hosts, then starts copies with `-sor_player N -sor_tile x,y,w,h
+-sor_pad N -sor_link PORT -sor_code CODE` in a kill-on-close job. A copy for player N is a borderless, non-activating
+window on its tile, reads only controller N, is muted, keeps its saves under `SunsetOverdriveReborn\SplitScreen\Player
+N` (the `SHGetFolderPathW` hook) and never writes the INI; it links to 127.0.0.1 and joins once the host's State says
+the host is in the world. Player 1 becomes a borderless window on its own tile for the time.
+
+## Other findings in 1.5
+
+- **Saves.** The save list enumerates `Saves\<id>\*.*` with `FindFirstFileW`/`FindNextFileW`; any file that is not a
+  save (Steam Cloud's `steam_autocloud.vdf`) comes out as a corrupted save and shows "Save files have been
+  corrupted" (Error.gfx). The mod's hooks hide non-`.save` files from that enumeration.
+- **Keybinds.** Profile global 0x39d1ef0, key rows from 0x39d3da0 (Next/Previous Weapon are rows 12/13 at 0x39d3dd0 /
+  0x39d3dd4). Apply 0x288190 copies the keys and calls the rebind 0x287f90 (0x287550 / 0x287750 / 0x287890). In
+  0x287890, row 12 is bound to profile+0xe08 (the -1 binding) and row 13 to +0xe98 (+1), so the two swap whenever you
+  apply. The live lookup 0x379ed0 reads the player's copy of the bindings (or the profile with no player), and
+  0x37a110 copies the profile's bindings to the player, which the game only does on leaving the menu or loading.
+- **Streaming.** The world (0x125eb90()) keeps a hex database at +0x18088 (220 hexes, count at +0x58) and the loaded
+  set at +0x18094. 0x125e950 decides which hexes are wanted (load at 150 m, unload at 170 m: 11 hexes at a time;
+  farther ones show `hex_N_art_imposter.zone`). Raising the distances crashes on the game's fixed actor pools (2.1x:
+  null actor at 0x181cce0; 1.35x: 0x624ac3 during a fast run), so it stays a developer experiment.
+- **Frame time.** The game's frame time (a double at 0x427cea8) equals real time at a 30 fps cap and uncapped.
+- **Depth of field.** Compute shaders write the UAVs `g_DofOutput` / `g_DofNghOutput` (about 2 passes a frame). The mod
+  replaces texels that are NaN or infinite in them after each pass (`FixDepthOfFieldGreen`).
+
+## Names, 8 players, the split screen join screen and cutscenes (1.6)
+
+- **Title screen.** `title.gfx` shows its list with `itemsToShow` 5. The game's own EXIT TO DESKTOP
+  (`LOC_QUIT_TO_DESKTOP`, with an OK/Cancel question, then `:titleQuitGame`) was the sixth item once 1.4 added
+  MULTIPLAYER, so it was out of view. `tools/menupatch.py` adds SPLIT SCREEN and sets `itemsToShow` to 7.
+- **Names.** All copies of the PC game share one Steam ID and persona (from the Steam emulator's INI), so the game's
+  own name lookups cannot tell players apart. The mod hooks `SteamInternal_ContextInit` and patches the friends
+  interface (vtable slot 0 `GetPersonaName`, slot 7 `GetFriendPersonaName`) to return the chosen name, and the link
+  carries each player's name (Hello and Member; the world list's `SORGAME2` message and the P2P info have it too).
+- **The name over a friend's hero** is `POIAlly`'s `ally_name.txt` in `HUD/POIs.gfx`. The marker's placeholder text
+  is "BashUrFace"; on PC the game calls `POIAlly.Update(mode, x, y, z, a5, a6, a7, a8, a9)` with `a6` (the name)
+  null, so the placeholder stayed. The game updates each marker with 0x12a0760(marker, data, index): `data+0` is the
+  marker's kind (2 = a friend's hero), `data+0xc` where it points (1.9 m above the hero), `data+0x40` the name it would
+  send (empty on PC). It calls the HUD with 0x1954400(hud, "UpdatePOI", values, 10, ...): values are 0x30 bytes each,
+  kind at +0x18 (5 = number, 6 = string), value at +0x20; values 2 and 3 are the marker's place on screen (0 to 1).
+  The HUD script runs later, so the mod notes, for each friend's marker, its screen place and the player whose hero
+  is there (each player's mod sends its hero's position over the link 4 times a second), and the patched
+  `POIAlly.Update` asks `SOR_ALLY|a5|a6|a8|x|y` through `ExternalInterface.call('localize', ...)` and gets the name.
+- **8 players.** The game's session takes up to 16 members (`cmp [session+0x5a88], 0x10`). The link's host takes 4
+  in a story co-op game and 8 in a free roam and Chaos Squad game. In the 8-player game, 0x1244e00
+  (`MissionState::StartMission(state, def, flag)`) is hooked: a mission that the host's own game starts (not one sent
+  by the network, and not from the Chaos Squad caller in 0x5a5390 to 0x5a54f4) does not start.
+- **Split screen picture.** The game boxes its picture to 16:9 with 0x18912f0(viewport, w, h, centred), called from
+  the resize handler 0x17e3260 (and 0x1890f90 at start). Passing centred = false when the window is not 16:9 makes the
+  picture fill a wide half; the HUD stays in the middle 16:9.
+- **Cutscenes in split screen.** `CinematicPlayerStateAction` Activate 0x453430 and Deactivate 0x453690 take
+  (actor, flags); flag 8 hides the HUD (a real cutscene), and 0x17f0d80(actor) says whether the actor is this PC's.
+  While one runs on player 1's game, its window covers the whole screen, on top.
+- **Join screen.** Like Iron Brigade Reborn's: the mod reads every controller (SDL) while it is open and gives the game
+  a still controller; each controller is known by its device path, passed to its player's copy as `-sor_padkey`, and
+  the keyboard and mouse go to one player's copy (`-sor_seatkbm`), which takes the focus.
+
+## Split screen controllers, each player's own hero, and the HUD on wide screens (1.7)
+
+- **Controller locks.** The game polls XInput on its own thread (0x195f280, context 0x44e07e0: pad count +0x5e8, a ring
+  of 0x58-byte states at +0x5a0) and claims a controller slot with 0x195eac0(slot, 1): `CreateMutexW("Global\{987F1146-
+  E960-11E0-81E8-FB744824019B}Pad<n>")`; if the mutex already exists (ERROR_ALREADY_EXISTS) the slot is another copy's
+  and its input is ignored. Player 1's copy holds Pad0, so before 1.7 the other players' copies never used their
+  controller (the mod delivered it, the game dropped it). Their copies now name their locks `...Pad<n>-SorPlayer<N>`
+  (hook of `CreateMutexW`, other players' copies only). Tested: a test controller on player 2 opened the pause menu
+  and turned the camera.
+- **Each player's own hero.** Joining from the title screen gives a player the game's default hero and loadout: the
+  campaign's player data is only loaded with a save. Joining from inside a loaded single-player game is the original
+  Chaos Squad path (a photo booth): the Chaos Squad search (0x5a2560 on the manager from 0x5a1c00) leaves the offline world and loads
+  the host's, keeping the player's own data. So the other players' copies continue their own newest save first, then
+  search: `title.gfx` `TitleMenu.UpdatePlayAsData` is patched to call `ContinueGame()` when it has saves and the mod
+  answers `SOR_AUTOCONTINUE` with "1" (once, other players' copies, `GuestsLoadOwnSave`). Tested: player 2 joined a
+  new game with its own hero and weapon.
+- **HUD on wide screens.** `HUD.gfx` is a 1920x1080 stage shown whole and centred (Scaleform ShowAll), so a wider
+  window shows space past the stage on both sides, and content placed there is drawn. Each HUD element is a child of a
+  manager (`HUDManager.Init` adds the managers at 0,0; each manager places its element at fixed stage coordinates in
+  `OnContentReady`). The patch moves whole managers: health, ammo, radar, overdrive, objectives, progress bar and
+  scrap by -d, style by +d, and single elements (`scrapManager.scoreCounter` 1560+2d; `messageManager` connection,
+  help and phone queues home+d), where d = (1080 * width / height - 1920) / 2 from `SOR_HUDWIDE`. The cracked-glass
+  clips are `Health.crack` and `top_cracks`, `Radar.cracks` and `cracks_shadow`, `StyleMeter.white_cracks` and
+  `black_cracks` (`SOR_HUDCRACKS`). The block runs at the end of `HUDManager.Init`, at the start of `ShowHUD`, at the
+  start of `UpdateList` when `SOR_HUDDIRTY` says a setting or the window changed, and at the end of the five managers'
+  `OnContentReady`. Markers (POIs) are placed by the game itself (0x12a0760 sets each marker's display position).
+- **Cutscenes in split screen** were tested with a new game: the bus intro (flag 8, this PC's actor) took player 1's
+  window to the whole screen and back.
+- **Idle animations** are not synced. The local idle state (`HeroStateIdleLocal`, update 0x38cf30) only sends its
+  state; fidgets come from animation data (for example a weapon config's `CustomIdleFidgetAnimDriver`) and each game
+  picks them for every hero itself.
+
+
+## Mod 1.8
+
+- **Collectables** (`src/collect.cpp`). Every collectable is a component on an actor: `MissionCollectablePickup`,
+  `...Breakable`, `...InteractDecal`, `...InteractCameraView`, `...InteractAim` (vtables 0x24794e0, 0x2479ae8,
+  0x2479698, 0x24797f0, 0x2479998; `MissionCollectableBase` 0x2479590). Virtual function 14 is "collect" (0x30c4b0;
+  the camera view's 0x309b20 checks first). It calls the mission system (global 0x39e5bd0) at 0x2c3930 (system,
+  collection name, objective name, actor): each kind is a "mission" (`COLL_SHOES`, `COLL_BALLOONS`, `COLL_CAMERAS`,
+  `COLL_SIGNS`, `COLL_FLAGS`, `COLL_TAGGING`, `COLL_INTEL`, `COLL_EAVESDROPPING`, `COLL_AINSLEY`, ...; objective
+  `<name>_OBJ`). Component: +0x54 actor handle (0x17ee710), +0x5c the name's CRC, +0x60 name (128 bytes), +0xe0
+  objective. 0x2c3930 starts the mission if needed (0x1244e00), adds the actor's ID (0x17f0990: a 64-bit ID, the same
+  on every PC and in the save) to its list (0x123d010), raises the count (0x1241910 / 0x1244850), gives rewards and
+  sends the "x / y" message. Already collected: 0x1240f90 (index by CRC) and 0x2c55d0 (state: 2 all found, 1 active),
+  then 0x2c8cb0 (name, ID). Each frame the game updates every active collectable with 0x30cba0 (the mod keeps the list
+  from there). The mod shares each collection over the link (message `tShare`, kind 1: the ID and both names) and the
+  other games collect it with the component's own function 14 when it is in their world, else through 0x2c3930 with
+  a stand-in actor (0x17f0990 hooked to give it the ID). Tested both ways in split screen.
+  (Found on the way: `CollectableFoundEvent` is a network event with MissionName, ObjectiveName, NumCollected,
+  NumTotal and ActorCollected; the game's currency kinds include kToiletPaper, kSigns, kFizzieBalloons, kCameras and
+  kUFOs.)
+- **0x5a5390 is not a Chaos Squad mission start.** The table 0x31a6ef0 is the `CraftingSystem` (its vtable's type
+  information says so), and its list is the amp recipes (`configs/Amp_Recipes/AmpRecipe_*.config`, 78 of them):
+  0x5a4f00 finds a recipe by the CRC of its path, and 0x5a5390 starts that recipe's Night Defense mission (by phase,
+  the definitions at recipe +0x58..+0x88). The voting callback 0x54e310 that calls it is the crafting vote. Chaos Squad's
+  own mission start is still to be found (start from `GameManagerRiotSquad` and the riot mission zones).
+- **TAA.** The game's temporal anti-aliasing is the Anti-Aliasing choice SMAA T2x (`VIDEO_OPT_SMAA_T2X`, shown as
+  "SMAA 2x"); its resolve pass is the pixel shader `PS_SmaaResolveReproj` (registered at 0x12d203 into the shader table
+  at 0x377e5xx, code 0x28b4a30, 0x630 bytes). The mod knows TAA is on when that shader is used and sharpens by TAA
+  Sharpness then. On the test PC the choice went back to SMAA when applied (the user preferences save kept SMAA), so
+  the shader was never created; why the game refuses it is not found yet. The option labels are not translated
+  through the text lookup the mod hooks, so the Options menu's `OptionsArrowSelectionWidget.SetPropertyData` passes
+  each choice's text through the mod (`SOR_LABEL|`).
+- **Split screen, new game.** `title.gfx`: the other players' copies wait on the title screen (`SorPoll`, an
+  ENTER_FRAME handler added to `TitleMenu`, asks `SOR_TITLE_POLL`); player 1's `ContinueGame` / `ToLoadSaveSlots` /
+  `ToNewSaveSlots` / `StartNewGameFirstTime` tell the mod first (`SOR_TITLE_CHOSE|c` or `|n`), which tells the others
+  over the link (`tShare` kind 2). The character creator is the Wardrobe's movie (`fortmenu/Vanity_2.swf`,
+  `VanityMenu_2`) in its new game steps (`ProcessLobbyFlowStart`, `m_BootStep` 0..8): the last step's `Close()` first
+  asks `SOR_CREATOR_DONE`; "0" keeps the player on the last step (`m_BootStep--`, `ProcessLobbyFlowEnd()`), and the
+  ready state goes over the link (kind 3).
+- **Memory.** Each copy of the game commits about 4 GB at the title screen; on a 32 GB PC, 4 copies left about 6 GB of
+  commit, so 8 copies on one PC need more memory (or a larger page file) than the test PC had.

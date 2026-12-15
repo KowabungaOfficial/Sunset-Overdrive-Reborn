@@ -16,8 +16,11 @@ for f in imgui imgui_draw imgui_tables imgui_widgets; do [ -f "$OBJ/$f.o" ] || $
 cd src
 $ZIG c++ $T -shared -O2 -s -std=c++17 -fno-exceptions -fno-rtti $DEFS \
   -I"$IMGUI" -I"$IMGUI/backends" -I"$MINHOOK/include" -I"$SDL/include/SDL2" -DSDL_MAIN_HANDLED -DIMGUI_DISABLE_DEMO_WINDOWS \
-  main.cpp hooks.cpp gamecode.cpp d3d.cpp overlay.cpp display.cpp input.cpp pad.cpp net.cpp movies.cpp dump.cpp dev.cpp fixes.cpp online.cpp saves.cpp inflate.cpp menu.cpp prompts.cpp world.cpp coop.cpp worldlist.cpp mpfix.cpp \
+  main.cpp hooks.cpp gamecode.cpp d3d.cpp overlay.cpp display.cpp input.cpp pad.cpp net.cpp movies.cpp dump.cpp dev.cpp fixes.cpp online.cpp saves.cpp inflate.cpp menu.cpp prompts.cpp world.cpp coop.cpp worldlist.cpp mpfix.cpp link.cpp p2p.cpp split.cpp players.cpp collect.cpp \
   "$OBJ"/mh_*.o "$OBJ"/imgui*.o xinput9_1_0.def \
   "$SDL/lib/libSDL2.a" -ld3d11 -ldxgi -lwindowscodecs -lole32 -loleaut32 -luuid -lws2_32 -lwinmm -lshell32 -luser32 -lgdi32 \
   -lsetupapi -limm32 -lversion -lcfgmgr32 -ladvapi32 -o "${OUT:-../out/xinput9_1_0.dll}"
 echo "built ${OUT:-out/xinput9_1_0.dll}"
+# The P2P helper: a small 32-bit program that runs Iron Brigade Reborn's ibr_net.dll (32-bit) for the mod. Ship it with
+# that DLL in SunsetOverdriveReborn\p2p\ (ibr_net.dll: https://github.com/KowabungaOfficial/Iron-Brigade-Reborn).
+cd "$HERE" && $ZIG cc -target x86-windows-gnu -O2 -s p2p/sor_p2p.c -o out/sor_p2p.exe && echo "built out/sor_p2p.exe"

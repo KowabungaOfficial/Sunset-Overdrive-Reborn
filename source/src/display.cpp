@@ -5,6 +5,7 @@
 #include <audiopolicy.h>
 #include <dxgi.h>
 #include <windowsx.h>
+#include <math.h>
 
 static HWND s_hwnd; static WNDPROC o_WndProc; static DWORD s_wndThread;
 static UINT s_bufW, s_bufH; static bool s_swapWindowed = true;
@@ -18,7 +19,9 @@ bool WindowedBufferSize(UINT reqW, UINT reqH, UINT* w, UINT* h);
 // told the window's inside is the picture's size, so its menus and mouse are laid out for the picture; Windows scales
 // the picture to the window, and mouse positions are scaled the same way.
 static bool VirtualClient(int* w, int* h, int* realW = nullptr, int* realH = nullptr);
+extern RECT g_tile; bool SplitGuest(); bool SplitNoFocus(); extern bool g_splitOnTop; int SplitPlayers();
 static RECT MonitorRect(HWND w) {
+    if (g_tile.right > g_tile.left && g_tile.bottom > g_tile.top) return g_tile;      // split screen: this player's part of the screen
     struct Ctx { int want, n; RECT r; bool found; } c = { cfg.monitor, 0, {}, false };
     if (cfg.monitor > 0) EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR m, HDC, LPRECT, LPARAM p) -> BOOL {
         Ctx* c = (Ctx*)p; if (++c->n == c->want) { MONITORINFO mi = { sizeof mi }; GetMonitorInfoW(m, &mi); c->r = mi.rcMonitor; c->found = true; return FALSE; } return TRUE; }, (LPARAM)&c);
@@ -43,8 +46,14 @@ static void Place() {
     }
     if (cfg.windowMode == 1) {
         SetWindowLongPtrW(w, GWL_STYLE, (GetWindowLongPtrW(w, GWL_STYLE) & ~(WS_OVERLAPPEDWINDOW | WS_DLGFRAME)) | WS_POPUP | WS_VISIBLE);
-        SetWindowLongPtrW(w, GWL_EXSTYLE, GetWindowLongPtrW(w, GWL_EXSTYLE) & ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE | WS_EX_TOPMOST));
-        SetWindowPos(w, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW | async);
+        LONG_PTR ex = GetWindowLongPtrW(w, GWL_EXSTYLE) & ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE | WS_EX_TOPMOST);
+        ex &= ~(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+        if (SplitNoFocus()) ex |= WS_EX_NOACTIVATE;                 // split screen: the keyboard and mouse are another player's
+        if (SplitGuest()) ex |= WS_EX_TOOLWINDOW;                   // (and other players' copies stay out of the taskbar)
+        if (g_splitOnTop) ex |= WS_EX_TOPMOST;                      // player 1's cutscene covers every other player's part
+        SetWindowLongPtrW(w, GWL_EXSTYLE, ex);
+        HWND after = g_splitOnTop ? HWND_TOPMOST : SplitPlayers() || SplitGuest() ? HWND_NOTOPMOST : HWND_TOP;
+        SetWindowPos(w, after, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW | async | (SplitNoFocus() || g_splitOnTop ? SWP_NOACTIVATE : 0));
     } else if (cfg.windowMode == 2 && s_bufW && s_bufH) {
         // a framed window whose inside is exactly the game's resolution (PCGamingWiki: the window size did not follow it)
         LONG st = (LONG)((GetWindowLongPtrW(w, GWL_STYLE) & ~WS_POPUP) | WS_OVERLAPPEDWINDOW | WS_VISIBLE);
@@ -84,14 +93,23 @@ void MuteProcess(bool mute) {
 
 // ------------------------------------------------------------ the window procedure (on the window's own thread)
 static bool s_focus = true;
+// Tells the game its window is the active one (WM_ACTIVATEAPP and WM_SETFOCUS, posted so they arrive on the window's
+// thread) without taking the focus from any other window.
+void GameTellActive() { if (s_hwnd) { PostMessageW(s_hwnd, WM_ACTIVATEAPP, TRUE, 0); PostMessageW(s_hwnd, WM_SETFOCUS, 0, 0); } }
 static LRESULT CALLBACK Hook_WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     bool eaten = false; LRESULT r = OverlayWndProc(h, m, w, l, &eaten);
     if (eaten) return r;
     switch (m) {
-    case WM_SOR_PLACE: Place(); return 0;
+    case WM_SOR_PLACE: Place();
+        // split screen: another player's copy never takes the focus, so tell the game it is active once (it then reads
+        // its controller like a game in front)
+        if (SplitGuest()) { static bool told = false; if (!told) { told = true; GameTellActive(); Log("Split screen: this copy told it is the active game"); } }
+        return 0;
+    case WM_MOUSEACTIVATE: if (SplitNoFocus()) return MA_NOACTIVATE; break;    // split screen: only the keyboard player's copy takes the focus
     case WM_ACTIVATEAPP:
         s_focus = w != 0; if (!s_focus) ClipCursor(nullptr);
-        if (cfg.muteInBackground) MuteProcess(!s_focus); else MuteProcess(false);
+        if (SplitGuest()) MuteProcess(true);         // split screen: player 1's copy plays the sound
+        else if (cfg.muteInBackground) MuteProcess(!s_focus); else MuteProcess(false);
         if (!s_focus && cfg.runInBackground) return 0;     // the game never hears it lost the focus, so it does not pause
         break;
     case WM_ACTIVATE:
@@ -182,6 +200,10 @@ static BOOL WINAPI Hook_SetWindowPos(HWND w, HWND after, int x, int y, int cx, i
 typedef HWND (WINAPI *GetFocus_t)(); static GetFocus_t o_GetFocus;
 static HWND WINAPI Hook_GetFocus() {
     HWND r = o_GetFocus();
+#ifdef SOR_DEV
+    { static int n = 0; static DWORD last = 0; if (n < 12 && GetTickCount() - last > 2000) { n++; last = GetTickCount();
+        Log("dev: GetFocus from +0x%llx: %p (game window %p, background %d)", (unsigned long long)((uintptr_t)__builtin_return_address(0) - (uintptr_t)g_exe), (void*)r, (void*)s_hwnd, cfg.runInBackground); } }
+#endif
     if (cfg.runInBackground && s_hwnd && r != s_hwnd && FromGame(__builtin_return_address(0))) return s_hwnd;
     return r;
 }

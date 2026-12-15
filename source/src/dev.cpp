@@ -4,6 +4,8 @@
 //   key <F10|ENTER|ESC|SPACE|TAB|UP|DOWN|LEFT|RIGHT|W|A|S|D|E|Q|R|F|1-9|vk number> [ms] | shot <name> | shotui <name>
 //   set <IniKey> <value> | menu | page <n> | info | launch <arguments> | restart | kill
 #include "common.h"
+#include <psapi.h>
+volatile LONG g_devDumpMovies = 0;
 #include <tlhelp32.h>
 #ifdef SOR_DEV
 void DevPad(int buttons, int lx, int ly, int rx, int ry, int lt, int rt);
@@ -144,7 +146,7 @@ static void Run(char* line) {
     else if (IEquals(cmd, "trig") && a1 && a2) { int v = atoi(a2); bool L = toupper(*a1) == 'L'; DevPad(0, 0, 0, 0, 0, L ? v : 0, L ? 0 : v); Sleep(a3 ? atoi(a3) : 300); DevPad(0, 0, 0, 0, 0, 0, 0); Sleep(100); }
     else if (IEquals(cmd, "key") && a1) Key(Vk(a1), a2 ? atoi(a2) : 120);
     else if ((IEquals(cmd, "shot") || IEquals(cmd, "shotui")) && a1) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dev_%s.jpg", ModDir(), a1); RequestScreenshotTo(p, IEquals(cmd, "shotui")); Sleep(1500); }
-    else if (IEquals(cmd, "set") && a1 && a2) { if (SetSettingByName(a1, a2)) { D3DSettingsChanged(); UpdateGameHooks(); DisplayApply(); } else Log("dev: no setting %s", a1); }
+    else if (IEquals(cmd, "set") && a1 && a2) { if (SetSettingByName(a1, a2)) { extern volatile LONG g_hudGen; InterlockedIncrement(&g_hudGen); D3DSettingsChanged(); UpdateGameHooks(); DisplayApply(); } else Log("dev: no setting %s", a1); }
     else if (IEquals(cmd, "wheel") && a1) { HWND w = GameWindow(); RECT r; GetWindowRect(w, &r); Front();
         PostMessageA(w, WM_MOUSEWHEEL, MAKEWPARAM(0, (short)(atoi(a1) * WHEEL_DELTA)), MAKELPARAM((r.left + r.right) / 2, (r.top + r.bottom) / 2)); Sleep(200); }
     else if (IEquals(cmd, "click") && a1 && a2) {   // click at a fraction of the window (0..1, 0..1)
@@ -163,9 +165,67 @@ static void Run(char* line) {
             const char* b = strrchr(nm, '\\'); Log("dev:   %p: %016llx %s%s+0x%llx", (void*)(a + i * 8), (unsigned long long)v, m ? "" : "", m ? (b ? b + 1 : nm) : "-", m ? (unsigned long long)(v - (uintptr_t)m) : 0ull); }
     }
     else if (IEquals(cmd, "kbtest")) KeybindSelfTest();
+    else if (IEquals(cmd, "kbpatch") && a1) { extern void KeybindPatch(int); KeybindPatch(atoi(a1)); }
+    else if (IEquals(cmd, "kbset") && a1 && a2) { extern void KeybindSet(int, int); KeybindSet(atoi(a1), atoi(a2)); Sleep(300); }
+    else if (IEquals(cmd, "ftime") && a1) { extern void FrameTimesStart(); extern void FrameTimesStop(const char*); if (IEquals(a1, "start")) FrameTimesStart(); else FrameTimesStop(a2 ? a2 : "dev"); }
+    else if (IEquals(cmd, "dtlog")) { extern void DevDtLog(int); DevDtLog(a1 ? atoi(a1) : 300); }
+    else if (IEquals(cmd, "cloudfile") && a1) { extern void DevCloudFile(bool); DevCloudFile(IEquals(a1, "make")); }
+    else if (IEquals(cmd, "hexreach") && a1) { extern void DevHexReach(float); DevHexReach((float)atof(a1)); }
+    else if (IEquals(cmd, "front")) { Front(); }
+    else if (IEquals(cmd, "hexinfo")) { extern void DevHexInfo(); DevHexInfo(); }
+    else if (IEquals(cmd, "dofinfo")) { extern long DofCleanCount(); Log("dev: depth of field passes cleaned so far: %ld (fix setting %d)", DofCleanCount(), cfg.fixDofGreen); }
     else if (IEquals(cmd, "net") && a1) { extern void NetDev(const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1, a2 ? a2 : ""); NetDev(w); Sleep(300); }
     else if (IEquals(cmd, "menurow") && a1 && a2) { extern void DevMenuRow(const char*, int); DevMenuRow(a1, atoi(a2)); Sleep(400); }
     else if (IEquals(cmd, "vjoy")) { extern void DevVirtualJoystick(const char*); DevVirtualJoystick(a1); Sleep(500); }
+    else if (IEquals(cmd, "memfind") && a1) {     // memfind <text>: where a text is in memory (ASCII and UTF-16), with the region it is in
+        char t8[128]; snprintf(t8, sizeof t8, "%s", a1); size_t l8 = strlen(t8); wchar_t t16[128]; MultiByteToWideChar(CP_UTF8, 0, t8, -1, t16, 128); size_t l16 = wcslen(t16) * 2;
+        SYSTEM_INFO si; GetSystemInfo(&si); uint8_t* p = (uint8_t*)si.lpMinimumApplicationAddress; uint8_t* end = (uint8_t*)si.lpMaximumApplicationAddress;
+        int found = 0, regions = 0; unsigned long long bytes = 0; MEMORY_BASIC_INFORMATION mi;
+        ULONGLONG stopAt = GetTickCount64() + 45000;        // at most 20 s (reading memory the game has not touched yet costs it memory)
+        while (p < end && found < 40 && GetTickCount64() < stopAt) {
+            if (!VirtualQuery(p, &mi, sizeof mi)) { p += 0x10000; continue; }
+            uint8_t* b = (uint8_t*)mi.BaseAddress; size_t n = mi.RegionSize; uint8_t* next = b + n; if (next <= p) next = p + 0x1000;
+            DWORD pr = mi.Protect & 0xff;
+            if (mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE)) && mi.Type != MEM_MAPPED &&
+                (pr == PAGE_READWRITE || pr == PAGE_READONLY || pr == PAGE_WRITECOPY || pr == PAGE_EXECUTE_READWRITE) && n < ((size_t)1 << 31)) {
+                regions++; bytes += n;
+                for (size_t i = 0; i + l8 <= n && found < 40; i++) {
+                    if (b[i] != (uint8_t)t8[0]) continue;
+                    bool a = !memcmp(b + i, t8, l8), w = i + l16 <= n && !memcmp(b + i, t16, l16);
+                    if (a || w) { found++; char nm[MAX_PATH] = ""; HMODULE m = nullptr;
+                        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)(b + i), &m) && m) GetModuleFileNameA(m, nm, sizeof nm);
+                        Log("dev: \"%s\" (%s) at %p, region %p size %llx type %lx %s", t8, a ? "text" : "UTF-16", (void*)(b + i), mi.BaseAddress, (unsigned long long)n, mi.Type, nm); i += l8; }
+                }
+            }
+            p = next;
+        }
+        Log("dev: memfind done (%d found in %d regions, %llu MB)", found, regions, bytes >> 20); }
+    else if (IEquals(cmd, "moviedump") && a1) { extern volatile LONG g_devDumpMovies; InterlockedExchange(&g_devDumpMovies, atoi(a1)); Log("dev: menu files %s written to dev_movies", atoi(a1) ? "are" : "are no longer"); }
+    else if (IEquals(cmd, "cine") && a1) { extern void DevCutscene(bool); DevCutscene(atoi(a1) != 0); Sleep(200); }
+    else if (IEquals(cmd, "splitjoin")) { extern void SplitJoinShow(); SplitJoinShow(); Sleep(300); }
+    else if (IEquals(cmd, "splitkey") && a1) { extern bool SplitJoinKey(UINT); SplitJoinKey((UINT)Vk(a1)); Sleep(200); }
+    else if (IEquals(cmd, "splitpad") && a1) { extern void SplitJoinPad(const char*, const char*, int, WORD); SplitJoinPad(a1, a2 ? a2 : "Test controller", 2, (WORD)(a3 ? strtol(a3, nullptr, 16) : 0x1000)); Sleep(200); }
+    else if (IEquals(cmd, "fg")) { HWND w = GameWindow(), f = GetForegroundWindow(); Log("dev: the game's window is %sin front (focus %p, game %p)", f == w ? "" : "not ", (void*)f, (void*)w); }
+    else if (IEquals(cmd, "activate")) { extern void GameTellActive(); GameTellActive(); Log("dev: told the game it is active"); }
+    else if (IEquals(cmd, "padcalls")) { extern int PadCalls(int); int a[4], b[4]; for (int i = 0; i < 4; i++) a[i] = PadCalls(i); Sleep(1000); for (int i = 0; i < 4; i++) b[i] = PadCalls(i);
+        Log("dev: the game read controllers %d %d %d %d times in a second", b[0] - a[0], b[1] - a[1], b[2] - a[2], b[3] - a[3]); }
+    else if (IEquals(cmd, "fakejoin") && a1) { extern void LinkFakeJoin(int); LinkFakeJoin(atoi(a1)); }
+    else if (IEquals(cmd, "missiontest")) {      // 8-player game only: ask the game to start its first mission (the guard should refuse)
+        extern int LinkRole(); extern int LinkMaxPlayers();
+        if (LinkRole() != 1 || LinkMaxPlayers() != 8) Log("dev: missiontest needs an 8-player hosted game");
+        else { uint8_t* ms = *(uint8_t**)((uint8_t*)g_exe + 0x41fb948); uint8_t* arr = ms ? *(uint8_t**)(ms + 0x20) : nullptr; int cnt = ms ? *(int*)(ms + 0x28) : 0;
+            void* def = nullptr; for (int i = 0; i < cnt && !def; i++) { uint8_t* obj = *(uint8_t**)(arr + i * 0x30); if (obj) def = *(void**)(obj + 0x18); }
+            Log("dev: mission state %p, %d missions, first %p", (void*)ms, cnt, def);
+            if (ms && def) ((void (*)(void*, void*, bool))((uint8_t*)g_exe + 0x1244e00))(ms, def, false); } }
+    else if (IEquals(cmd, "split")) {   // split <players> [layout] [kbm] | split stop
+        extern bool SplitStart(int, int, bool); extern void SplitStop(); extern int SplitRunning();
+        if (a1 && IEquals(a1, "stop")) SplitStop();
+        else { int n = a1 ? atoi(a1) : 2; bool ok = SplitStart(n < 2 ? 2 : n > 8 ? 8 : n, a2 ? atoi(a2) : 0, a3 && atoi(a3)); Log("dev: split screen start -> %s", ok ? "started" : "failed"); }
+        Sleep(300); Log("dev: split screen copies running: %d", SplitRunning()); }
+    else if (IEquals(cmd, "mem")) { MEMORYSTATUSEX m = { sizeof m }; GlobalMemoryStatusEx(&m); PROCESS_MEMORY_COUNTERS pc = { sizeof pc }; GetProcessMemoryInfo(GetCurrentProcess(), &pc, sizeof pc);
+        Log("dev: memory: %llu MB of %llu MB free (%lu%% used), page file %llu MB free; this copy %llu MB", m.ullAvailPhys >> 20, m.ullTotalPhys >> 20, m.dwMemoryLoad, m.ullAvailPageFile >> 20, (unsigned long long)(pc.WorkingSetSize >> 20)); }
+    else if (IEquals(cmd, "collect")) { extern void CollectDev(const char*, const char*); CollectDev(a1, a2); Sleep(300); }
+    else if (IEquals(cmd, "chaos")) { extern void ChaosDev(const char*, const char*, const char*); ChaosDev(a1, a2, a3); Sleep(300); }
     else if (IEquals(cmd, "coop")) { extern void CoopDev(const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1 ? a1 : "", a2 ? a2 : ""); CoopDev(w); Sleep(300); }
     else if (IEquals(cmd, "uitex")) { extern void RequestUiTextureCapture(const char*); RequestUiTextureCapture(a1); Sleep(2500); }
     else if (IEquals(cmd, "fovinfo")) { extern void LogFovCallers(); LogFovCallers(); }
@@ -178,7 +238,9 @@ static void Run(char* line) {
         char cur[MAX_PATH], nw[MAX_PATH], old[MAX_PATH];
         snprintf(cur, sizeof cur, "%s\\xinput9_1_0.dll", GameDir()); snprintf(nw, sizeof nw, "%s\\xinput9_1_0.new.dll", GameDir()); snprintf(old, sizeof old, "%s\\xinput9_1_0.old.dll", GameDir());
         if (GetFileAttributesA(nw) == INVALID_FILE_ATTRIBUTES) Log("dev: no xinput9_1_0.new.dll");
-        else { DeleteFileA(old); if (MoveFileExA(cur, old, MOVEFILE_REPLACE_EXISTING) && MoveFileExA(nw, cur, 0)) { Log("dev: DLL replaced, restarting"); RestartGame(); } else Log("dev: update failed (%lu)", GetLastError()); } }
+        else { DeleteFileA(old); bool moved = MoveFileExA(cur, old, MOVEFILE_REPLACE_EXISTING) != 0;
+            for (int k = 2; !moved && k < 20; k++) { snprintf(old, sizeof old, "%s\\xinput9_1_0.old%d.dll", GameDir(), k); DeleteFileA(old); moved = MoveFileExA(cur, old, MOVEFILE_REPLACE_EXISTING) != 0; }   // an older copy may still have .old loaded
+            if (moved && MoveFileExA(nw, cur, 0)) { Log("dev: DLL replaced, restarting"); RestartGame(); } else Log("dev: update failed (%lu)", GetLastError()); } }
     else if (IEquals(cmd, "kill")) { Log("dev: closing"); TerminateProcess(GetCurrentProcess(), 0); }
     else Log("dev: unknown command");
 }

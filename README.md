@@ -4,6 +4,43 @@ Sunset Overdrive on PC, fixed up. The PCGamingWiki issues are fixed, and you get
 slider up to 120, an ultrawide fix, post-processing switches the game never had, a frame rate cap of your choice,
 support for almost every controller, and a modern in-game menu that works with mouse, keyboard or controller.
 
+**New in 1.8: shared collectables, a new game with everyone's own character, names, TAA and every setting in the
+game's menus.** In any game together (online co-op, free roam, split screen), **whatever one player collects every
+player gets**: Fizzie balloons, Fizzco security cameras, smelly shoes, toilet paper, Overcharge hologram signs and the
+rest, with the count and the rewards. In split screen, when player 1 chooses **New Game**, every player starts a new
+game in their own save and **makes their own character**; a **ready board** at the top shows "PLAYER 1 READY  PLAYER 2
+NOT READY", and nobody leaves the character creator until everyone is done. The first time the game starts it asks for
+**your name** (or keep the default), with an on-screen keyboard for controllers, and **two players with the same name**
+are shown as "Tommy (1)" and "Tommy (2)". **TAA Sharpness** sharpens the picture when the game's temporal anti-aliasing
+(now called **TAA (SMAA 2x)** in its Anti-Aliasing option) is on. Every setting of the F10 menu is now also in the
+game's own Options (Monitor, Your Name, how players connect, the world list, what to host, players' own saves), and
+the banner at the start shows only the name and version.
+
+**New in 1.7: split screen players' controllers work, and every player keeps their own hero.** The game claims each
+controller with a lock that only one copy of the game can hold, so until now only player 1's copy could read a
+controller: each copy now has locks of its own. The other players' copies **load their own game first** (their own
+saves, so their own look, weapons and ammo) and then **join player 1 by themselves** as soon as player 1 is playing,
+with a message on their screen while they wait. **Three players** now get two parts on top and one wide part across
+the bottom. On screens wider than 16:9, and in wide split screen parts, the **health bar, weapon gauge, minimap and
+the other side parts of the HUD sit at the screen's sides**, and a new **HUD Screen Cracks** setting hides only the
+cracked-glass art. Story cutscenes were tested in split screen with a new game: they play on player 1's whole screen.
+
+**New in 1.6: your own name, your own controller, and 8 players in free roam.** Set **Your name** on the
+Multiplayer page: it shows in the world list, to the other players and over your hero in their game (where the game
+used to show its leftover "BashUrFace"). **Split screen** starts with a join screen like Iron Brigade Reborn's: each
+player presses A on the controller they want, or ENTER to play with the keyboard and mouse. Two players are now always
+one above the other, each picture fills its half, and **cutscenes play on player 1's whole screen**, not in every
+part. A **free roam and Chaos Squad** game takes **up to 8 players** (story missions are off in it); story co-op still
+takes 4. And **EXIT TO DESKTOP** is back at the bottom of the title screen, under the new **SPLIT SCREEN** item.
+
+**New in 1.5: play over the internet with no VPN, up to 4 players, and split screen.** Choose how players connect
+the way Iron Brigade Reborn does it: **Internet** (a listen server: the host's game is the server), **P2P** (through
+both routers, or a relay) or **your own network**, with a world list and invite codes; a VPN still works but is never
+needed. Story co-op takes **4 players** (the host and 3 friends tagging along), and **split screen** puts 2 to 4 players
+on one PC, each with a copy of the game in their part of the screen. Also fixed: the false **"Save files have been
+corrupted"** warning, **weapon keybinds** that swapped and did not take until you left the menu, and a guard against
+the **green depth of field** artifacts.
+
 **New in 1.4: MULTIPLAYER on the title screen** (next to Continue, New Game and Load Game, which are single player),
 with a **list of games** hosted on your network; a fix for both games crashing when a friend joins a host whose save is
 far into the story; **Controller only** can no longer lock you out; more of the mod's settings in the game's Options
@@ -42,13 +79,14 @@ works offline.
 Installation
 -------
 
-1. Download `Sunset-Overdrive-Reborn-1.4.zip` from the [Releases](../../releases) page.
+1. Download `Sunset-Overdrive-Reborn-1.7.zip` from the [Releases](../../releases) page.
 2. Copy everything in it into the folder that contains `Sunset.exe`.
 3. Start the game. The mod's settings are in the game's Options menu; **F10** (or **Back + Start** on a controller)
    opens the mod's own menu with every option and its explanation.
 
 To uninstall, delete `xinput9_1_0.dll`, the `dxvk` folder, `SunsetOverdriveReborn.ini` / `.log` and the
-`SunsetOverdriveReborn` folder (it holds the save backups: keep a copy if you want them).
+`SunsetOverdriveReborn` folder (it holds the P2P helper, the save backups and the split-screen players' saves: keep a
+copy of the saves if you want them).
 
 
 Features
@@ -74,11 +112,27 @@ Features
   three times farther before they fade out; **Level of Detail** (High, Very High, Maximum) makes the texture streamer
   load sharper textures for distant surfaces sooner. How buildings switch to simpler models in the distance is not
   changed yet.
-- **Play together (experimental):** host or join from the Multiplayer page, by LAN search, address or invite code.
+- **Play together (experimental):** up to 4 players in the host's story, or up to 8 in free roam, over the internet
+  with no VPN (listen server or P2P), or on your own network, each with the name they choose. Host or join from MULTIPLAYER on the title screen: a world list, invite codes or an
+  address. See [Playing together](#playing-together).
+- **Shared collectables:** in a game together, a collectable one player picks up, breaks, tags or scans is collected
+  in every player's game too (with its count, rewards and message), and it disappears from their world. See
+  [Playing together](#playing-together).
+- **Your name** is asked the first time the game starts (type one, or keep the default Steam name), with an on-screen
+  keyboard for controllers. It lives in the mod's settings only, never in a save. Two players with the same name get
+  numbers: "Tommy (1)", "Tommy (2)".
+- **Split screen:** 2 to 4 players on one PC. Each extra player gets a copy of the game in their part of the screen
+  (halves one above the other, or quarters), the controller or keyboard and mouse they pick on the join screen, and
+  their own saves, and joins player 1's game by itself. Cutscenes play on player 1's whole screen. See
+  [Split screen](#split-screen).
+- **HUD on wide screens:** the health bar, weapon gauge, minimap, objectives and style meter move out to the screen's
+  sides instead of the middle 16:9 (Options, Advanced Video, **Ultrawide: HUD at the Sides**), and **HUD Screen
+  Cracks** off hides the cracked-glass art at the corners while keeping the health bar, gauge and minimap.
 - **Ultrawide:** on 21:9 and 32:9 screens the game cropped the top and bottom of the picture; now it shows more at
   the sides instead (Hor+).
 - **Post-processing the game never offered:** vignette, color grading, lens dirt, lens flare and enemy outlines on
-  or off, contrast-adaptive sharpening, and motion blur off everywhere (cutscenes included). Presets: Clean Image and
+  or off, contrast-adaptive sharpening, **TAA Sharpness** (its own amount while the game's TAA is on), and motion blur
+  off everywhere (cutscenes included). Presets: Clean Image and
   Original Look. Motion blur, depth of field, film grain, bloom, SSAO, anti-aliasing and texture filtering stay in the
   game's own Video > Advanced page.
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -99,7 +153,8 @@ Features
   you switch windows), PNG screenshots with F12, and full CPU speed (no efficiency cores on Windows 11).
 - **Save safety:** your saves are backed up every time the game starts (the last 10, in
   `SunsetOverdriveReborn\SaveBackups`), and while you are a guest in a friend's game the game's saves go to
-  `SunsetOverdriveReborn\GuestSaves`, so their world can never overwrite your story.
+  `SunsetOverdriveReborn\GuestSaves`, so their world can never overwrite your story. Files in the save folder that are
+  not saves (Steam Cloud's `steam_autocloud.vdf`) no longer make the game say your saves are corrupted.
 
 
 PCGamingWiki issues
@@ -112,61 +167,148 @@ PCGamingWiki issues
 | Only 16:9 resolutions, from a short list | Any resolution the monitor offers, plus render scale (Options > Video) |
 | Fixed 16:9: ultrawide is zoomed in | Ultrawide fix (Hor+) and FOV slider |
 | Keyboard/mouse and controller fight (weapon wheel, camera, prompts) | Input: **Last used wins** (default), or controller only / keyboard + mouse only. **Controller only** takes over only once you press something on a connected controller, so the keyboard and mouse never stop working with no controller plugged in |
-| Stutter while moving through the city | Vulkan (DXVK), above-normal priority and no power-saving cores |
-| Depth of field green glow on old Nvidia drivers | Turn depth of field off in the game, or update the driver |
-| No multiplayer on PC | Back, experimental: co-op in the host's world, with friends brought along when they fall behind (see [Playing together](#playing-together)); Chaos Squad matches not yet |
+| Stutter while moving through the city | Vulkan (DXVK), above-normal priority and no power-saving cores. Measured in 1.5 at a 120 fps cap: no frame over 20 ms standing still or crossing the city at 30 and 45 m/s |
+| Green glow and flickering corruption with depth of field | The depth of field passes are checked as they run: any pixel that is not a number (what drew the green blocks on some drivers) is replaced by its neighbours. Depth of field can stay on |
+| "Save files have been corrupted" when they are not | Fixed: the game read every file in its save folder as a save, so Steam Cloud's `steam_autocloud.vdf` came out as a corrupted one. Only real saves reach the game now (no Steam Cloud changes or read-only files needed). The same file was behind crashes in the save menus |
+| Weapon-switch keybinds swap, and do not stick | Fixed. The game bound the Next Weapon row's key to "previous" and the other way round, so the two swapped whenever you applied; and a change only took once you left the menu. Both are fixed: what you set is what you get, right away |
+| Textures and shadows flicker on Windows 7 below 1080p | Not reproduced (Windows 11). Keep the game at 1080p or more and use **Render Scale** for a lighter load |
+| The game does not start, or crashes on New Game | Not reproduced in 1.5 (a dozen cold starts and a new game). An antivirus that blocks `Sunset.exe` can cause it |
+| No multiplayer on PC | Back, experimental: up to 4 players in the host's story (8 in free roam) over the internet (no VPN), P2P or your own network, and split screen (see [Playing together](#playing-together)); Chaos Squad matches not yet |
 | Button prompts are always Xbox | PlayStation and Nintendo pictures, chosen by the controller in use (Options > Gameplay > Button Prompts) |
 | No vibration on the Steam version | Not yet: the Steam build sends no vibration to XInput |
-| Weapon-switch keybinds swap | Fixed. The binding was right all along (Next Weapon = wheel down): the game's two mouse wheel pictures were the wrong way round, so the Keybinds screen showed Next Weapon as "wheel up" |
 
 
 Playing together
 -------
 
 **Experimental.** Sunset Overdrive on PC still has Insomniac's own LAN network code, unused since Chaos Squad's
-Xbox servers shut down. The mod brings it back for co-op in the host's world:
+Xbox servers shut down. The mod brings it back for co-op in the host's world. The host chooses the kind of game
+(**Game type** on the Multiplayer page, before hosting):
+
+| Game type | Players | What you can do |
+| --- | --- | --- |
+| **Story co-op** (default) | Up to **4** (the host and 3 friends) | The host's story, missions and cutscenes, with friends tagging along |
+| **Free roam and Chaos Squad** | Up to **8** | Free roam in the host's world, and Chaos Squad when it is playable. Story missions do not start in this game |
+
+In a story co-op game:
 
 - **The host** plays their own save: the story, every cutscene, their progress.
-- **Friends who join** come along in the host's world. You see each other, free roam together and fight the same
-  enemies, and you can tag along on the host's story missions.
+- **Friends who join** tag along in the host's world. You see each other, free roam together and fight the same
+  enemies, and you can come along on the host's story missions.
 - **Following the host:** if a friend is more than 75 m from the host for a few seconds (a cutscene, a mission start
   or fast travel moved the host on), the game's own hero warp brings them next to the host, with a loading screen when
   it is far. **Go to the host** on the Multiplayer page does it at once, and **Follow the host** turns the automatic
   part off for free roaming on your own. When the host dies, the checkpoint restart brings everyone back anyway.
 
-Everyone needs the same version of Sunset Overdrive Reborn (1.4) and the same Steam version of the game.
+Everyone needs the same version of Sunset Overdrive Reborn (1.8) and the same Steam version of the game.
+
+**Your name:** the first time the game starts, the mod asks for it (type one, or **Use the default**: your Steam name);
+a controller types on the on-screen keyboard (D-pad and A, then **Use this name**), a keyboard just types (ENTER when
+done). Change it later in Options, Gameplay, **Your Name** (choose CHANGE NAME), on the Multiplayer page, or in F10. It
+is what the world list, the join screen and the other players see, and the name over your hero in their game. It is
+saved as `Name=` under `[Multiplayer]` in `SunsetOverdriveReborn.ini` (and `NameChosen=1`), never in a save, so
+changing it never touches your game. When two players have the same name, the host numbers them in the order they
+joined: "Tommy (1)" and "Tommy (2)".
+
+**Collectables are shared.** In a game together (online co-op, free roam, split screen), anything one player collects
+counts for every player: Fizzie balloons, Fizzco security cameras, smelly shoes, toilet paper, Overcharge hologram
+signs, flags, tags, intel and the rest. Each game collects it the game's own way (the count goes up, the "12 / 50"
+message shows, rewards for every so many are given, and its save remembers it). A collectable near the other player
+disappears from their world at once; one elsewhere is already collected when they get there. One they already had is
+left alone, so nothing is counted twice.
 
 The title screen keeps single player and multiplayer apart, the way co-op games such as Saints Row do: **Continue
-Game**, **New Game** and **Load Game** are single player, and **MULTIPLAYER** opens the Multiplayer page (host, the
-list of games, invite codes). The same page is in the mod menu (F10).
+Game**, **New Game** and **Load Game** are single player, and **MULTIPLAYER** opens the Multiplayer page. The same page
+is in the mod menu (F10).
 
-**To host:** title screen, **MULTIPLAYER**, **Host a game**. Then press Continue Game or Load Game as usual. The page
-shows your invite code, and your game appears in friends' game lists. Friends can join while you play.
+**How players connect** (Multiplayer page, before you host or join). No VPN is needed for any of them:
 
-**To join:** title screen, **MULTIPLAYER**. Games hosted on your network are listed with their player count: press
-**Join** next to one. Or type the host's invite code (`SO-XXXX-XXX`) or address and press **Join**. The game loads the
-host's world. The list also works over VPNs that pass broadcasts (ZeroTier, Radmin VPN); with Tailscale use the code.
+| Choice | How it works |
+| --- | --- |
+| **Internet** (default) | A listen server: the host's game is the server, and friends connect straight to it. The mod asks the host's router to open TCP port 39750 (UPnP); if the router will not, friends still get in through P2P, with nothing to set up |
+| **P2P** | Players connect through both routers (hole punching), or through a relay when a firewall is strict. No port to open |
+| **Your own network** | Only players on the same network (LAN), found by themselves in the list |
 
-**Over the internet:** use a VPN that puts you on one network, such as [Tailscale](https://tailscale.com),
-[ZeroTier](https://www.zerotier.com) or [Radmin VPN](https://www.radmin-vpn.com), and join by the host's VPN address
-(or the invite code the host's page shows while the VPN is the main network). Without a VPN, internet play is not
-there yet.
+A VPN (Tailscale, ZeroTier, Radmin VPN) still works with any of them, but is never required.
+
+**To host:** title screen, **MULTIPLAYER**, choose how players connect, **Host a game**, then Continue Game or Load
+Game as usual. The page shows your **invite code** (8 letters and digits, with a Copy button). Tick **Show my game on
+the world list** to let anyone find it; otherwise friends join with the code. Friends can join while you play.
+
+**To join:** title screen, **MULTIPLAYER**. The list shows games on your network and public games on the internet,
+with their player count and kind of game: press **Join** next to one (**Refresh the world list** looks again). Or type the host's
+invite code, or an address (`192.168.1.20`, `203.0.113.7:39750`), and press **Join**. The game loads the host's world.
+
+Under the hood: the game's network code only ever spoke to addresses on one network, and it drops any packet that
+does not come from the exact address and port a player announced. So the game never talks to the real network: every
+copy of the game gets an address of its own that only the mod knows, and the mod carries everything between players
+over one connection per player to the host (the host's mod is the hub). That connection goes straight to the host's
+PC, or through a P2P tunnel. P2P and the world list use `ibr_net.dll` from
+[Iron Brigade Reborn](https://github.com/KowabungaOfficial/Iron-Brigade-Reborn) (iroh connections, Nostr relays for
+the list and the invite codes), run by the small `sor_p2p.exe` helper because that library is 32-bit.
 
 What to expect:
 
 - It is early: the game's network code was written for 2014's Chaos Squad, not for the story, and things can go out
-  of sync or crash, mostly for the player who joins. The mod already fixes the crashes found so far.
+  of sync or crash, mostly for the players who join. The mod already fixes the crashes found so far.
 - Your own story is safe while you are a guest (see Save safety above).
-- Chaos Squad itself (its lobby, missions and voting) is not playable yet. Work has started: every Chaos Squad mission
-  is still in the PC game's data, as extra zones of the city, and in a developer build the mod can now switch the game
-  into Chaos Squad mode and make it load the Chaos Squad base zone (RS_GLOBAL). The notes below have the details.
-- On a PC that runs two copies for testing, turn on **Keep running in the background**.
+- Chaos Squad itself (its lobby, missions and voting) is not playable yet. Every Chaos Squad mission is still in the PC
+  game's data, as extra zones of the city, and in a developer build the mod can switch the game into Chaos Squad mode
+  and load the Chaos Squad base zone (RS_GLOBAL). The notes below have the details.
 
 How it works, with the code addresses, is in [`source/CHAOS-SQUAD-NOTES.md`](source/CHAOS-SQUAD-NOTES.md). In short:
 the PC build never calls the session's Host function, it encrypts every message with an Xbox Live key it does not
 have (so every message was empty), and the main menu never marks itself ready for online play without a loaded save.
 The mod hosts the session itself, starts the game with `-cryptography none`, and marks the menu ready.
 
+
+Split screen
+-------
+
+2 to 4 players on one PC, the way Iron Brigade Reborn does it: the game draws one player's view, so each extra player
+gets **a copy of the game of their own**, in their part of the screen, and it joins player 1's game by itself.
+
+1. Plug in a controller for each player who wants one.
+2. On the title screen, choose **SPLIT SCREEN** (or F10, **Multiplayer**, **Choose players**). The join screen opens.
+3. Each player presses **A** on the controller they will play with, or **ENTER** on the keyboard to play with the
+   keyboard and mouse. Players are numbered in the order they join. **B** or **ESC** leaves.
+   Each player can name themselves there: a player who has no name yet starts on the name editor (a controller types
+   on its on-screen keyboard: D-pad, A to type, X to delete, Y when done; the keyboard types, ENTER when done). **Y**
+   (or **TAB**) changes a name later. Each card shows **READY** once its name is done.
+4. When everyone is in, press **START** or **SPACE**. The other players' games start in their parts of the screen and
+   wait on their title screen for player 1's choice.
+5. Player 1 presses **Continue Game** or **Load Game**: the other players **load their own game** (their own hero,
+   weapons, ammo and progress) and **join player 1 by themselves** as soon as player 1 is playing (a few seconds; even
+   during player 1's opening cutscene).
+   Or player 1 presses **New Game**: every player's game goes to its New Game save slots, each player picks an empty
+   slot and **makes their own character** (body type, face, skin, hair and the rest). A **ready board** at the top of
+   every part shows who is done ("PLAYER 1  READY    PLAYER 2  NOT READY"); a player who finishes first stays on the
+   last step until everyone is ready ("Everyone is ready: press A to start"). Then each game starts, and the other
+   players join player 1.
+   Until they are in, each of the other games shows what it is doing at the bottom of its part.
+
+- **Screen layout:** 2 players one above the other; 3 players with players 1 and 2 side by side on top and player 3
+  across the whole bottom; 4 players in quarters. Each picture fills its part.
+- **HUD:** in a wide part the health bar, weapon gauge, minimap, objectives and style meter sit at the part's sides
+  (Options, Advanced Video, **Ultrawide: HUD at the Sides**).
+- **Controls:** each player plays with what they chose on the join screen, and a game only reads its own player's
+  controller. One player can have the keyboard and mouse: any player, not only player 1.
+- **Each player's own hero:** players 2 to 4 keep their saves in `SunsetOverdriveReborn\SplitScreen\Player N` (a copy
+  of player 1's the first time), and their copy continues the newest of them before joining, so they keep their own
+  look, weapons and ammo. To change a player's look, body type or gender, use the game's Wardrobe in that player's own
+  game: start split screen and let them play while player 1 is still on the title screen (they join when player 1
+  starts). A player with no save of their own joins from the title screen with the game's default hero. This is
+  `GuestsLoadOwnSave=1` under `[SplitScreen]` in `SunsetOverdriveReborn.ini` (0: everyone joins from the title screen).
+- **Cutscenes** play on player 1's whole screen, on top of the other parts, and the parts come back when it ends.
+- **Names:** each player names themselves on the join screen (player 1's is **Your name**); players 2 to 4 can also
+  be named on the Multiplayer page (F10), under Split screen. Each name shows over that player's hero.
+- **Collectables** one player gets are everyone's (see Playing together).
+- **Sound** comes from player 1's game only.
+- Split screen hosts a story co-op game (up to 4), so friends on the internet can join too.
+- **End split screen** (F10, Multiplayer) closes the other games and gives player 1 the whole screen back; closing
+  player 1's game closes them too.
+- Every copy of the game uses memory and graphics power of its own: 4 players need a strong PC (tested on a Radeon
+  RX 9070 XT at 3840x2160).
 
 Tested
 -------
@@ -185,8 +327,61 @@ leaves and finds the game in the list again); and Chaos Squad mode switching its
 Plugging in and unplugging controllers was tested with virtual DualSense, DualShock 4, Switch Pro and Xbox
 controllers created through SDL (the same path a real controller takes): the pictures changed on plug-in each time.
 Draw Distance and Level of Detail are hooked into the game's code and confirmed active in the log, but a side-by-side
-screenshot at night did not show a clear difference: tell me what you see in daylight. Controllers, ultrawide screens,
-the input modes and playing over a real network or VPN are not tested yet: report what you find.
+screenshot at night did not show a clear difference: tell me what you see in daylight.
+In 1.5: four copies of the game in one world (the host and three players, on one PC: each saw all four heroes); a
+P2P between two copies (the guest found the invite code on the Nostr relays, connected through the iroh relay and
+then straight, and joined); your-own-network joining by invite code; split screen with 2 players (side by side) and with 4
+(quarters), all in the host's world; the save warning with `steam_autocloud.vdf` in the save folder (shown before,
+gone now, and the Load Game list right); Next and Previous Weapon set to new keys and checked through the game's own
+input lookup right after Apply; frame times standing still and crossing the city at 30 and 45 m/s (120 fps cap, worst
+frame 19 ms, no hitches); game time against real time at a 30 fps cap and uncapped (the same: nothing in the physics
+was found to depend on the frame rate); a new game from the title screen; and over a dozen game starts with no crash. The
+depth of field guard ran on over 100,000 passes with no cost, but the green glow itself never appeared on this AMD
+card, so whether it is gone on the drivers that showed it is for you to tell me. A router that opens the port by UPnP
+was not available (the test router refused), so the Internet choice was tested through its P2P fallback. Real
+controllers, ultrawide screens and players on two different PCs over the internet are not tested yet: report what you
+find.
+In 1.6: the title screen with all seven items (EXIT TO DESKTOP shows again and asks before quitting); the split screen
+join screen (player 1 on the keyboard and a test controller for player 2, and the other way round) and two players one
+above the other, both pictures filling their halves, in the host's world; the names over the heroes ("Player 2" in the
+host's game and the host's name in player 2's, matched to each hero by where it is on screen); a cutscene in split
+screen (the game's cutscene signal set by hand) taking player 1's game to the whole screen and back; the player limits
+with test connections (a story co-op host let in 4 and turned the 5th away, a free roam host let in 8 and turned the
+9th away); and a story mission asked for in a free roam game for 8 (it did not start, and the notice showed). Not
+tested in 1.6: eight real copies of the game in one world, 3 or 4 players in split screen, and a real story cutscene
+during split screen.
+In 1.7: a new game in split screen (an empty save slot): its opening story cutscene took player 1's game to the whole
+screen and gave player 1 the top half back when it ended, and player 2 joined by itself during it; player 2's
+controller (a test controller) opening its pause menu and turning its camera, which did nothing before 1.7; player 2
+loading its own save and joining player 1 from it with its own hero and weapon (player 1 had just started a new game
+with no weapon); three players (two quarters on top, player 3 across the bottom, all in player 1's world); the HUD at
+the sides of 32:9 parts (health bar, weapon gauge and minimap at the left edge) and back to 16:9 for the full-screen
+cutscene; HUD Screen Cracks off and on while playing; and the waiting message on player 2's screen. Not done in 1.7:
+idle animations are not kept the same between players (each game still picks a hero's idle fidgets itself). Not
+tested: a 21:9 monitor (the HUD was tested in 32:9 split screen parts), the Wardrobe in a split screen player's game,
+and real controllers.
+In 1.8 (with the developer build's test hooks: the commands, controller and keys below go through the mod, not real
+hands): the first-start name prompt (the controller moving over the on-screen keys and typing, the keyboard typing,
+Backspace and ENTER; the name saved only to the mod's settings); Options, Gameplay, **Your Name** (the default name, and
+CHANGE NAME opening the editor); every new row in the game's Options set to a choice and back (TAA Sharpness, how
+players connect, the world list, what to host, players' own saves, HUD Screen Cracks; Monitor shows the monitors);
+the Anti-Aliasing option showing **TAA (SMAA 2x)**; the start banner showing only "Sunset Overdrive Reborn 1.8"; split
+screen with **New Game**: player 2's game went to its own save slots by itself, both players made a character (player
+2 a woman, player 1 a man), the ready board showed NOT READY / READY, player 1 waited on the last step until player 2
+was done, then both games started and player 2 joined player 1 in the train station with her own character; both
+players moving and turning their cameras; split screen with **Continue** for 2, 3 and 4 players (each continuing their
+own game, then all in player 1's world in the city, each with their own hero, all four moving and looking around);
+**shared collectables** both ways (player 1 collected smelly shoes and player 2's game counted them; player 2 collected
+one and player 1's game collected it too, in sight). Not done or not working in 1.8, said plainly: **Chaos Squad is
+still not playable** (the call the mod's notes took for "start a Chaos Squad mission" turned out to start the crafting
+system's Night Defense missions, so no Chaos Squad mission was started); **eight real copies of the game in one world
+were not run**: on this test PC (32 GB of memory) each copy reserves about 4 GB, and with 4 copies only 6 GB of the
+memory Windows can hand out was left, so 8 copies would have run the PC out of memory (the 8-player limit itself was
+tested with test connections in 1.6, and the mod's developer split screen can now start up to 8 copies for a PC that
+has the memory); the game's **TAA** did not stay on when chosen and applied in its Options on this PC (it went back to
+SMAA), so TAA Sharpness could not be seen working; the **Wardrobe** in a split screen player's game (the character
+creator, which is the Wardrobe's own screen, was used by both players); idle animations are still not kept the same
+between players; real controllers.
 
 
 Supported game versions
@@ -200,15 +395,18 @@ on the build. `SunsetOverdriveReborn.log` says what was found.
 Not there yet
 -------
 
-- **Model level of detail:** buildings and props still switch to their simpler models at the game's own distances.
+- **Building detail in the distance:** the city streams in as 220 hexagonal tiles, loading the 11 within about 150 m
+  in full and showing the rest as simplified "imposter" models. Loading more tiles in full was tried in 1.5 and works
+  for a moment, but the game's pools of objects are a fixed size and it crashes (at 1.35x and 2.1x the distance), so
+  buildings keep switching at the game's own distance. The code stays in the developer build, off.
 - **A few button pictures** in some pause and crafting menus (the big A/B/X/Y on splatters) are still Xbox; the
   pictures from the game's main button set (the one the Options menu and most prompts use) follow the setting.
 - **Chaos Squad matches.** The missions are in the game's files and a developer build can switch the game into Chaos
-  Squad mode (its base zone loads), but its menus, voting and matches do not start yet.
-- **Split screen.** The game draws one player's view; up to four players on one PC needs a second camera, HUD and
-  controller-to-player mapping that the engine does not have.
-- **Internet play without a VPN.** The game's network code needs the host's address to be reachable; there is no
-  relay or NAT punch-through yet.
+  Squad mode (its base zone loads), but its menus, voting and matches do not start yet. The way to start one of its
+  missions is not found yet (see `source/CHAOS-SQUAD-NOTES.md`).
+- **TAA:** the game's own temporal anti-aliasing (SMAA 2x) went back to SMAA when applied on the test PC; TAA Sharpness
+  is ready for when it is on.
+- **Flicker on Windows 7 below 1080p** is not reproduced on Windows 11 (see the table above).
 
 
 Building from source
@@ -221,8 +419,12 @@ as the compiler.
 pip install ziglang       # Zig 0.17
 cd source
 ./get-deps.sh             # Dear ImGui, MinHook, SDL 2, DXVK
-./build.sh                # -> out/xinput9_1_0.dll
+./build.sh                # -> out/xinput9_1_0.dll and out/sor_p2p.exe
 ```
+
+The release puts `sor_p2p.exe` and `ibr_net.dll` (from the
+[Iron Brigade Reborn](https://github.com/KowabungaOfficial/Iron-Brigade-Reborn) release, same author, MIT) in
+`SunsetOverdriveReborn\p2p\`.
 
 `DEV=1 ./build.sh` makes the developer build: it can write the game's decrypted code to a file for study
 (Ctrl+Shift+F11) and takes test commands from `SunsetOverdriveReborn_cmd.txt`. Never share the dump: it is the game's code.
@@ -233,6 +435,7 @@ Credits
 
 [Dear ImGui](https://github.com/ocornut/imgui), [MinHook](https://github.com/TsudaKageyu/minhook),
 [SDL 2](https://www.libsdl.org/), [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) and
-[DXVK](https://github.com/doitsujin/dxvk); the
+[DXVK](https://github.com/doitsujin/dxvk); P2P and the world list through Iron Brigade Reborn's `ibr_net.dll`
+([iroh](https://github.com/n0-computer/iroh) and [Nostr](https://github.com/nostr-protocol/nostr) crates); the
 sharpening follows AMD FidelityFX CAS. Licences in `THIRD-PARTY-NOTICES.txt`. Sunset Overdrive belongs to Insomniac
 Games and Microsoft; this project is not affiliated with them.

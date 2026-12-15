@@ -8,6 +8,10 @@
 #include "MinHook.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <string>
+#include <stdarg.h>
+#include <ctype.h>
+#include "json.h"
 
 static uint8_t* Base() { return (uint8_t*)g_exe; }
 template <class T> static T At(uint32_t rva) { return (T)(Base() + rva); }
@@ -110,9 +114,22 @@ static void Search(void*) {
 }
 // ------------------------------------------------------------ what the Multiplayer page uses
 bool InWorld();
-bool NetSetPeer(const char* host);
 const char* NetLocalIp();
 static const uint32_t kHostLocal = 0x552b60;
+int LinkRole(); bool LinkHost(const char* secret); bool LinkJoin(const char* host, uint16_t port, const char* secret); void LinkStop(); uint16_t LinkPort();
+int LinkPlayers(); const char* LinkRefused();
+bool P2pStart(); int P2pState(); void P2pHost(bool pub, const char* code, int linkPort, const char* info); void P2pInfo(const char* info); void P2pUnhost();
+void P2pSearch(); int P2pList(WorldListItem* out, int max, char (*peers)[96]); bool P2pGameOf(const char* peer, std::string* addrs, char* direct, size_t dn);
+bool P2pFindInvite(const char* code, char* peer, size_t pn, std::string* addrs, char* direct, size_t dn, char* name, size_t nn);
+int P2pTunnel(const char* peer, const std::string& addrs, char* why, size_t wn); bool P2pTunnelDirect(); void P2pCloseTunnels(); bool P2pOnList(); const char* P2pExternal();
+void NetOpenPort(int port); bool NetUpnpState(char* pub, size_t n);
+static char s_status[200], s_code[12], s_how[200];
+static volatile LONG s_joinBusy = 0;
+const char* OnlineStatus() { return s_status; }
+const char* OnlineCode() { return s_code; }
+const char* OnlineHowReached() { return s_how; }
+static void Status(const char* fmt, ...) { va_list a; va_start(a, fmt); vsnprintf(s_status, sizeof s_status, fmt, a); va_end(a); Log("Multiplayer: %s", s_status); }
+
 OnlineInfo OnlineGetInfo() {
     OnlineInfo o = {}; o.ready = s_ok; o.inWorld = InWorld(); if (!s_ok) return o;
     uint8_t* gs = *At<uint8_t**>(kGameNet); int st = *At<int*>(kGameNetState);
@@ -121,34 +138,146 @@ OnlineInfo OnlineGetInfo() {
     bool online = gs && sess && gs[0x3d];
     if (online && st == 9) { o.members = *(uint32_t*)(sess + 0x5a88); o.phase = ((bool (*)(void*))At<void*>(kIsHost))(gs) ? 1 : 4; }
     else if (st >= 1 && st <= 8 || (css >= 2 && css <= 6) || s_hostWait) o.phase = 3;
-    else if (css == 1 || s_searchTry) o.phase = 2;
+    else if (css == 1 || s_searchTry || s_joinBusy) o.phase = 2;
     return o;
 }
-void OnlineHost() { s_stayInWorld = false; if (s_ok) RunOnGameThread(Host, nullptr); }
+// The invite code: 8 letters and digits people can read out (no 0/O, 1/I/L confusion).
+static void MakeCode(char* out) {
+    static const char kA[] = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"; LARGE_INTEGER q; QueryPerformanceCounter(&q);
+    uint64_t x = (uint64_t)q.QuadPart * 6364136223846793005ull + GetCurrentProcessId() * 1442695040888963407ull + GetTickCount64();
+    for (int i = 0; i < 8; i++) { x ^= x >> 29; x *= 0xbf58476d1ce4e5b9ull; out[i] = kA[(x >> 33) % (sizeof kA - 1)]; } out[8] = 0;
+}
+// What other players see about this game on the world list.
+static void InfoJson(std::string& j, int players) {
+    char pub[64] = ""; bool up = cfg.netMode == 0 && NetUpnpState(pub, sizeof pub) && *pub;
+    extern int LinkMaxPlayers();
+    JOut o; o.Raw("{\"name\":"); o.Str(PlayerDisplayName()); j = o.Text();
+    char t[400]; snprintf(t, sizeof t, ",\"players\":%d,\"max\":%d,\"world\":%s,\"v\":\"%s\"", players, LinkMaxPlayers(), InWorld() ? "true" : "false", SOR_VERSION); j += t;
+    if (up) { snprintf(t, sizeof t, ",\"addr\":\"%s:%d\"", pub, LinkPort()); j += t; }
+    j += "}";
+}
+void OnlineHost() {
+    s_stayInWorld = false; if (!s_ok) return;
+    MakeCode(s_code);
+    if (!LinkHost(cfg.mpPublic ? "" : s_code)) { Status("Could not host: the mod's port (%d) is in use by another program", 39750); *s_code = 0; return; }
+    if (cfg.netMode == 0) { NetOpenPort(LinkPort()); snprintf(s_how, sizeof s_how, "Internet: players connect to this PC (port %d, opened on your router if it allows), or through P2P", LinkPort()); }
+    else if (cfg.netMode == 1) snprintf(s_how, sizeof s_how, "P2P: players connect through both routers, or a relay");
+    else snprintf(s_how, sizeof s_how, "Your network only: players on this network see the game in their list");
+    if (cfg.netMode <= 1) { std::string info; InfoJson(info, 1); P2pHost(cfg.mpPublic != 0, s_code, LinkPort(), info.c_str()); }
+    Status("Hosting: invite code %s", s_code);
+    RunOnGameThread(Host, nullptr);
+}
 // Every game tick: a player who is joining or has joined someone else's game is a guest (their saves are kept apart);
 // they stop being one once they are back at the main menu with no online game.
 void SavesSetGuest(bool on); bool SavesGuest();
+static int s_lastPlayers = -1; static bool s_lastWorld = false; static ULONGLONG s_lastInfo = 0;
 void OnlineTick() {
     if (!s_ok) return;
     uint8_t* gs = *At<uint8_t**>(kGameNet); if (!gs) return;
     int st = *At<int*>(kGameNetState); uint8_t* cs = ((uint8_t* (*)())At<void*>(kCsMgr))(); int css = cs ? cs[0x10a0] : 0;
     uint8_t* sess = *(uint8_t**)(gs + 8); bool online = sess && gs[0x3d];
     bool host = online && st == 9 && ((bool (*)(void*))At<void*>(kIsHost))(gs);
-    if (s_hosting && !online && !s_hostWait && st != 1) s_hosting = false;   // the session it hosted is gone
+    if (s_hosting && !online && !s_hostWait && st != 1) {   // the session it hosted is gone: so is the link
+        s_hosting = false; if (LinkRole() == 1) { LinkStop(); P2pUnhost(); *s_code = 0; *s_how = 0; Status("Stopped hosting"); } }
     extern void CoopTick(bool guest); CoopTick(online && st == 9 && !host && !s_hosting);
-    extern void WorldListTick(bool, int, bool); WorldListTick(host, host ? (int)*(uint32_t*)(sess + 0x5a88) : 0, InWorld());
+    bool linkHost = LinkRole() == 1; int players = linkHost ? LinkPlayers() : 0;
+    extern void LinkSetInWorld(bool); if (linkHost) LinkSetInWorld(InWorld());
+    {   static ULONGLONG nextPos = 0; ULONGLONG now = GetTickCount64();       // where this PC's hero is, for the names over heroes
+        if (LinkRole() && InWorld() && now >= nextPos) { nextPos = now + 250; float p[3]; extern bool CoopMyHeroPos(float*); extern void LinkSendPos(const float*); if (CoopMyHeroPos(p)) LinkSendPos(p); } }
+    extern void SplitTick(bool); SplitTick(online && st >= 1);
+    extern void WorldListTick(bool, int, bool, int, const char*); WorldListTick(linkHost, players, InWorld(), linkHost ? LinkPort() : 0, cfg.mpPublic ? "" : s_code);
+    if (linkHost && cfg.netMode <= 1) {          // keep the world list entry up to date
+        ULONGLONG now = GetTickCount64();
+        if ((players != s_lastPlayers || InWorld() != s_lastWorld) && now - s_lastInfo > 10000) { s_lastPlayers = players; s_lastWorld = InWorld(); s_lastInfo = now; std::string info; InfoJson(info, players); P2pInfo(info.c_str()); }
+    }
     if (host || s_hosting || s_hostWait) { if (SavesGuest()) SavesSetGuest(false); return; }
     bool joining = (css >= 4 && css <= 7) || (online && st >= 1 && st <= 9);
     if (joining) SavesSetGuest(true);
     else if (SavesGuest() && !online && !InWorld()) SavesSetGuest(false);
 }
-void OnlineFind() { if (!s_ok) return; NetSetPeer(nullptr); s_searchTry = 0; RunOnGameThread(Search, nullptr); }
-bool OnlineJoin(const char* address) {
-    if (!s_ok) return false;
-    char ip[64]; if (InviteDecode(address, ip, sizeof ip)) address = ip;
-    if (!NetSetPeer(address)) { Log("Multiplayer: \"%s\" could not be found", address); return false; }
-    Log("Multiplayer: looking for a game at %s", address); s_searchTry = 0; RunOnGameThread(Search, nullptr); return true;
+void OnlineFind() { if (!s_ok) return; s_searchTry = 0; RunOnGameThread(Search, nullptr); }
+
+// ------------------------------------------------------------ joining: find the host, connect the link, then the game's own join
+// One thread per join: the steps wait on the network (the world list, a P2P tunnel), so the game never waits for them.
+struct JoinReq { char text[128]; char peer[96]; char direct[64]; char code[16]; };
+static bool LinkUp(int ms) {         // waits for the host to let us in
+    for (int t = 0; t < ms; t += 50) { int r = LinkRole(); if (r == 3) return true; if (r == 0) return false; Sleep(50); }
+    return false;
 }
+static bool TryLink(const char* host, int port, const char* secret, int ms) {
+    if (!LinkJoin(host, (uint16_t)port, secret)) return false;
+    if (LinkUp(ms)) return true;
+    LinkStop(); return false;
+}
+static bool SplitHostPort(const char* in, char* host, size_t hn, int* port) {
+    snprintf(host, hn, "%s", in); *port = 0; char* c = strrchr(host, ':');
+    if (c && strchr(host, ':') == c) { *port = atoi(c + 1); *c = 0; }
+    return *host != 0;
+}
+static bool LooksLikeCode(const char* s) {     // 8 letters and digits (spaces and dashes allowed)
+    int k = 0; for (const char* p = s; *p; p++) { if (*p == ' ' || *p == '-') continue; if (!isalnum((unsigned char)*p)) return false; k++; }
+    return k == 8;
+}
+static void Normalize(const char* in, char* out) { int k = 0; for (const char* p = in; *p && k < 8; p++) if (isalnum((unsigned char)*p)) out[k++] = (char)toupper((unsigned char)*p); out[k] = 0; }
+static void JoinGame(void*) {
+    s_searchTry = 0; Status("Joined the host's game: loading it"); RunOnGameThread(Search, nullptr);
+}
+static DWORD WINAPI JoinThread(void* p) {
+    JoinReq r = *(JoinReq*)p; delete (JoinReq*)p;
+    bool ok = false; char why[200] = "";
+    if (*r.peer || *r.direct) {                                   // a game from the list
+        if (*r.direct && cfg.netMode != 1) { Status("Connecting to %s", r.direct); char h[64]; int port; SplitHostPort(r.direct, h, sizeof h, &port); ok = TryLink(h, port, r.code, 5000); }
+        if (!ok && *r.peer && cfg.netMode != 2) {
+            std::string addrs; char direct[64]; P2pGameOf(r.peer, &addrs, direct, sizeof direct);
+            Status("Connecting through P2P"); int port = P2pTunnel(r.peer, addrs, why, sizeof why);
+            if (port) ok = TryLink("127.0.0.1", port, r.code, 15000);
+        }
+    } else if (LooksLikeCode(r.text)) {                          // an invite code
+        char code[12]; Normalize(r.text, code);
+        WorldListItem g[32]; int n = cfg.netMode == 1 ? 0 : WorldListGet(g, 32);    // a game on this network with that code? (not in P2P-only)
+        for (int i = 0; i < n && !ok; i++) if (!_stricmp(g[i].code, code)) { Status("Joining %s on your network", g[i].name); ok = TryLink(g[i].ip, g[i].port, code, 5000); }
+        if (!ok && cfg.netMode != 2) {
+            Status("Looking up invite code %s", code);
+            char peer[96], direct[64], name[64]; std::string addrs;
+            if (!P2pFindInvite(code, peer, sizeof peer, &addrs, direct, sizeof direct, name, sizeof name)) snprintf(why, sizeof why, "no game has the invite code %s (the host may have left)", code);
+            else {
+                if (*direct && cfg.netMode == 0) { Status("Joining %s's game", name); char h[64]; int port; SplitHostPort(direct, h, sizeof h, &port); ok = TryLink(h, port, code, 5000); }
+                if (!ok) { Status("Joining %s's game through P2P", name); int port = P2pTunnel(peer, addrs, why, sizeof why); if (port) ok = TryLink("127.0.0.1", port, code, 15000); }
+            }
+        }
+    } else {                                                      // an address: an IP, a name, "address:port" or an old SO- code
+        char host[96]; int port = 0; char ip[64];
+        if (InviteDecode(r.text, ip, sizeof ip)) snprintf(host, sizeof host, "%s", ip); else SplitHostPort(r.text, host, sizeof host, &port);
+        Status("Connecting to %s", host); ok = TryLink(host, port, r.code, 8000);
+        if (!ok && !*LinkRefused()) snprintf(why, sizeof why, "no game answered at %s", host);
+    }
+    if (ok) RunOnGameThread(JoinGame, nullptr);
+    else Status("Could not join: %s", *LinkRefused() ? LinkRefused() : *why ? why : "the host could not be reached");
+    InterlockedExchange(&s_joinBusy, 0);
+    return 0;
+}
+static bool StartJoin(JoinReq* r) {
+    if (!s_ok) { delete r; return false; }
+    if (InterlockedCompareExchange(&s_joinBusy, 1, 0)) { delete r; Status("Already joining a game"); return false; }
+    CloseHandle(CreateThread(nullptr, 0, JoinThread, r, 0, nullptr)); return true;
+}
+bool OnlineJoin(const char* address) {
+    if (!address || !*address) return false;
+    JoinReq* r = new JoinReq(); snprintf(r->text, sizeof r->text, "%s", address); return StartJoin(r);
+}
+bool OnlineJoinListed(const WorldListItem& g) {
+    JoinReq* r = new JoinReq(); snprintf(r->peer, sizeof r->peer, "%s", g.peer); snprintf(r->code, sizeof r->code, "%s", g.code);
+    if (g.lan) snprintf(r->direct, sizeof r->direct, "%s:%d", g.ip, g.port ? g.port : 39750); else snprintf(r->direct, sizeof r->direct, "%s", g.ip);
+    return StartJoin(r);
+}
+int OnlineList(WorldListItem* out, int max) {
+    int n = WorldListGet(out, max);
+    if (*s_code) { int k = 0; for (int i = 0; i < n; i++) if (_stricmp(out[i].code, s_code)) out[k++] = out[i]; n = k; }   // not this copy's own game
+    if (cfg.netMode <= 1 && n < max) { char peers[32][96]; int k = P2pList(out + n, max - n > 32 ? 32 : max - n, peers);
+        for (int i = 0; i < k; i++) { snprintf(out[n + i].peer, sizeof out[n + i].peer, "%s", peers[i]); out[n + i].lan = false; out[n + i].code[0] = 0; out[n + i].port = 0; } n += k; }
+    return n;
+}
+void OnlineRefreshList() { if (cfg.netMode <= 1) P2pSearch(); }
 // Leave: back to the main menu with an offline session, the way a failed Chaos Squad join does it.
 static void LeaveJob(void*) {
     alignas(16) static uint8_t req[0x60]; memset(req, 0, sizeof req);
@@ -160,7 +289,12 @@ static void LeaveJob(void*) {
     bool ok = ((bool (*)())At<void*>(kHostLocal))();
     Log("Multiplayer: left the game (offline session %s)", ok ? "back" : "not restored");
 }
-void OnlineLeave() { if (s_ok) RunOnGameThread(LeaveJob, nullptr); }
+void OnlineLeave() {
+    if (!s_ok) return;
+    RunOnGameThread(LeaveJob, nullptr);
+    CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(1500); LinkStop(); P2pUnhost(); P2pCloseTunnels(); return 0; }, nullptr, 0, nullptr));
+    *s_code = 0; *s_how = 0; Status("Left the game");
+}
 
 // Invite codes: this PC's IPv4 address in 7 letters and digits (Crockford base 32, 3 check bits), e.g. SO-4F8K-2QZ.
 static const char kB32[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -188,12 +322,17 @@ bool InviteDecode(const char* code, char* ip, size_t n) {
 void NetDev(const char* what) {
     if (!strncmp(what, "trace", 5)) { extern void NetTrace(int); NetTrace(atoi(what + 5) > 0 ? atoi(what + 5) : 200); return; }
     if (!s_ok) { Log("net: the online code is not active (unknown build)"); return; }
-    if (!strncmp(what, "join", 4)) { OnlineJoin(what + 4); return; }
+    if (!strncmp(what, "join", 4) && strncmp(what, "joinlist", 8)) { OnlineJoin(what + 4); return; }
     if (!strcmp(what, "leave")) { OnlineLeave(); return; }
-    if (!strcmp(what, "list")) { WorldListItem g[16]; int n = WorldListGet(g, 16); Log("net: %d game(s) in the list", n);
-        for (int i = 0; i < n; i++) Log("net:   \"%s\" at %s, %d player(s), %s, mod %s", g[i].name, g[i].ip, g[i].players, g[i].inWorld ? "playing" : "title screen", g[i].version); return; }
+    if (!strcmp(what, "list")) { WorldListItem g[32]; int n = OnlineList(g, 32); Log("net: %d game(s) in the list", n);
+        for (int i = 0; i < n; i++) Log("net:   \"%s\" %s %s port %d, %d player(s), %s, mod %s%s%s", g[i].name, g[i].lan ? "on this network at" : "on the world list,", g[i].ip, g[i].port, g[i].players, g[i].inWorld ? "playing" : "title screen", g[i].version, *g[i].code ? ", code " : "", g[i].code); return; }
+    if (!strcmp(what, "refresh")) { OnlineRefreshList(); return; }
+    if (!strncmp(what, "joinlist", 8)) { WorldListItem g[32]; int n = OnlineList(g, 32); int i = atoi(what + 8); if (i >= 0 && i < n) OnlineJoinListed(g[i]); else Log("net: no game %d in the list", i); return; }
+    if (!strncmp(what, "mode", 4)) { cfg.netMode = atoi(what + 4); Log("net: network mode %d", cfg.netMode); return; }
+    if (!strncmp(what, "public", 6)) { cfg.mpPublic = atoi(what + 6); Log("net: public %d", cfg.mpPublic); return; }
+    if (!strcmp(what, "host")) { OnlineHost(); return; }
     s_stayInWorld = !strcmp(what, "hostworld");
-    void (*fn)(void*) = !strcmp(what, "host") || s_stayInWorld ? Host : !strcmp(what, "search") ? Search : Info;
+    void (*fn)(void*) = s_stayInWorld ? Host : !strcmp(what, "search") ? Search : Info;
     if (!RunOnGameThread(fn, nullptr)) Log("net: the game thread is not running yet");
 }
 void InstallOnline() {

@@ -47,6 +47,10 @@ static void PatchMovie(uint8_t* e) {
     uint32_t size = *(uint32_t*)(e + 0x18); uint8_t* data = *(uint8_t**)(e + 0x20);
 #ifdef SOR_DEV
     Log("dev: menu file %08x: %u bytes%s", *(uint32_t*)e, size, data && (!memcmp(data, "GFX", 3) || !memcmp(data, "FWS", 3)) ? "" : " (not a movie)");
+    extern volatile LONG g_devDumpMovies;
+    if (g_devDumpMovies && data && size) { char d[MAX_PATH], f[MAX_PATH]; snprintf(d, sizeof d, "%s\\dev_movies", ModDir()); CreateDirectoryA(d, nullptr);
+        snprintf(f, sizeof f, "%s\\%08x.gfx", d, *(uint32_t*)e); HANDLE h = CreateFileA(f, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        if (h != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(h, data, size, &w, nullptr); CloseHandle(h); } }
 #endif
     if (!data || size < 16 || (memcmp(data, "GFX", 3) && memcmp(data, "FWS", 3))) return;
     for (const MenuPatch& p : k_menuPatches) {
@@ -74,6 +78,7 @@ static void PatchMovie(uint8_t* e) {
         static bool told[3]; int k = (int)(&p - k_menuPatches);
         if (k < 2 && !told[k]) { told[k] = true; Log("Options menu (%s): the mod's rows added (Gameplay and Advanced Video pages)", p.name); }
         if (k == 2 && !told[k]) { told[k] = true; Log("Keybinds screen: the mouse wheel pictures put the right way round (Next Weapon = wheel down)"); }
+        static bool toldName[8]; if (k >= 3 && k < 8 && !toldName[k]) { toldName[k] = true; Log("Menu file patched: %s", p.name); }
         return;
     }
 }
@@ -101,6 +106,8 @@ static OpenFile_t o_OpenFile;
 static bool IsOptionsMenu(const char* p) {
     size_t n = strlen(p); if (n >= 16 && !_stricmp(p + n - 16, "uimanageras3.swf")) return true;   // the wheel pictures
     if (n >= 15 && !_stricmp(p + n - 15, "lobby/title.gfx")) return true;                         // the MULTIPLAYER item
+    if (n >= 12 && !_stricmp(p + n - 12, "hud/pois.gfx")) return true;                            // other players' names
+    if (n >= 21 && !_stricmp(p + n - 21, "fortmenu/vanity_2.swf")) return true;                   // the character creator (split screen)
     if (n < 11 || _stricmp(p + n - 11, "options.gfx")) return false;
     char low[260]; size_t k = 0; for (; p[k] && k < sizeof low - 1; k++) low[k] = (char)tolower((unsigned char)p[k]); low[k] = 0;
     return strstr(low, "lobby") || strstr(low, "pause");
@@ -122,12 +129,13 @@ static int* RowSetting(const char* key, bool* numeric) {
         { "fov", &cfg.fov, true }, 
         { "fpscap", &cfg.fpsCap, true }, { "sharpen", &cfg.sharpen, true }, { "vignette", &cfg.vignette, false },
         { "lensdirt", &cfg.lensDirt, false }, { "lensflare", &cfg.lensFlare, false }, { "grading", &cfg.colorGrading, false },
-        { "outlines", &cfg.outlines, false }, { "ultrawide", &cfg.ultrawide, false }, { "showfps", &cfg.showFps, false },
+        { "outlines", &cfg.outlines, false }, { "ultrawide", &cfg.ultrawide, false }, { "hudedges", &cfg.hudEdges, false }, { "taasharp", &cfg.taaSharpen, true }, { "hudcracks", &cfg.hudCracks, false }, { "showfps", &cfg.showFps, false },
         { "vulkan", &cfg.vulkan, false }, { "drawdist", &cfg.drawDistance, false }, { "detail", &cfg.lodDetail, false }, { "prompts", &cfg.buttonPrompts, false }, { "input", &cfg.inputMode, false },
         { "deadzone", &cfg.deadzone, true }, { "runbg", &cfg.runInBackground, false }, { "mutebg", &cfg.muteInBackground, false },
         { "skipintro", &cfg.skipIntro, false }, { "renderscale", &cfg.renderScale, true }, { "windowmode", &cfg.windowMode, false },
         { "nomblur", &cfg.noMotionBlur, false }, { "cursor", &cfg.clipCursor, false },
         { "morepads", &cfg.morePads, false }, { "priority", &cfg.highPriority, false }, { "follow", &cfg.coopFollow, false },
+        { "netmode", &cfg.netMode, false }, { "mppublic", &cfg.mpPublic, false }, { "gametype", &cfg.gameType, false }, { "splitown", &cfg.splitOwnSave, false },
     };
     for (const K& k : kKeys) if (!strcmp(k.key, key)) { *numeric = k.num; return k.v; }
     return nullptr;
@@ -142,9 +150,28 @@ static void MenuClosed() {
 }
 
 // The Resolution row: the monitor's resolutions, after "Use Display Resolution" (the game's own row above it).
+// The Monitor row: "the one the game opens on", then each monitor. The Your Name row: the name, the default name, and
+// CHANGE NAME, which opens the name editor (the mod's menu, with an on-screen keyboard for controllers).
 static int s_modes[48][2]; static int s_modeN = 0;
+static int s_monN = 0;
+static BOOL CALLBACK CountMon(HMONITOR, HDC, LPRECT r, LPARAM p) { auto* a = (RECT*)p; if (s_monN < 8) a[s_monN++] = *r; return TRUE; }
+static void Upper(char* t) { for (; *t; t++) *t = (char)toupper((unsigned char)*t); }
+const char* PlayerDisplayName(); const char* PlayerDisplayNameDefault();
 static const char* ListLabel(int row, int n) {
-    static char b[64];
+    static char b[96];
+    if (!strcmp(k_menuRows[row].key, "monitor")) {
+        static RECT mons[8];
+        if (n == 0) { s_monN = 0; EnumDisplayMonitors(nullptr, nullptr, CountMon, (LPARAM)mons); return "THE ONE THE GAME OPENS ON"; }
+        if (n > s_monN) return "";
+        snprintf(b, sizeof b, "%d  (%ld X %ld)", n, mons[n - 1].right - mons[n - 1].left, mons[n - 1].bottom - mons[n - 1].top); return b;
+    }
+    if (!strcmp(k_menuRows[row].key, "name")) {
+        if (n == 0) snprintf(b, sizeof b, "%s", PlayerDisplayName());
+        else if (n == 1) snprintf(b, sizeof b, "DEFAULT: %s", PlayerDisplayNameDefault());
+        else if (n == 2) snprintf(b, sizeof b, "CHANGE NAME");
+        else return "";
+        Upper(b); return b;
+    }
     if (strcmp(k_menuRows[row].key, "resolution")) return "";
     if (n == 0) { s_modeN = ResolutionList(s_modes, 48); return "USE DISPLAY RESOLUTION"; }
     if (n > s_modeN) return "";
@@ -153,6 +180,8 @@ static const char* ListLabel(int row, int n) {
 }
 static int RowGet(int row) {
     const MenuRow& r = k_menuRows[row];
+    if (!strcmp(r.key, "monitor")) return cfg.monitor >= 0 && cfg.monitor <= s_monN ? cfg.monitor : 0;
+    if (!strcmp(r.key, "name")) return 0;
     if (!strcmp(r.key, "resolution")) {
         if (!cfg.resWidth) return 0;
         for (int i = 0; i < s_modeN; i++) if (s_modes[i][0] == cfg.resWidth && s_modes[i][1] == cfg.resHeight) return i + 1;
@@ -168,6 +197,16 @@ static int RowGet(int row) {
 extern void UpdateGameHooks();
 static void RowSet(int row, int choice) {
     const MenuRow& r = k_menuRows[row];
+    if (!strcmp(r.key, "monitor")) {
+        if (choice < 0 || choice > s_monN || choice == cfg.monitor) return;
+        cfg.monitor = choice; Log("Options menu: Monitor = %d%s", choice, choice ? "" : " (the one the game opens on)");
+        s_resizePending = true; SaveSettings(); return;
+    }
+    if (!strcmp(r.key, "name")) {
+        if (choice == 1) { *cfg.playerName = 0; cfg.nameChosen = 1; SaveSettings(); extern void NameChanged(); NameChanged(); OverlayNotify("Your name is now the default name"); }
+        else if (choice == 2) { extern void OverlayShowPage(int); OverlayShowPage(6); }
+        return;
+    }
     if (!strcmp(r.key, "resolution")) {
         int w = 0, h = 0; if (choice > 0 && choice <= s_modeN) { w = s_modes[choice - 1][0]; h = s_modes[choice - 1][1]; }
         if (w == cfg.resWidth && h == cfg.resHeight) return;
@@ -191,6 +230,7 @@ static void RowSet(int row, int choice) {
     else if (!strcmp(k, "skipintro")) {}
     else if (!strcmp(k, "renderscale") || !strcmp(k, "windowmode")) s_resizePending = true;
     else if (!strcmp(k, "drawdist") || !strcmp(k, "detail")) { extern void ApplyDrawDistance(); ApplyDrawDistance(); }
+    else if (!strcmp(k, "hudedges") || !strcmp(k, "hudcracks")) { extern volatile LONG g_hudGen; InterlockedIncrement(&g_hudGen); }
     SaveSettings();
 }
 
@@ -222,9 +262,29 @@ static const char* Answer(const char* key) {
         char* b = ring[InterlockedIncrement(&at) & 7]; snprintf(b, 16, "%d", RowGet(id - kMenuRowId0)); return b;
     }
     if (!strcmp(key, "SOR_CLOSED")) { MenuClosed(); return ""; }
+    if (!strncmp(key, "SOR_ALLY|", 9)) { extern const char* AllyName(const char*); return AllyName(key + 9); }
+    if (!strcmp(key, "SOR_HUDWIDE")) { extern const char* HudWide(); return HudWide(); }
+    if (!strncmp(key, "SOR_LABEL|", 10)) {             // a choice's text in an Options row (see menupatch.py)
+        static char ring[16][160]; static volatile LONG at = 0; char* b = ring[InterlockedIncrement(&at) & 15];
+        const char* t = key + 10;
+        if (!_stricmp(t, "SMAA 2x") || !_stricmp(t, "SMAA T2x")) snprintf(b, 160, "TAA (%s)", t);   // the game's temporal anti-aliasing
+        else snprintf(b, 160, "%s", t);
+        return b;
+    }
+    if (!strcmp(key, "SOR_TITLE_POLL")) { extern const char* SplitTitlePoll(); return SplitTitlePoll(); }
+    if (!strncmp(key, "SOR_TITLE_CHOSE|", 16)) { extern void SplitTitleChose(char); SplitTitleChose(key[16]); return ""; }
+    if (!strcmp(key, "SOR_CREATOR_DONE")) { extern const char* SplitCreatorDone(); return SplitCreatorDone(); }
+    if (!strcmp(key, "SOR_HUDDIRTY")) { extern const char* HudDirty(); return HudDirty(); }
+    if (!strcmp(key, "SOR_HUDCRACKS")) {
+#ifdef SOR_DEV
+        static int asked = 0; if (asked++ < 40) Log("dev: the HUD asks about its cracks (%s)", cfg.hudCracks ? "shown" : "hidden");
+#endif
+        return cfg.hudCracks ? "1" : "0"; }
     // The title screen's MULTIPLAYER item (after Continue / New Game / Load Game, the single player ones): its label, and
     // choosing it opens the mod's Multiplayer page (host, the list of games, invite codes).
     if (!strcmp(key, "SOR_TITLE_MULTIPLAYER")) return "MULTIPLAYER";
+    if (!strcmp(key, "SOR_TITLE_SPLITSCREEN")) return "SPLIT SCREEN";
+    if (!strcmp(key, "SOR_OPEN_SPLITSCREEN")) { extern void SplitJoinShow(); SplitJoinShow(); Log("Title screen: Split screen chosen"); return ""; }
     if (!strcmp(key, "SOR_OPEN_MULTIPLAYER")) { extern void OverlayShowPage(int); OverlayShowPage(4); Log("Title screen: Multiplayer chosen"); return ""; }
     if (sscanf(key, "SOR_LIST_%d_%d", &id, &choice) == 2 && id >= kMenuRowId0 && id < kMenuRowId0 + kMenuRows)
         return ListLabel(id - kMenuRowId0, choice);
@@ -235,6 +295,7 @@ static const char* Answer(const char* key) {
 }
 static const char* Hook_Lookup(void* table, const char* key) {
     if (key && key[0] == 'S' && key[1] == 'O' && key[2] == 'R' && key[3] == '_') { const char* a = Answer(key); if (a) return a; }
+    if (key && key[0] == 'V' && !strcmp(key, "VIDEO_OPT_SMAA_T2X")) return "TAA (SMAA T2X)";     // the game's temporal anti-aliasing
     return o_Lookup(table, key);
 }
 

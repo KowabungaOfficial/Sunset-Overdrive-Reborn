@@ -204,7 +204,46 @@ static void RulesJob(void* recheck) {
         if (!recheck || before != *(int*)(r + 0x10)) Log("zones:   rule %d: group %d, state %d -> %d, condition %d (vtable +0x%llx)", i, g, before, *(int*)(r + 0x10), *(int*)(r + 0x14), (unsigned long long)vt);
     }
 }
+// Developer: the stutter test. This PC's hero is carried round a circle (radius 250 m, 30 m above where it started) at a
+// set speed, warped a little further every game tick, while the frame times are recorded: the world streams in as fast
+// as it does when the player grinds and air-dashes across the city.
+static float s_runSpeed = 30.0f; static ULONGLONG s_runEnd = 0, s_runLast = 0; static double s_runAngle = 0; static float s_runCenter[3], s_runY = 0;
+static double s_runDist = 0;
+void FrameTimesStart(); void FrameTimesStop(const char* label);
+static void RunJob(void*) {
+    Hero h[32]; int n = Heroes(h, 32); Hero* me = nullptr; for (int i = 0; i < n; i++) if (h[i].mine) { me = &h[i]; break; }
+    ULONGLONG now = GetTickCount64();
+    if (!me) { Log("dev: speed run: no hero of this PC"); s_runEnd = 0; FrameTimesStop("speed run, stopped"); return; }
+    const float R = 250.0f;
+    if (!s_runLast) { s_runCenter[0] = me->m[12] - R; s_runCenter[2] = me->m[14]; s_runY = me->m[13] + 30.0f; s_runAngle = 0; s_runDist = 0; s_runLast = now; FrameTimesStart();
+        Log("dev: speed run at %.0f m/s from %.0f %.0f %.0f", s_runSpeed, me->m[12], me->m[13], me->m[14]); }
+    double dt = (now - s_runLast) / 1000.0; if (dt > 0.25) dt = 0.25; s_runLast = now;
+    s_runAngle += s_runSpeed * dt / R; s_runDist += s_runSpeed * dt;
+    alignas(16) float m[16]; memcpy(m, me->m, sizeof m);
+    m[12] = s_runCenter[0] + R * (float)cos(s_runAngle); m[13] = s_runY; m[14] = s_runCenter[2] + R * (float)sin(s_runAngle); m[3] = m[7] = m[11] = 0; m[15] = 1;
+    typedef void (*Warp_t)(void* comp, const float* mat, uint8_t flags, void* lookAt, int extra);
+    ((Warp_t)(Base() + kWarp))(me->comp, m, 0, nullptr, 0);
+    if (now < s_runEnd) RunOnGameThread(RunJob, nullptr);
+    else { char l[64]; snprintf(l, sizeof l, "speed run %.0f m/s, %.0f m", s_runSpeed, s_runDist); FrameTimesStop(l); s_runLast = 0; s_runEnd = 0; }
+}
+#ifdef SOR_DEV
+// Dev: what a HUD marker's data holds, beside the heroes (to find how a friend's marker points at its hero).
+void CoopDumpMarker(const uint8_t* data) {
+    static const uint8_t* seen[24]; static int nSeen = 0; static int dumps = 0;
+    for (int i = 0; i < nSeen; i++) if (seen[i] == data) return;
+    if (nSeen >= 24 || dumps >= 24) return; seen[nSeen++] = data; dumps++;
+    Hero h[16]; int n = Heroes(h, 16);
+    const float* at = (const float*)(data + 0xc); float best = 1e9f; int bi = -1;
+    for (int i = 0; i < n; i++) { float dx = h[i].m[12] - at[0], dy = h[i].m[13] - at[1], dz = h[i].m[14] - at[2], d = sqrtf(dx * dx + dy * dy + dz * dz); if (d < best) { best = d; bi = i; } }
+    Log("dev: marker %p at %.1f %.1f %.1f flags %08x text \"%.32s\"; nearest hero %d (%s) %.1f m: comp %p actor %p", data, at[0], at[1], at[2], *(uint32_t*)(data + 0x18), (const char*)(data + 0x40),
+        bi, bi >= 0 && h[bi].mine ? "mine" : "other", best, bi >= 0 ? h[bi].comp : nullptr, bi >= 0 ? (void*)h[bi].actor : nullptr);
+    char line[200]; for (int r = 0; r < 0x1a0; r += 32) { int k = snprintf(line, sizeof line, "  +%03x", r); for (int j = 0; j < 32; j += 8) k += snprintf(line + k, sizeof line - k, " %016llx", *(unsigned long long*)(data + r + j)); Log("%s", line); }
+}
+#endif
 void CoopDev(const char* what) {
+    if (what && !strncmp(what, "speed", 5)) { s_runSpeed = (float)atof(what + 5); if (s_runSpeed <= 0) s_runSpeed = 30; s_runEnd = GetTickCount64() + 45000; s_runLast = 0;
+        if (!RunOnGameThread(RunJob, nullptr)) Log("dev: not in the game world"); return; }
+    if (what && !strncmp(what, "still", 5)) { FrameTimesStart(); CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(20000); FrameTimesStop("standing still, 20 s"); return 0; }, nullptr, 0, nullptr)); return; }
     if (what && !strcmp(what, "rules")) { RunOnGameThread(RulesJob, nullptr); return; }
     if (what && !strcmp(what, "recheck")) { RunOnGameThread(RulesJob, (void*)1); return; }
     if (what && !strncmp(what, "changes", 7)) {
@@ -222,6 +261,12 @@ void CoopDev(const char* what) {
     if (!RunOnGameThread(fn, nullptr)) Log("Co-op: not in the game world");
 }
 #endif
+// This PC's hero's position (game thread only): the link tells the other players, so the names over heroes are right.
+bool CoopMyHeroPos(float* xyz) {
+    Hero h[16]; int n = Heroes(h, 16);
+    for (int i = 0; i < n; i++) if (h[i].mine) { xyz[0] = h[i].m[12]; xyz[1] = h[i].m[13]; xyz[2] = h[i].m[14]; return true; }
+    return false;
+}
 void InstallCoop() {
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
     if (!Matches(kWarpInit, "4c8bdc49895b08574881eca0000000") || !Matches(kWarpFree, "48895c2408574883ec208bda488bf9") ||
@@ -230,3 +275,40 @@ void InstallCoop() {
         MH_CreateHook(Base() + kWarpFree, (void*)Hook_WarpFree, (void**)&o_WarpFree) != MH_OK || MH_EnableHook(Base() + kWarpFree) != MH_OK) { Log("Co-op: could not hook the hero warp"); return; }
     s_ok = true; Log("Co-op: following the host is ready");
 }
+
+#ifdef SOR_DEV
+// Developer research, Chaos Squad: "chaos list" the riot missions (the table 0x31a6ef0: +0x10 its config, whose +0x38 is
+// the list: names at +0x38, count at +0x50; a mission's ID is the CRC 0x1e41fe0 of its name); "chaos start <n> [phase]"
+// starts one the way the voting screen does (0x54e310): the riot component (type 0x3c67d40) on the actor 0x1290680
+// gives, then 0x5a5390(component, ID, phase, false). Needs the Chaos Squad mode (coop mode1, coop recheck) first.
+static int s_chaosStart = -1, s_chaosPhase = 0;
+static void* GetComp(uint8_t* actor, uint32_t type) {
+    uint8_t* B = Base();
+    if (*(uint16_t*)(actor + 0x88)) return ((void* (*)(void*, void*))(B + 0x198b8c0))(actor + 0x80, B + type);
+    return ((void* (*)(void*, void*))(B + 0x17ebe20))(actor + 0x58, B + type);
+}
+static void ChaosJob(void*) {
+    uint8_t* B = Base(); uint8_t* tbl = B + 0x31a6ef0; uint8_t* conf = *(uint8_t**)(tbl + 0x10);
+    uint8_t* list = conf ? *(uint8_t**)(conf + 0x38) : nullptr;
+    int n = list ? (int)*(uint32_t*)(list + 0x50) : 0; const char** names = list ? *(const char***)(list + 0x38) : nullptr;
+    Log("dev: Chaos Squad missions: %d (table config %p)", n, (void*)conf);
+    uint8_t* actor = (uint8_t*)((void* (*)(void*))(B + 0x1290680))(B + 0x316bd50);
+    void* comp = actor ? GetComp(actor, 0x3c67d40) : nullptr;
+    Log("dev: riot actor %p, riot component %p, game mode %d", (void*)actor, comp, *(int*)(((uint8_t* (*)())(B + 0x12a70f0))() + 0x260));
+    for (int i = 0; i < n && names; i++) {
+        const char* nm = names[i]; uint32_t id = nm ? ((uint32_t (*)(const char*, uint32_t))(B + 0x1e41fe0))(nm, 0xedb88320) : 0;
+        if (s_chaosStart < 0) Log("dev: mission %d: %s (id %08x)", i, nm ? nm : "?", id);
+        else if (i == s_chaosStart) {
+            if (!comp) { Log("dev: no riot component: Chaos Squad mode is not running"); break; }
+            Log("dev: starting Chaos Squad mission %d %s (id %08x), phase %d", i, nm, id, s_chaosPhase);
+            ((void (*)(void*, uint32_t, int, bool))(B + 0x5a5390))(comp, id, s_chaosPhase, false);
+            Log("dev: Chaos Squad mission start returned");
+        }
+    }
+    s_chaosStart = -1;
+}
+void ChaosDev(const char* what, const char* a, const char* b) {
+    s_chaosStart = what && !strcmp(what, "start") && a ? atoi(a) : -1; s_chaosPhase = b ? atoi(b) : 0;
+    if (!RunOnGameThread(ChaosJob, nullptr)) Log("dev: not in the world");
+}
+#endif
