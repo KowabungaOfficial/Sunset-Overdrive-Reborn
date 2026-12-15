@@ -171,6 +171,8 @@ static void Run(char* line) {
     else if (IEquals(cmd, "trig") && a1 && a2) { int v = atoi(a2); bool L = toupper(*a1) == 'L'; DevPad(0, 0, 0, 0, 0, L ? v : 0, L ? 0 : v); Sleep(a3 ? atoi(a3) : 300); DevPad(0, 0, 0, 0, 0, 0, 0); Sleep(100); }
     else if (IEquals(cmd, "key") && a1) Key(Vk(a1), a2 ? atoi(a2) : 120);
     else if ((IEquals(cmd, "shot") || IEquals(cmd, "shotui")) && a1) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dev_%s.jpg", ModDir(), a1); RequestScreenshotTo(p, IEquals(cmd, "shotui")); Sleep(1500); }
+    else if ((IEquals(cmd, "png") || IEquals(cmd, "pngui")) && a1) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dev_%s.png", ModDir(), a1); RequestScreenshotTo(p, IEquals(cmd, "pngui")); Sleep(2500); }   // full size
+    else if (IEquals(cmd, "fakename") && a1) { extern int g_fakeNameFrom; g_fakeNameFrom = atoi(a1); }   // test players named "Player <n>", "Player <n+1>"... (0: "Tester <n>")
     else if (IEquals(cmd, "set") && a1 && a2) { if (SetSettingByName(a1, a2)) { extern volatile LONG g_hudGen; InterlockedIncrement(&g_hudGen); D3DSettingsChanged(); UpdateGameHooks(); DisplayApply(); } else Log("dev: no setting %s", a1); }
     else if (IEquals(cmd, "wheel") && a1) { HWND w = GameWindow(); RECT r; GetWindowRect(w, &r); Front();
         PostMessageA(w, WM_MOUSEWHEEL, MAKEWPARAM(0, (short)(atoi(a1) * WHEEL_DELTA)), MAKELPARAM((r.left + r.right) / 2, (r.top + r.bottom) / 2)); Sleep(200); }
