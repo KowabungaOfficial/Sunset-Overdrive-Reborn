@@ -29,10 +29,10 @@ bool g_seatKbm = false;      // this copy's player plays with the keyboard and m
 bool g_splitOnTop = false;   // player 1's copy covers the screen (a cutscene)
 char g_splitName[32] = "";   // another player's copy: that player's name
 static int s_linkPort = 0; static char s_code[16];
-static HANDLE s_proc[5]; static HANDLE s_job;
+static HANDLE s_proc[9]; static HANDLE s_job;
 static volatile LONG s_players = 0;
 static bool s_kbmElsewhere = false;      // player 1's copy: another player has the keyboard and mouse
-static RECT s_tiles[5];
+static RECT s_tiles[9];
 
 bool SplitGuest() { return g_player > 1; }
 int SplitPlayers() { return s_players; }
@@ -44,7 +44,7 @@ static void FromHex(const wchar_t* h, char* out, size_t n) {
 static void ToHex(const char* s, wchar_t* out, size_t n) { size_t k = 0; for (; *s && k + 3 < n; s++) k += _snwprintf(out + k, n - k, L"%02x", (unsigned char)*s); out[k] = 0; }
 // Command-line options of a copy started for another player (main.cpp hands them over).
 void SplitOption(const wchar_t* name, const wchar_t* value) {
-    if (!wcscmp(name, L"-sor_player")) { int n = _wtoi(value); if (n >= 2 && n <= 4) g_player = n; }
+    if (!wcscmp(name, L"-sor_player")) { int n = _wtoi(value); if (n >= 2 && n <= 8) g_player = n; }
     else if (!wcscmp(name, L"-sor_tile")) { int x, y, w, h; if (swscanf(value, L"%d,%d,%d,%d", &x, &y, &w, &h) == 4 && w > 100 && h > 100) g_tile = { x, y, x + w, y + h }; }
     else if (!wcscmp(name, L"-sor_pad")) g_padOnly = _wtoi(value);
     else if (!wcscmp(name, L"-sor_padkey")) FromHex(value, g_padKey, sizeof g_padKey);
@@ -67,9 +67,13 @@ void SplitSettings() {
 // ------------------------------------------------------------ the parts of the screen
 // Two players: one above the other (the picture fills each half, and the ultrawide fix widens the view to it). Three:
 // players 1 and 2 side by side on the top half, player 3 across the whole bottom half. Four: quarters.
-void SplitTiles(int players, RECT m, RECT* t /* [5] */) {
-    memset(t, 0, sizeof(RECT) * 5); LONG w = m.right - m.left, h = m.bottom - m.top, x = m.left, y = m.top;
+void SplitTiles(int players, RECT m, RECT* t /* [9] */) {
+    memset(t, 0, sizeof(RECT) * 9); LONG w = m.right - m.left, h = m.bottom - m.top, x = m.left, y = m.top;
     if (players <= 1) { t[1] = m; return; }
+    if (players > 4) {           // up to 8 (developer tests of an 8-player game on one PC): 4 across, 2 down
+        for (int p = 1; p <= players && p <= 8; p++) { int c = (p - 1) % 4, rw = (p - 1) / 4; t[p] = { x + w * c / 4, y + h * rw / 2, x + w * (c + 1) / 4, y + h * (rw + 1) / 2 }; }
+        return;
+    }
     if (players == 2) { t[1] = { x, y, x + w, y + h / 2 }; t[2] = { x, y + h / 2, x + w, y + h }; return; }
     t[1] = { x, y, x + w / 2, y + h / 2 }; t[2] = { x + w / 2, y, x + w, y + h / 2 };
     if (players == 3) { t[3] = { x, y + h / 2, x + w, y + h }; return; }
@@ -115,26 +119,73 @@ static void PrepareSaves() {
 }
 
 // ------------------------------------------------------------ the join screen (player 1's copy)
-struct Seat { int kind; char key[200]; char dev[80]; };        // kind: 1 keyboard and mouse, 2 a controller
-static Seat s_seat[5]; static int s_nSeats = 0;                // in the order they joined: seat 1 is player 1
+// Each seat names its player: a player who has never chosen a name (or player 1 before the first-time question) starts
+// in the name editor with the default filled in. A controller types on the on-screen keyboard (D-pad to move, A to
+// type, X to delete, Y when done); the keyboard player types (Backspace, ENTER when done; TAB edits again).
+struct Seat { int kind; char key[200]; char dev[80]; char name[32]; bool editing; int row, col, caps; };        // kind: 1 keyboard and mouse, 2 a controller
+static Seat s_seat[9]; static int s_nSeats = 0;                // in the order they joined: seat 1 is player 1
 static volatile LONG s_join = 0;                               // the join screen is open
 static char s_joinNote[160];
 static SRWLOCK s_seatLock = SRWLOCK_INIT;
 static volatile LONG s_startReq = 0;
 bool SplitJoinOpen() { return s_join != 0; }
+const char* PlayerDisplayName(); const char* PlayerDisplayNameDefault();
 const char* SplitNameOf(int p) {
-    static char b[5][32];
-    if (p == 1) { extern const char* PlayerDisplayName(); snprintf(b[1], sizeof b[1], "%s", PlayerDisplayName()); }   // your name, else your Steam name
-    else snprintf(b[p], sizeof b[p], "%s", *cfg.splitName[p] ? cfg.splitName[p] : (p == 2 ? "Player 2" : p == 3 ? "Player 3" : "Player 4"));
+    static char b[9][32]; if (p < 1 || p > 8) return "";
+    if (p == 1) snprintf(b[1], sizeof b[1], "%s", PlayerDisplayName());   // your name, else your Steam name
+    else if (p <= 4 && *cfg.splitName[p]) snprintf(b[p], sizeof b[p], "%s", cfg.splitName[p]);
+    else snprintf(b[p], sizeof b[p], "Player %d", p);
+    return b[p];
+}
+// The names the join screen shows: the seat's name, numbered when two seats have the same one ("Tommy (1)", "Tommy (2)").
+const char* SplitSeatName(int p) {
+    static char b[9][48]; char nm[9][32] = {}; int n;
+    AcquireSRWLockShared(&s_seatLock); n = s_nSeats; for (int i = 1; i <= n && i < 9; i++) snprintf(nm[i], 32, "%s", s_seat[i].name); ReleaseSRWLockShared(&s_seatLock);
+    if (p < 1 || p > n) return "";
+    int same = 0, k = 0; for (int i = 1; i <= n; i++) if (!_stricmp(nm[i], nm[p])) { same++; if (i <= p) k++; }
+    if (same > 1) snprintf(b[p], sizeof b[p], "%s (%d)", nm[p], k); else snprintf(b[p], sizeof b[p], "%s", nm[p]);
     return b[p];
 }
 static int SeatOf(int kind, const char* key) { for (int i = 1; i <= s_nSeats; i++) if (s_seat[i].kind == kind && (kind == 1 || !strcmp(s_seat[i].key, key))) return i; return 0; }
 static void Leave(int i) { if (i < 1 || i > s_nSeats) return; memmove(&s_seat[i], &s_seat[i + 1], sizeof(Seat) * (s_nSeats - i)); s_nSeats--; }
 static void Join(int kind, const char* key, const char* dev) {
     if (SeatOf(kind, key) || s_nSeats >= 4) return;
-    Seat& s = s_seat[++s_nSeats]; s.kind = kind; snprintf(s.key, sizeof s.key, "%s", key ? key : ""); snprintf(s.dev, sizeof s.dev, "%s", dev ? dev : "");
+    int p = ++s_nSeats; Seat& s = s_seat[p]; s.kind = kind; snprintf(s.key, sizeof s.key, "%s", key ? key : ""); snprintf(s.dev, sizeof s.dev, "%s", dev ? dev : "");
+    s.row = s.col = 0; s.caps = 1;
+    bool named = p == 1 ? cfg.nameChosen != 0 : *cfg.splitName[p] != 0;
+    snprintf(s.name, sizeof s.name, "%s", SplitNameOf(p)); s.editing = !named;
     *s_joinNote = 0;
 }
+// The on-screen keyboard: 4 rows of 10 keys, then the row of actions (ABC/abc, SPACE, DELETE, DONE).
+extern const char* const kOskRows[4] = { "ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ0123", "456789-_.!" };
+static void SeatDone(int p) {
+    Seat& s = s_seat[p]; s.editing = false;
+    char* t = s.name; while (*t == ' ') memmove(t, t + 1, strlen(t)); size_t l = strlen(t); while (l && t[l - 1] == ' ') t[--l] = 0;
+    if (!*t) snprintf(s.name, sizeof s.name, "%s", p == 1 ? PlayerDisplayNameDefault() : (p == 2 ? "Player 2" : p == 3 ? "Player 3" : "Player 4"));
+    if (p == 1) { if (strcmp(s.name, PlayerDisplayNameDefault())) snprintf(cfg.playerName, sizeof cfg.playerName, "%s", s.name); else *cfg.playerName = 0; cfg.nameChosen = 1; }
+    else snprintf(cfg.splitName[p], sizeof cfg.splitName[p], "%s", s.name);
+    SaveSettings(); Log("Split screen: player %d is \"%s\"", p, s.name);
+}
+static void OskPress(int p, WORD b) {
+    Seat& s = s_seat[p]; size_t l = strlen(s.name);
+    if (b & 1) s.row = (s.row + 4) % 5; if (b & 2) s.row = (s.row + 1) % 5;
+    if (b & 4) s.col = (s.col + 9) % 10; if (b & 8) s.col = (s.col + 1) % 10;
+    if (b & 0x6000) { if (l) s.name[l - 1] = 0; }                                   // X or B: delete
+    if (b & 0x8000) { SeatDone(p); return; }                                       // Y: done
+    if (b & 0x1000) {                                                              // A: the key under the cursor
+        if (s.row < 4) { char c = kOskRows[s.row][s.col]; if (!s.caps && c >= 'A' && c <= 'Z') c += 32; if (l < sizeof s.name - 1) { s.name[l] = c; s.name[l + 1] = 0; } }
+        else if (s.col < 2) s.caps = !s.caps;
+        else if (s.col < 5) { if (l < sizeof s.name - 1 && l) { s.name[l] = ' '; s.name[l + 1] = 0; } }
+        else if (s.col < 7) { if (l) s.name[l - 1] = 0; }
+        else SeatDone(p);
+    }
+}
+bool SplitSeatEditing(int p, char* name, int* row, int* col, int* caps) {
+    AcquireSRWLockShared(&s_seatLock); bool e = p >= 1 && p <= s_nSeats && s_seat[p].editing;
+    if (p >= 1 && p <= s_nSeats) { snprintf(name, 32, "%s", s_seat[p].name); *row = s_seat[p].row; *col = s_seat[p].col; *caps = s_seat[p].caps; }
+    ReleaseSRWLockShared(&s_seatLock); return e;
+}
+static bool AnyEditing() { for (int i = 1; i <= s_nSeats; i++) if (s_seat[i].editing) return true; return false; }
 // What the join screen shows.
 int SplitSeats(int* kind, char (*dev)[80]) {
     AcquireSRWLockShared(&s_seatLock); int n = s_nSeats;
@@ -157,9 +208,11 @@ void SplitJoinPad(const char* key, const char* name, int kind, WORD pressed) {
     (void)kind;
     AcquireSRWLockExclusive(&s_seatLock);
     int at = SeatOf(2, key);
-    if (pressed & 0x1000) { if (!at) Join(2, key, name); }                                  // A: join
+    if (at && s_seat[at].editing) OskPress(at, pressed);                                     // typing a name
+    else if (pressed & 0x1000) { if (!at) Join(2, key, name); }                             // A: join
+    else if (pressed & 0x8000) { if (at) { s_seat[at].editing = true; s_seat[at].row = s_seat[at].col = 0; } }   // Y: change the name
     else if (pressed & 0x2000) { if (at) Leave(at); else if (!s_nSeats) CloseJoin(); }      // B: leave (or back, with nobody in)
-    else if (pressed & 0x10) { if (at && s_nSeats >= 2) InterlockedExchange(&s_startReq, 1); }   // START: play
+    else if (pressed & 0x10) { if (at && s_nSeats >= 2) { if (AnyEditing()) snprintf(s_joinNote, sizeof s_joinNote, "Waiting for every player to finish their name."); else InterlockedExchange(&s_startReq, 1); } }   // START: play
     ReleaseSRWLockExclusive(&s_seatLock);
 }
 // A key while the join screen is open (the window thread, from the overlay). True: the key was the join screen's.
@@ -167,11 +220,23 @@ bool SplitJoinKey(UINT vk) {
     if (!s_join) return false;
     AcquireSRWLockExclusive(&s_seatLock);
     int at = SeatOf(1, nullptr);
-    if (vk == VK_RETURN) { if (!at) Join(1, "", "Keyboard and mouse"); }
+    if (at && s_seat[at].editing) {                                                          // the keyboard player types a name
+        size_t l = strlen(s_seat[at].name);
+        if (vk == VK_RETURN) SeatDone(at); else if (vk == VK_BACK && l) s_seat[at].name[l - 1] = 0;
+    }
+    else if (vk == VK_RETURN) { if (!at) Join(1, "", "Keyboard and mouse"); }
+    else if (vk == VK_TAB) { if (at) s_seat[at].editing = true; }
     else if (vk == VK_ESCAPE) { if (at) Leave(at); else CloseJoin(); }
-    else if (vk == VK_SPACE) { if (s_nSeats >= 2) InterlockedExchange(&s_startReq, 1); }
+    else if (vk == VK_SPACE) { if (s_nSeats >= 2) { if (AnyEditing()) snprintf(s_joinNote, sizeof s_joinNote, "Waiting for every player to finish their name."); else InterlockedExchange(&s_startReq, 1); } }
     ReleaseSRWLockExclusive(&s_seatLock);
     return true;
+}
+void SplitJoinChar(wchar_t c) {
+    if (!s_join || c < 32 || c > 126) return;
+    AcquireSRWLockExclusive(&s_seatLock);
+    int at = SeatOf(1, nullptr);
+    if (at && s_seat[at].editing) { size_t l = strlen(s_seat[at].name); if (l < sizeof s_seat[at].name - 1) { s_seat[at].name[l] = (char)c; s_seat[at].name[l + 1] = 0; } }
+    ReleaseSRWLockExclusive(&s_seatLock);
 }
 
 // ------------------------------------------------------------ player 1: start and end split screen
@@ -183,12 +248,13 @@ int PadCount();
 uint16_t LinkPort();
 static void UseTile(const RECT& r) { g_tile = r; cfg.resWidth = r.right - r.left; cfg.resHeight = r.bottom - r.top; DisplayApply(); ApplyResolution(); }
 static bool StartSeats() {
-    Seat seats[5]; int n;
+    Seat seats[9]; int n;
     AcquireSRWLockShared(&s_seatLock); n = s_nSeats; memcpy(seats, s_seat, sizeof seats); ReleaseSRWLockShared(&s_seatLock);
-    if (SplitGuest() || n < 2 || n > 4) return false;
+    if (SplitGuest() || n < 2 || n > 8) return false;
     if (!CanStartHere()) { snprintf(s_joinNote, sizeof s_joinNote, "Split screen starts from the title screen: quit to the title screen first."); return false; }
     if (LinkRole() != 1) {        // split screen is a co-op game for up to 4: story co-op
-        if (cfg.gameType != 0) { cfg.gameType = 0; Log("Split screen: hosting a story co-op game (up to 4 players)"); }
+        int want = n > 4 ? 1 : 0;     // more than 4 (developer tests): a free roam game for up to 8
+        if (cfg.gameType != want) { cfg.gameType = want; Log("Split screen: hosting %s", want ? "a free roam game (up to 8 players)" : "a story co-op game (up to 4 players)"); }
         OnlineHost(); for (int t = 0; t < 40 && LinkRole() != 1; t++) Sleep(50);
     }
     if (LinkRole() != 1) { snprintf(s_joinNote, sizeof s_joinNote, "Could not start: the game other players join could not be hosted (see the log)."); Log("Split screen: could not host the game the other players join"); return false; }
@@ -230,17 +296,17 @@ static bool StartSeats() {
     return true;
 }
 void SplitStop() {
-    for (int n = 2; n <= 4; n++) if (s_proc[n]) { TerminateProcess(s_proc[n], 0); CloseHandle(s_proc[n]); s_proc[n] = nullptr; Log("Split screen: player %d's copy closed", n); }
+    for (int n = 2; n <= 8; n++) if (s_proc[n]) { TerminateProcess(s_proc[n], 0); CloseHandle(s_proc[n]); s_proc[n] = nullptr; Log("Split screen: player %d's copy closed", n); }
     if (s_players) { InterlockedExchange(&s_players, 0); g_tile = {}; g_padOnly = -1; *g_padKey = 0; s_kbmElsewhere = false; g_splitOnTop = false;
         if (s_held) { cfg.windowMode = s_before.windowMode; cfg.resWidth = s_before.resWidth; cfg.resHeight = s_before.resHeight; cfg.renderScale = s_before.renderScale;
             cfg.runInBackground = s_before.runInBackground; cfg.muteInBackground = s_before.muteInBackground; cfg.inputMode = s_before.inputMode; s_held = false; }
         DisplayApply(); ApplyResolution(); Log("Split screen ended"); }
 }
-int SplitRunning() { int k = 0; for (int n = 2; n <= 4; n++) { DWORD c; if (s_proc[n] && GetExitCodeProcess(s_proc[n], &c) && c == STILL_ACTIVE) k++; } return k; }
+int SplitRunning() { int k = 0; for (int n = 2; n <= 8; n++) { DWORD c; if (s_proc[n] && GetExitCodeProcess(s_proc[n], &c) && c == STILL_ACTIVE) k++; } return k; }
 // Developer test: seats without pressing anything ("kbm" or "pad<n>" for the n-th controller, in order), then start.
 bool SplitStart(int players, int layout, bool p1Keyboard) {
     (void)layout; AcquireSRWLockExclusive(&s_seatLock); s_nSeats = 0;
-    for (int p = 1; p <= players && p <= 4; p++) { Seat& s = s_seat[++s_nSeats]; memset(&s, 0, sizeof s);
+    for (int p = 1; p <= players && p <= 8; p++) { Seat& s = s_seat[++s_nSeats]; memset(&s, 0, sizeof s);
         if (p == 1 && p1Keyboard) { s.kind = 1; snprintf(s.dev, sizeof s.dev, "Keyboard and mouse"); } else { s.kind = 2; snprintf(s.key, sizeof s.key, "none#%d", p); snprintf(s.dev, sizeof s.dev, "no controller"); } }
     ReleaseSRWLockExclusive(&s_seatLock);
     return StartSeats();
@@ -308,6 +374,8 @@ void InstallCutsceneWatch() {
 bool LinkJoin(const char* host, uint16_t port, const char* secret); bool LinkHostInWorld();
 static volatile bool s_guestInSession = false;
 static volatile LONG s_autoContinued = 0;      // this player's own game was continued (own-save mode)
+static volatile ULONGLONG s_lastPoll = 0;      // the title screen last asked for player 1's choice
+static volatile LONG s_titleChoice = 0;        // another player's copy: player 1 chose 'c' (continue) or 'n' (new game)
 void SplitTick(bool inSession) {
     if (!SplitGuest()) {
         if (InterlockedExchange(&s_startReq, 0) && s_join) { if (StartSeats()) CloseJoin(); }
@@ -331,7 +399,7 @@ void SplitTick(bool inSession) {
     // own save: join from this player's own world once it is loaded. A player with no save of their own (the title
     // screen never continued one within 40 seconds) joins from the title screen instead, as without the setting.
     static ULONGLONG since = 0; if (!since) since = now;
-    bool own = cfg.splitOwnSave && (s_autoContinued || now - since < 40000);
+    bool own = cfg.splitOwnSave && (s_autoContinued || now - s_lastPoll < 3000 || now - since < 40000);
     if (InWorld() != own) { next = now + 1000; return; }
     next = now + 15000; Log("Split screen: player 1 is playing; joining their game%s", cfg.splitOwnSave ? " from this player's own game" : ""); OnlineFind();
 }
@@ -359,14 +427,55 @@ const char* HudDirty() {
     return changed ? "1" : "0";
 }
 
-// Split screen with each player's own save (GuestsLoadOwnSave): another player's copy continues its own game by
-// itself once (the title screen asks when its list of saves is ready), then joins player 1 from there.
-const char* SplitAutoContinue() {
+// Split screen with each player's own save (GuestsLoadOwnSave): the other players' copies wait on their title screen
+// for player 1's choice (the title screen asks each frame, SOR_TITLE_POLL): Continue or Load Game on player 1's
+// title screen (or player 1 already playing) and they continue their own game; New Game and they each make a new one,
+// with their own character. Then they join player 1 from their own game.
+// New Game: every player makes their character; the creator's last step waits until every player is done (the
+// mod's ready board at the top: "PLAYER 1  READY    PLAYER 2  NOT READY"), then A goes on.
+void LinkShare(int kind, const void* d, size_t n); bool LinkHostInWorld();
+static volatile LONG s_newGame = 0;            // a new game for every player is being made (the ready board)
+static volatile LONG s_ready = 0;              // bit p: player p finished their character
+static volatile LONG s_total = 0;              // players in split screen
+static int Me() { return SplitGuest() ? g_player : 1; }
+const char* SplitTitlePoll() {
     static LONG done = 0;
-    if (!SplitGuest() || !cfg.splitOwnSave || InterlockedExchange(&done, 1)) return "0";
-    InterlockedExchange(&s_autoContinued, 1);
-    Log("Split screen: continuing this player's own game (their own hero, weapons and gear), then joining player 1");
-    return "1";
+    if (!SplitGuest() || !cfg.splitOwnSave || done) return "";
+    s_lastPoll = GetTickCount64();
+    LONG c = s_titleChoice;
+    if (!c && LinkHostInWorld()) c = 'c';
+    if (!c) return "";
+    InterlockedExchange(&done, 1); InterlockedExchange(&s_autoContinued, 1);
+    Log("Split screen: player 1 chose %s: %s", c == 'n' ? "New Game" : "Continue", c == 'n' ? "this player makes a new game with their own character" : "continuing this player's own game (their own hero, weapons and gear)");
+    return c == 'n' ? "n" : "c";
+}
+void SplitTitleChose(char c) {
+    if (SplitGuest() || s_players < 2) return;
+    InterlockedExchange(&s_newGame, c == 'n'); InterlockedExchange(&s_ready, 0); InterlockedExchange(&s_total, s_players);
+    char b[2] = { c, (char)s_players }; LinkShare(2, b, 2);
+    Log("Split screen: player 1 chose %s; told the other players", c == 'n' ? "New Game (every player makes their character)" : "Continue / Load Game");
+}
+void SplitShared(int kind, const char* d, size_t n) {
+    if (kind == 2 && n >= 2 && SplitGuest()) {
+        InterlockedExchange(&s_total, (uint8_t)d[1]); InterlockedExchange(&s_newGame, d[0] == 'n'); InterlockedExchange(&s_ready, 0);
+        InterlockedExchange(&s_titleChoice, d[0]);
+    } else if (kind == 3 && n >= 1) {
+        int p = (uint8_t)d[0]; if (p >= 1 && p <= 8) { InterlockedOr(&s_ready, 1 << p); Log("Split screen: player %d has made their character", p); }
+    }
+}
+static bool AllReady() { int t = s_total; if (t < 2) return true; for (int p = 1; p <= t; p++) if (!(s_ready & (1 << p))) return false; return true; }
+const char* SplitCreatorDone() {
+    if (!s_newGame) return "1";
+    int me = Me();
+    if (!(s_ready & (1 << me))) { InterlockedOr(&s_ready, 1 << me); char b = (char)me; LinkShare(3, &b, 1); Log("Split screen: this player (%d) has made their character", me); }
+    if (!AllReady()) return "0";
+    Log("Split screen: every player has made their character: starting");
+    InterlockedExchange(&s_newGame, 0); return "1";
+}
+// The ready board (the overlay draws it at the top while a new game's characters are being made).
+bool SplitReadyBoard(int* total, int* readyMask, int* me) {
+    if (!s_newGame || s_total < 2) return false;
+    *total = s_total; *readyMask = s_ready; *me = Me(); return true;
 }
 
 // What another player's copy shows until it is in player 1's game (the overlay draws it at the bottom of its part).
@@ -377,6 +486,8 @@ const char* SplitGuestStatus() {
     if (!own && world) return nullptr;
     int role = LinkRole();
     if (role != 3) snprintf(t, sizeof t, "Player %d: connecting to player 1's game...", g_player);
+    else if (cfg.splitOwnSave && !s_autoContinued && !world) snprintf(t, sizeof t, "Player %d: waiting for player 1 to choose Continue or New Game on the title screen.", g_player);
+    else if (own && !world && s_titleChoice == 'n') snprintf(t, sizeof t, "Player %d: your new game: choose an empty slot, then make your character. You then join player 1 by yourself.", g_player);
     else if (own && !world) snprintf(t, sizeof t, "Player %d: loading your own game (your hero, weapons and gear). You then join player 1 by yourself.", g_player);
     else if (!LinkHostInWorld()) snprintf(t, sizeof t, "Player %d: waiting for player 1 to start playing. You join by yourself.", g_player);
     else snprintf(t, sizeof t, "Player %d: joining player 1's game...", g_player);

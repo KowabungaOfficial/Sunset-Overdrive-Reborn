@@ -62,13 +62,14 @@ static void* __cdecl Hook_ContextInit(void* data) {
     }
     return ctx;
 }
-const char* PlayerDisplayName() {
+// The default name: the Steam name, else the PC's name.
+const char* PlayerDisplayNameDefault() {
     static char computer[64];
-    if (*cfg.playerName) return cfg.playerName;
     if (*s_steamName) return s_steamName;
     if (!*computer) { DWORD k = sizeof computer; if (!GetComputerNameA(computer, &k)) snprintf(computer, sizeof computer, "Player"); }
     return computer;
 }
+const char* PlayerDisplayName() { return *cfg.playerName ? cfg.playerName : PlayerDisplayNameDefault(); }
 // ------------------------------------------------------------ The names over other players' heroes
 // The game updates each HUD marker with 0x12a0760(marker, data, index). data+0 is the marker's kind (2 = a friend's hero)
 // and data+0xc where it points in the world (1.9 m above the hero). Inside, it calls the HUD (0x1954400, "UpdatePOI",

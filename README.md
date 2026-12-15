@@ -4,6 +4,18 @@ Sunset Overdrive on PC, fixed up. The PCGamingWiki issues are fixed, and you get
 slider up to 120, an ultrawide fix, post-processing switches the game never had, a frame rate cap of your choice,
 support for almost every controller, and a modern in-game menu that works with mouse, keyboard or controller.
 
+**New in 1.8: shared collectables, a new game with everyone's own character, names, TAA and every setting in the
+game's menus.** In any game together (online co-op, free roam, split screen), **whatever one player collects every
+player gets**: Fizzie balloons, Fizzco security cameras, smelly shoes, toilet paper, Overcharge hologram signs and the
+rest, with the count and the rewards. In split screen, when player 1 chooses **New Game**, every player starts a new
+game in their own save and **makes their own character**; a **ready board** at the top shows "PLAYER 1 READY  PLAYER 2
+NOT READY", and nobody leaves the character creator until everyone is done. The first time the game starts it asks for
+**your name** (or keep the default), with an on-screen keyboard for controllers, and **two players with the same name**
+are shown as "Tommy (1)" and "Tommy (2)". **TAA Sharpness** sharpens the picture when the game's temporal anti-aliasing
+(now called **TAA (SMAA 2x)** in its Anti-Aliasing option) is on. Every setting of the F10 menu is now also in the
+game's own Options (Monitor, Your Name, how players connect, the world list, what to host, players' own saves), and
+the banner at the start shows only the name and version.
+
 **New in 1.7: split screen players' controllers work, and every player keeps their own hero.** The game claims each
 controller with a lock that only one copy of the game can hold, so until now only player 1's copy could read a
 controller: each copy now has locks of its own. The other players' copies **load their own game first** (their own
@@ -103,6 +115,12 @@ Features
 - **Play together (experimental):** up to 4 players in the host's story, or up to 8 in free roam, over the internet
   with no VPN (listen server or P2P), or on your own network, each with the name they choose. Host or join from MULTIPLAYER on the title screen: a world list, invite codes or an
   address. See [Playing together](#playing-together).
+- **Shared collectables:** in a game together, a collectable one player picks up, breaks, tags or scans is collected
+  in every player's game too (with its count, rewards and message), and it disappears from their world. See
+  [Playing together](#playing-together).
+- **Your name** is asked the first time the game starts (type one, or keep the default Steam name), with an on-screen
+  keyboard for controllers. It lives in the mod's settings only, never in a save. Two players with the same name get
+  numbers: "Tommy (1)", "Tommy (2)".
 - **Split screen:** 2 to 4 players on one PC. Each extra player gets a copy of the game in their part of the screen
   (halves one above the other, or quarters), the controller or keyboard and mouse they pick on the join screen, and
   their own saves, and joins player 1's game by itself. Cutscenes play on player 1's whole screen. See
@@ -113,7 +131,8 @@ Features
 - **Ultrawide:** on 21:9 and 32:9 screens the game cropped the top and bottom of the picture; now it shows more at
   the sides instead (Hor+).
 - **Post-processing the game never offered:** vignette, color grading, lens dirt, lens flare and enemy outlines on
-  or off, contrast-adaptive sharpening, and motion blur off everywhere (cutscenes included). Presets: Clean Image and
+  or off, contrast-adaptive sharpening, **TAA Sharpness** (its own amount while the game's TAA is on), and motion blur
+  off everywhere (cutscenes included). Presets: Clean Image and
   Original Look. Motion blur, depth of field, film grain, bloom, SSAO, anti-aliasing and texture filtering stay in the
   game's own Video > Advanced page.
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -181,11 +200,22 @@ In a story co-op game:
   it is far. **Go to the host** on the Multiplayer page does it at once, and **Follow the host** turns the automatic
   part off for free roaming on your own. When the host dies, the checkpoint restart brings everyone back anyway.
 
-Everyone needs the same version of Sunset Overdrive Reborn (1.7) and the same Steam version of the game.
+Everyone needs the same version of Sunset Overdrive Reborn (1.8) and the same Steam version of the game.
 
-**Your name:** type it in **Your name** on the Multiplayer page (title screen, **MULTIPLAYER**, or F10). It is what
-the world list, the join screen and the other players see, and the name over your hero in their game. Left empty, your
-Steam name is used. It is saved as `Name=` under `[Multiplayer]` in `SunsetOverdriveReborn.ini`.
+**Your name:** the first time the game starts, the mod asks for it (type one, or **Use the default**: your Steam name);
+a controller types on the on-screen keyboard (D-pad and A, then **Use this name**), a keyboard just types (ENTER when
+done). Change it later in Options, Gameplay, **Your Name** (choose CHANGE NAME), on the Multiplayer page, or in F10. It
+is what the world list, the join screen and the other players see, and the name over your hero in their game. It is
+saved as `Name=` under `[Multiplayer]` in `SunsetOverdriveReborn.ini` (and `NameChosen=1`), never in a save, so
+changing it never touches your game. When two players have the same name, the host numbers them in the order they
+joined: "Tommy (1)" and "Tommy (2)".
+
+**Collectables are shared.** In a game together (online co-op, free roam, split screen), anything one player collects
+counts for every player: Fizzie balloons, Fizzco security cameras, smelly shoes, toilet paper, Overcharge hologram
+signs, flags, tags, intel and the rest. Each game collects it the game's own way (the count goes up, the "12 / 50"
+message shows, rewards for every so many are given, and its save remembers it). A collectable near the other player
+disappears from their world at once; one elsewhere is already collected when they get there. One they already had is
+left alone, so nothing is counted twice.
 
 The title screen keeps single player and multiplayer apart, the way co-op games such as Saints Row do: **Continue
 Game**, **New Game** and **Load Game** are single player, and **MULTIPLAYER** opens the Multiplayer page. The same page
@@ -242,11 +272,20 @@ gets **a copy of the game of their own**, in their part of the screen, and it jo
 2. On the title screen, choose **SPLIT SCREEN** (or F10, **Multiplayer**, **Choose players**). The join screen opens.
 3. Each player presses **A** on the controller they will play with, or **ENTER** on the keyboard to play with the
    keyboard and mouse. Players are numbered in the order they join. **B** or **ESC** leaves.
+   Each player can name themselves there: a player who has no name yet starts on the name editor (a controller types
+   on its on-screen keyboard: D-pad, A to type, X to delete, Y when done; the keyboard types, ENTER when done). **Y**
+   (or **TAB**) changes a name later. Each card shows **READY** once its name is done.
 4. When everyone is in, press **START** or **SPACE**. The other players' games start in their parts of the screen and
-   **load their own game** (Continue): their own hero, weapons, ammo and progress.
-5. Player 1 presses Continue Game, Load Game or New Game. As soon as player 1 is playing, the other players' games
-   **join by themselves** (a few seconds; even during player 1's opening cutscene). Until then each of them shows
-   what it is doing at the bottom of its part ("loading your own game", "waiting for player 1 to start playing").
+   wait on their title screen for player 1's choice.
+5. Player 1 presses **Continue Game** or **Load Game**: the other players **load their own game** (their own hero,
+   weapons, ammo and progress) and **join player 1 by themselves** as soon as player 1 is playing (a few seconds; even
+   during player 1's opening cutscene).
+   Or player 1 presses **New Game**: every player's game goes to its New Game save slots, each player picks an empty
+   slot and **makes their own character** (body type, face, skin, hair and the rest). A **ready board** at the top of
+   every part shows who is done ("PLAYER 1  READY    PLAYER 2  NOT READY"); a player who finishes first stays on the
+   last step until everyone is ready ("Everyone is ready: press A to start"). Then each game starts, and the other
+   players join player 1.
+   Until they are in, each of the other games shows what it is doing at the bottom of its part.
 
 - **Screen layout:** 2 players one above the other; 3 players with players 1 and 2 side by side on top and player 3
   across the whole bottom; 4 players in quarters. Each picture fills its part.
@@ -261,8 +300,9 @@ gets **a copy of the game of their own**, in their part of the screen, and it jo
   starts). A player with no save of their own joins from the title screen with the game's default hero. This is
   `GuestsLoadOwnSave=1` under `[SplitScreen]` in `SunsetOverdriveReborn.ini` (0: everyone joins from the title screen).
 - **Cutscenes** play on player 1's whole screen, on top of the other parts, and the parts come back when it ends.
-- **Names:** player 1 uses **Your name**; players 2 to 4 can be named on the Multiplayer page (F10), under Split
-  screen. Each name shows over that player's hero.
+- **Names:** each player names themselves on the join screen (player 1's is **Your name**); players 2 to 4 can also
+  be named on the Multiplayer page (F10), under Split screen. Each name shows over that player's hero.
+- **Collectables** one player gets are everyone's (see Playing together).
 - **Sound** comes from player 1's game only.
 - Split screen hosts a story co-op game (up to 4), so friends on the internet can join too.
 - **End split screen** (F10, Multiplayer) closes the other games and gives player 1 the whole screen back; closing
@@ -320,6 +360,28 @@ cutscene; HUD Screen Cracks off and on while playing; and the waiting message on
 idle animations are not kept the same between players (each game still picks a hero's idle fidgets itself). Not
 tested: a 21:9 monitor (the HUD was tested in 32:9 split screen parts), the Wardrobe in a split screen player's game,
 and real controllers.
+In 1.8 (with the developer build's test hooks: the commands, controller and keys below go through the mod, not real
+hands): the first-start name prompt (the controller moving over the on-screen keys and typing, the keyboard typing,
+Backspace and ENTER; the name saved only to the mod's settings); Options, Gameplay, **Your Name** (the default name, and
+CHANGE NAME opening the editor); every new row in the game's Options set to a choice and back (TAA Sharpness, how
+players connect, the world list, what to host, players' own saves, HUD Screen Cracks; Monitor shows the monitors);
+the Anti-Aliasing option showing **TAA (SMAA 2x)**; the start banner showing only "Sunset Overdrive Reborn 1.8"; split
+screen with **New Game**: player 2's game went to its own save slots by itself, both players made a character (player
+2 a woman, player 1 a man), the ready board showed NOT READY / READY, player 1 waited on the last step until player 2
+was done, then both games started and player 2 joined player 1 in the train station with her own character; both
+players moving and turning their cameras; split screen with **Continue** for 2, 3 and 4 players (each continuing their
+own game, then all in player 1's world in the city, each with their own hero, all four moving and looking around);
+**shared collectables** both ways (player 1 collected smelly shoes and player 2's game counted them; player 2 collected
+one and player 1's game collected it too, in sight). Not done or not working in 1.8, said plainly: **Chaos Squad is
+still not playable** (the call the mod's notes took for "start a Chaos Squad mission" turned out to start the crafting
+system's Night Defense missions, so no Chaos Squad mission was started); **eight real copies of the game in one world
+were not run**: on this test PC (32 GB of memory) each copy reserves about 4 GB, and with 4 copies only 6 GB of the
+memory Windows can hand out was left, so 8 copies would have run the PC out of memory (the 8-player limit itself was
+tested with test connections in 1.6, and the mod's developer split screen can now start up to 8 copies for a PC that
+has the memory); the game's **TAA** did not stay on when chosen and applied in its Options on this PC (it went back to
+SMAA), so TAA Sharpness could not be seen working; the **Wardrobe** in a split screen player's game (the character
+creator, which is the Wardrobe's own screen, was used by both players); idle animations are still not kept the same
+between players; real controllers.
 
 
 Supported game versions
@@ -340,7 +402,10 @@ Not there yet
 - **A few button pictures** in some pause and crafting menus (the big A/B/X/Y on splatters) are still Xbox; the
   pictures from the game's main button set (the one the Options menu and most prompts use) follow the setting.
 - **Chaos Squad matches.** The missions are in the game's files and a developer build can switch the game into Chaos
-  Squad mode (its base zone loads), but its menus, voting and matches do not start yet.
+  Squad mode (its base zone loads), but its menus, voting and matches do not start yet. The way to start one of its
+  missions is not found yet (see `source/CHAOS-SQUAD-NOTES.md`).
+- **TAA:** the game's own temporal anti-aliasing (SMAA 2x) went back to SMAA when applied on the test PC; TAA Sharpness
+  is ready for when it is on.
 - **Flicker on Windows 7 below 1080p** is not reproduced on Windows 11 (see the table above).
 
 

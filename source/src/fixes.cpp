@@ -152,7 +152,7 @@ bool RunOnGameThread(void (*fn)(void*), void* arg) {
 long GameTicks() { return s_ticks; }
 void OnlineTick();
 static void RunJobs() {
-    InterlockedIncrement(&s_ticks); OnlineTick();
+    InterlockedIncrement(&s_ticks); OnlineTick(); { extern void CollectTick(); CollectTick(); }
     if (s_jobN) { AcquireSRWLockExclusive(&s_jobLock); int n = s_jobN; void (*j[16])(void*); void* a[16]; memcpy(j, s_jobs, sizeof j); memcpy(a, s_jobArg, sizeof a); s_jobN = 0; ReleaseSRWLockExclusive(&s_jobLock);
         for (int i = 0; i < n; i++) j[i](a[i]); }
 }
@@ -218,7 +218,7 @@ static void InstallAnimSetFix() {
     Log("Multiplayer crash fix (animations): active");
 }
 void InstallFixes() {
-    { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); }
+    { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallCollect(); InstallCollect(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); }
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
     // the apply check: a row that did not take is applied again (all builds)
     if (Matches(kApply, "40534883ec20486381a8220000488bd94c69c00801000048") && Matches(kLookup, "4889742410574881ece00000008bf90f29b424d000000048")) {

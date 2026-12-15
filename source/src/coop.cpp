@@ -275,3 +275,40 @@ void InstallCoop() {
         MH_CreateHook(Base() + kWarpFree, (void*)Hook_WarpFree, (void**)&o_WarpFree) != MH_OK || MH_EnableHook(Base() + kWarpFree) != MH_OK) { Log("Co-op: could not hook the hero warp"); return; }
     s_ok = true; Log("Co-op: following the host is ready");
 }
+
+#ifdef SOR_DEV
+// Developer research, Chaos Squad: "chaos list" the riot missions (the table 0x31a6ef0: +0x10 its config, whose +0x38 is
+// the list: names at +0x38, count at +0x50; a mission's ID is the CRC 0x1e41fe0 of its name); "chaos start <n> [phase]"
+// starts one the way the voting screen does (0x54e310): the riot component (type 0x3c67d40) on the actor 0x1290680
+// gives, then 0x5a5390(component, ID, phase, false). Needs the Chaos Squad mode (coop mode1, coop recheck) first.
+static int s_chaosStart = -1, s_chaosPhase = 0;
+static void* GetComp(uint8_t* actor, uint32_t type) {
+    uint8_t* B = Base();
+    if (*(uint16_t*)(actor + 0x88)) return ((void* (*)(void*, void*))(B + 0x198b8c0))(actor + 0x80, B + type);
+    return ((void* (*)(void*, void*))(B + 0x17ebe20))(actor + 0x58, B + type);
+}
+static void ChaosJob(void*) {
+    uint8_t* B = Base(); uint8_t* tbl = B + 0x31a6ef0; uint8_t* conf = *(uint8_t**)(tbl + 0x10);
+    uint8_t* list = conf ? *(uint8_t**)(conf + 0x38) : nullptr;
+    int n = list ? (int)*(uint32_t*)(list + 0x50) : 0; const char** names = list ? *(const char***)(list + 0x38) : nullptr;
+    Log("dev: Chaos Squad missions: %d (table config %p)", n, (void*)conf);
+    uint8_t* actor = (uint8_t*)((void* (*)(void*))(B + 0x1290680))(B + 0x316bd50);
+    void* comp = actor ? GetComp(actor, 0x3c67d40) : nullptr;
+    Log("dev: riot actor %p, riot component %p, game mode %d", (void*)actor, comp, *(int*)(((uint8_t* (*)())(B + 0x12a70f0))() + 0x260));
+    for (int i = 0; i < n && names; i++) {
+        const char* nm = names[i]; uint32_t id = nm ? ((uint32_t (*)(const char*, uint32_t))(B + 0x1e41fe0))(nm, 0xedb88320) : 0;
+        if (s_chaosStart < 0) Log("dev: mission %d: %s (id %08x)", i, nm ? nm : "?", id);
+        else if (i == s_chaosStart) {
+            if (!comp) { Log("dev: no riot component: Chaos Squad mode is not running"); break; }
+            Log("dev: starting Chaos Squad mission %d %s (id %08x), phase %d", i, nm, id, s_chaosPhase);
+            ((void (*)(void*, uint32_t, int, bool))(B + 0x5a5390))(comp, id, s_chaosPhase, false);
+            Log("dev: Chaos Squad mission start returned");
+        }
+    }
+    s_chaosStart = -1;
+}
+void ChaosDev(const char* what, const char* a, const char* b) {
+    s_chaosStart = what && !strcmp(what, "start") && a ? atoi(a) : -1; s_chaosPhase = b ? atoi(b) : 0;
+    if (!RunOnGameThread(ChaosJob, nullptr)) Log("dev: not in the world");
+}
+#endif

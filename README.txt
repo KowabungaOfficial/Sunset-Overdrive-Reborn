@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 1.7
+Sunset Overdrive Reborn 1.8
 ===========================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -29,7 +29,9 @@ What it does
   - Vulkan through DXVK by default (DirectX 11 one click away on the Display page)
   - Field of view slider up to 120 and an ultrawide fix (Hor+)
   - Vignette, color grading, lens dirt, lens flare and enemy outlines on or off
-  - Sharpening, and motion blur off everywhere
+  - Sharpening, TAA Sharpness (used while the game's TAA, "TAA (SMAA 2x)", is on), and motion blur off
+    everywhere
+  - Every setting of the F10 menu is also in the game's Options (Monitor, Your Name, multiplayer, split screen)
   - Borderless fullscreen or a window that fits the resolution, on the monitor you pick
   - A frame rate cap of your choice and a frame rate counter
   - PlayStation, Switch and most other controllers, shown to the game as an Xbox pad
@@ -46,9 +48,15 @@ Playing together (experimental)
   the game's saves go to SunsetOverdriveReborn\GuestSaves, so a friend's world never overwrites your
   story. A friend who falls more than 75 m behind the host is brought next to them ("Follow the host",
   and "Go to the host" on the Multiplayer page).
-  Everyone needs this mod (1.7) and the same Steam version of the game. No VPN needed.
-  Your name: "Your name" on the Multiplayer page. It shows in the world list, to the other players
-  and over your hero in their game (empty: your Steam name).
+  Everyone needs this mod (1.8) and the same Steam version of the game. No VPN needed.
+  Your name: asked the first time the game starts (type one or keep your Steam name; a controller
+  uses the on-screen keyboard). Change it in Options > Gameplay > Your Name, on the Multiplayer
+  page or in F10. It shows in the world list, to the other players and over your hero in their
+  game. It is kept in SunsetOverdriveReborn.ini only, never in a save. Two players with the same
+  name are shown as "Tommy (1)" and "Tommy (2)".
+  Collectables are shared: whatever one player collects (Fizzie balloons, security cameras, smelly
+  shoes, toilet paper, Overcharge hologram signs and the rest) every player in the game gets too,
+  with the count and the rewards.
 
   How players connect (MULTIPLAYER on the title screen, or F10 > Multiplayer):
     Internet          the host's game is the server (a listen server); the router is asked to open
@@ -69,12 +77,17 @@ Split screen (2 to 4 players on one PC)
   (SunsetOverdriveReborn\SplitScreen\Player N, a copy of yours the first time).
   On the title screen choose SPLIT SCREEN. On the join screen each player presses A on their
   controller, or ENTER for the keyboard and mouse (one player, any number); B or ESC leaves.
-  START or SPACE starts. The other players' games load their own game (their own hero, weapons
-  and ammo) and join you by themselves once you are playing (Continue, Load or New Game).
+  Each player names themselves there (on-screen keyboard: D-pad, A types, X deletes, Y done).
+  START or SPACE starts. The other players' games wait on their title screen for your choice:
+    Continue or Load Game: they load their own game (their own hero, weapons and ammo) and join
+      you by themselves once you are playing.
+    New Game: every player picks an empty slot in their own game and makes their own character;
+      the ready board at the top ("PLAYER 1 READY  PLAYER 2 NOT READY") keeps everyone on the last
+      step until all are done, then A starts, and the other players join you.
   2 players: one above the other; 3: two on top and one across the bottom; 4: quarters.
   Cutscenes play on player 1's whole screen. Names for players 2 to 4: F10 > Multiplayer.
-  To change a player's look (body type, gender too), use the Wardrobe in their own game while
-  you are still on the title screen. Each copy uses its own memory and graphics power.
+  To change a player's look later (body type, gender too), use the Wardrobe in their own game.
+  Each copy uses its own memory and graphics power (about 4 GB of memory each).
 
 HUD
   On screens wider than 16:9 (and wide split screen parts) the health bar, weapon gauge and

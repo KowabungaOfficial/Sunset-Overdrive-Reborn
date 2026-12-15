@@ -27,7 +27,7 @@
 static const uint32_t kMagic = 0x4c524f53;   // "SORL"
 static const uint16_t kProto = 1;
 const uint16_t kLinkPort = 39750;
-enum { tHello = 1, tWelcome, tMember, tLeave, tListen, tUdp, tOpen, tData, tClose, tRefuse, tPing, tPong, tState, tPos };
+enum { tHello = 1, tWelcome, tMember, tLeave, tListen, tUdp, tOpen, tData, tClose, tRefuse, tPing, tPong, tState, tPos, tShare };
 
 // ------------------------------------------------------------ this copy's own address
 static uint32_t s_me = 0;                    // host order, 127.x.y.z
@@ -44,7 +44,7 @@ static select_t o_select; static listen_t o_listen; static closesocket_t o_close
 
 // ------------------------------------------------------------ state (the link thread and the game's threads share it)
 static CRITICAL_SECTION s_cs;
-struct Member { uint32_t v; char name[40]; std::vector<uint16_t> listen; int conn; /* host: index in s_conns, -1 = this PC */ uint64_t steam = 0; float pos[3] = {}; ULONGLONG posAt = 0; };
+struct Member { uint32_t v; char name[40]; char base[40] = {}; /* host: the name as the player chose it; name: as shown (numbered when two match) */ std::vector<uint16_t> listen; int conn; /* host: index in s_conns, -1 = this PC */ uint64_t steam = 0; float pos[3] = {}; ULONGLONG posAt = 0; };
 struct Conn { SOCKET s = INVALID_SOCKET; std::string in, out; uint32_t v = 0; bool hello = false; ULONGLONG lastIn = 0, lastPing = 0; };
 struct Stream { SOCKET s; uint32_t peer; bool opener; bool connecting; std::string out; };
 struct Packet { uint32_t v; uint16_t port; std::string data; };
@@ -87,6 +87,19 @@ static std::string MemberBody(const Member& m) {
     b.append((const char*)&m.steam, 8); return b;          // the player's Steam ID: the game names players by it
 }
 uint64_t PlayerSteamId();
+static void Broadcast(const std::string& f, int except);
+// Two players with the same name are shown as "Tommy (1)" and "Tommy (2)", numbered in the order they joined. The host
+// numbers them (the names it sends are the shown ones) and sends a name again when its number changes.
+static void NumberNames() {
+    if (s_role != 1) return;
+    for (auto& m : s_members) if (!*m.base) memcpy(m.base, m.name, 40);
+    for (size_t i = 0; i < s_members.size(); i++) {
+        Member& m = s_members[i]; int same = 0, k = 0;
+        for (size_t j = 0; j < s_members.size(); j++) if (!_stricmp(s_members[j].base, m.base)) { same++; if (j <= i) k++; }
+        char nm[40]; if (same > 1) snprintf(nm, sizeof nm, "%.33s (%d)", m.base, k); else snprintf(nm, sizeof nm, "%s", m.base);
+        if (strcmp(nm, m.name)) { Log("Link: %s is shown as %s", m.base, nm); memcpy(m.name, nm, 40); Broadcast(Frame(tMember, MemberBody(m)), -1); }
+    }
+}
 // The name of the player with this Steam ID (players.cpp asks for the game), or null when none or more than one has it.
 const char* LinkNameOfSteam(uint64_t id) {
     static char out[40]; const char* r = nullptr; int n = 0;
@@ -155,6 +168,7 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         if (why) { std::string b(why); b.resize(128); Queue(ci, Frame(tRefuse, b)); Log("Link: %s was turned away: %s", name, why); c.hello = false; c.lastIn = 1; return; }
         c.hello = true; c.v = v;
         Member m = {}; m.v = v; strncpy(m.name, name, 39); m.conn = ci; if (n >= 90) memcpy(&m.steam, p + 82, 8); s_members.push_back(m);
+        NumberNames();
         std::string w; Put32(w, s_me); Queue(ci, Frame(tWelcome, w));
         { std::string st(1, s_hostInWorld ? 1 : 0); Queue(ci, Frame(tState, st)); }
         for (auto& x : s_members) Queue(ci, Frame(tMember, MemberBody(x)));
@@ -169,7 +183,7 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         for (int i = 0; i < k && 45 + i * 2 + 2 <= (int)n; i++) m.listen.push_back(Get16(p + 45 + i * 2));
         if ((int)n >= 45 + k * 2 + 8) memcpy(&m.steam, p + 45 + k * 2, 8);
         if (m.v == s_me) return;
-        Member* have = FindMember(m.v); if (have) { have->listen = m.listen; have->steam = m.steam; } else { s_members.push_back(m); char ip[24]; IpText(m.v, ip, sizeof ip); Log("Link: player %s (%s) is in the game", m.name, ip); }
+        Member* have = FindMember(m.v); if (have) { have->listen = m.listen; have->steam = m.steam; if (strcmp(have->name, m.name)) { Log("Link: %s is now shown as %s", have->name, m.name); memcpy(have->name, m.name, 40); } } else { s_members.push_back(m); char ip[24]; IpText(m.v, ip, sizeof ip); Log("Link: player %s (%s) is in the game", m.name, ip); }
         break; }
     case tLeave: if (n >= 4 && s_role >= 2) { uint32_t v = Get32(p); Member* m = FindMember(v); if (m) Log("Link: %s left", m->name); DropMember(v); } break;
     case tListen: {
@@ -205,6 +219,13 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         if (Member* m = FindMember(v)) { memcpy(m->pos, p + 4, 12); m->posAt = GetTickCount64(); }
         if (s_role == 1) Broadcast(Frame(tPos, std::string(p, n)), ci);
         break; }
+    case tShare: {                                    // something one player did that every player gets (1: a collectable)
+        if (n < 5) return; uint32_t v = Get32(p);
+        if (s_role == 1 && v != c.v) return;
+        if (s_role == 1) Broadcast(Frame(tShare, std::string(p, n)), ci);
+        if (p[4] == 1) { extern void CollectReceived(const char*, size_t); CollectReceived(p + 5, n - 5); }
+        else { extern void SplitShared(int, const char*, size_t); SplitShared((uint8_t)p[4], p + 5, n - 5); }
+        break; }
     case tPing: Queue(ci, Frame(tPong, std::string(p, n))); break;
     case tPong: break;
     }
@@ -220,7 +241,7 @@ static void DropConn(int i, const char* why) {
     CloseSock(c.s); c.s = INVALID_SOCKET;
     if (s_role == 1) {
         Member* m = c.v ? FindMember(c.v) : nullptr;
-        if (m) { Log("Link: %s left (%s)", m->name, why); std::string b; Put32(b, c.v); Broadcast(Frame(tLeave, b), i); DropMember(c.v); OverlayNotify("A player left your game"); }
+        if (m) { Log("Link: %s left (%s)", m->name, why); std::string b; Put32(b, c.v); Broadcast(Frame(tLeave, b), i); DropMember(c.v); NumberNames(); OverlayNotify("A player left your game"); }
     } else {
         Log("Link: the connection to the host ended (%s)", why);
         while (s_members.size()) DropMember(s_members.back().v);
@@ -371,6 +392,14 @@ void LinkSendPos(const float* xyz) {
     std::string b; Put32(b, s_me); b.append((const char*)xyz, 12);
     if (Member* m = FindMember(s_me)) { memcpy(m->pos, xyz, 12); m->posAt = GetTickCount64(); }
     if (s_role == 1) Broadcast(Frame(tPos, b), -1); else Queue(0, Frame(tPos, b));
+    LeaveCriticalSection(&s_cs);
+}
+// Something this player did that every player gets (kind 1: a collectable): the host passes it on to everybody.
+void LinkShare(int kind, const void* d, size_t n) {
+    if (s_role != 1 && s_role != 3) return;
+    EnterCriticalSection(&s_cs);
+    std::string b; Put32(b, s_me); b.push_back((char)kind); b.append((const char*)d, n);
+    if (s_role == 1) Broadcast(Frame(tShare, b), -1); else Queue(0, Frame(tShare, b));
     LeaveCriticalSection(&s_cs);
 }
 // The name of the other player whose hero is nearest this place (within maxDist metres, told in the last 3 seconds).

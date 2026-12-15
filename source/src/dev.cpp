@@ -4,6 +4,7 @@
 //   key <F10|ENTER|ESC|SPACE|TAB|UP|DOWN|LEFT|RIGHT|W|A|S|D|E|Q|R|F|1-9|vk number> [ms] | shot <name> | shotui <name>
 //   set <IniKey> <value> | menu | page <n> | info | launch <arguments> | restart | kill
 #include "common.h"
+#include <psapi.h>
 volatile LONG g_devDumpMovies = 0;
 #include <tlhelp32.h>
 #ifdef SOR_DEV
@@ -219,8 +220,12 @@ static void Run(char* line) {
     else if (IEquals(cmd, "split")) {   // split <players> [layout] [kbm] | split stop
         extern bool SplitStart(int, int, bool); extern void SplitStop(); extern int SplitRunning();
         if (a1 && IEquals(a1, "stop")) SplitStop();
-        else { int n = a1 ? atoi(a1) : 2; bool ok = SplitStart(n < 2 ? 2 : n > 4 ? 4 : n, a2 ? atoi(a2) : 0, a3 && atoi(a3)); Log("dev: split screen start -> %s", ok ? "started" : "failed"); }
+        else { int n = a1 ? atoi(a1) : 2; bool ok = SplitStart(n < 2 ? 2 : n > 8 ? 8 : n, a2 ? atoi(a2) : 0, a3 && atoi(a3)); Log("dev: split screen start -> %s", ok ? "started" : "failed"); }
         Sleep(300); Log("dev: split screen copies running: %d", SplitRunning()); }
+    else if (IEquals(cmd, "mem")) { MEMORYSTATUSEX m = { sizeof m }; GlobalMemoryStatusEx(&m); PROCESS_MEMORY_COUNTERS pc = { sizeof pc }; GetProcessMemoryInfo(GetCurrentProcess(), &pc, sizeof pc);
+        Log("dev: memory: %llu MB of %llu MB free (%lu%% used), page file %llu MB free; this copy %llu MB", m.ullAvailPhys >> 20, m.ullTotalPhys >> 20, m.dwMemoryLoad, m.ullAvailPageFile >> 20, (unsigned long long)(pc.WorkingSetSize >> 20)); }
+    else if (IEquals(cmd, "collect")) { extern void CollectDev(const char*, const char*); CollectDev(a1, a2); Sleep(300); }
+    else if (IEquals(cmd, "chaos")) { extern void ChaosDev(const char*, const char*, const char*); ChaosDev(a1, a2, a3); Sleep(300); }
     else if (IEquals(cmd, "coop")) { extern void CoopDev(const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1 ? a1 : "", a2 ? a2 : ""); CoopDev(w); Sleep(300); }
     else if (IEquals(cmd, "uitex")) { extern void RequestUiTextureCapture(const char*); RequestUiTextureCapture(a1); Sleep(2500); }
     else if (IEquals(cmd, "fovinfo")) { extern void LogFovCallers(); LogFovCallers(); }

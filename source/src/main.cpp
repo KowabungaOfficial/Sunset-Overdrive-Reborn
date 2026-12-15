@@ -32,7 +32,7 @@ static const Field kFields[] = {
     I("Display", "WindowMode", windowMode, 0, 2), I("Display", "Width", resWidth, 0, 16384), I("Display", "Height", resHeight, 0, 16384),
     I("Display", "RenderScale", renderScale, 25, 200), I("Display", "Monitor", monitor, 0, 16), I("Display", "FrameRateCap", fpsCap, 0, 500),
     I("Display", "ShowFrameRate", showFps, 0, 2), I("Display", "KeepCursorInWindow", clipCursor, 0, 1),
-    I("Display", "FieldOfView", fov, -10, 120), I("Display", "Vulkan", vulkan, 0, 1), I("General", "FixKeybinds", fixKeybinds, 0, 1), I("Display", "UltrawideFix", ultrawide, 0, 1), I("Display", "HudAtEdges", hudEdges, 0, 1), I("Graphics", "HudCracks", hudCracks, 0, 1),
+    I("Display", "FieldOfView", fov, -10, 120), I("Display", "Vulkan", vulkan, 0, 1), I("General", "FixKeybinds", fixKeybinds, 0, 1), I("Display", "UltrawideFix", ultrawide, 0, 1), I("Display", "HudAtEdges", hudEdges, 0, 1), I("Graphics", "TaaSharpening", taaSharpen, 0, 100), I("Graphics", "HudCracks", hudCracks, 0, 1),
     I("General", "FixSaveList", fixSaveList, 0, 1), I("Graphics", "FixDepthOfFieldGreen", fixDofGreen, 0, 3),
     I("Graphics", "Vignette", vignette, 0, 1), I("Graphics", "LensDirt", lensDirt, 0, 1), I("Graphics", "LensFlare", lensFlare, 0, 1),
     I("Graphics", "ColorGrading", colorGrading, 0, 1), I("Graphics", "EnemyOutlines", outlines, 0, 1), I("Graphics", "FilmGrain", filmGrain, 0, 1),
@@ -46,7 +46,7 @@ static const Field kFields[] = {
     I("Multiplayer", "FollowHost", coopFollow, 0, 1), S("Multiplayer", "TestLaunchOptions", mpArgs),
     I("Multiplayer", "Network", netMode, 0, 2), I("Multiplayer", "PublicGame", mpPublic, 0, 1), I("Multiplayer", "UPnP", upnp, 0, 1),
     S("Multiplayer", "Name", playerName), I("Multiplayer", "GameType", gameType, 0, 1),
-    S("SplitScreen", "Player2Name", splitName[2]), S("SplitScreen", "Player3Name", splitName[3]), S("SplitScreen", "Player4Name", splitName[4]), I("SplitScreen", "GuestsLoadOwnSave", splitOwnSave, 0, 1),
+    S("SplitScreen", "Player2Name", splitName[2]), S("SplitScreen", "Player3Name", splitName[3]), S("SplitScreen", "Player4Name", splitName[4]), I("SplitScreen", "GuestsLoadOwnSave", splitOwnSave, 0, 1), I("Multiplayer", "NameChosen", nameChosen, 0, 1),
     S("Advanced", "LaunchOptions", extraArgs), I("Advanced", "VerboseLog", verbose, 0, 1),
 };
 #undef I

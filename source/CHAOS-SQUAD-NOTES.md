@@ -362,3 +362,45 @@ the host is in the world. Player 1 becomes a borderless window on its own tile f
 - **Idle animations** are not synced. The local idle state (`HeroStateIdleLocal`, update 0x38cf30) only sends its
   state; fidgets come from animation data (for example a weapon config's `CustomIdleFidgetAnimDriver`) and each game
   picks them for every hero itself.
+
+
+## Mod 1.8
+
+- **Collectables** (`src/collect.cpp`). Every collectable is a component on an actor: `MissionCollectablePickup`,
+  `...Breakable`, `...InteractDecal`, `...InteractCameraView`, `...InteractAim` (vtables 0x24794e0, 0x2479ae8,
+  0x2479698, 0x24797f0, 0x2479998; `MissionCollectableBase` 0x2479590). Virtual function 14 is "collect" (0x30c4b0;
+  the camera view's 0x309b20 checks first). It calls the mission system (global 0x39e5bd0) at 0x2c3930 (system,
+  collection name, objective name, actor): each kind is a "mission" (`COLL_SHOES`, `COLL_BALLOONS`, `COLL_CAMERAS`,
+  `COLL_SIGNS`, `COLL_FLAGS`, `COLL_TAGGING`, `COLL_INTEL`, `COLL_EAVESDROPPING`, `COLL_AINSLEY`, ...; objective
+  `<name>_OBJ`). Component: +0x54 actor handle (0x17ee710), +0x5c the name's CRC, +0x60 name (128 bytes), +0xe0
+  objective. 0x2c3930 starts the mission if needed (0x1244e00), adds the actor's ID (0x17f0990: a 64-bit ID, the same
+  on every PC and in the save) to its list (0x123d010), raises the count (0x1241910 / 0x1244850), gives rewards and
+  sends the "x / y" message. Already collected: 0x1240f90 (index by CRC) and 0x2c55d0 (state: 2 all found, 1 active),
+  then 0x2c8cb0 (name, ID). Each frame the game updates every active collectable with 0x30cba0 (the mod keeps the list
+  from there). The mod shares each collection over the link (message `tShare`, kind 1: the ID and both names) and the
+  other games collect it with the component's own function 14 when it is in their world, else through 0x2c3930 with
+  a stand-in actor (0x17f0990 hooked to give it the ID). Tested both ways in split screen.
+  (Found on the way: `CollectableFoundEvent` is a network event with MissionName, ObjectiveName, NumCollected,
+  NumTotal and ActorCollected; the game's currency kinds include kToiletPaper, kSigns, kFizzieBalloons, kCameras and
+  kUFOs.)
+- **0x5a5390 is not a Chaos Squad mission start.** The table 0x31a6ef0 is the `CraftingSystem` (its vtable's type
+  information says so), and its list is the amp recipes (`configs/Amp_Recipes/AmpRecipe_*.config`, 78 of them):
+  0x5a4f00 finds a recipe by the CRC of its path, and 0x5a5390 starts that recipe's Night Defense mission (by phase,
+  the definitions at recipe +0x58..+0x88). The voting callback 0x54e310 that calls it is the crafting vote. Chaos Squad's
+  own mission start is still to be found (start from `GameManagerRiotSquad` and the riot mission zones).
+- **TAA.** The game's temporal anti-aliasing is the Anti-Aliasing choice SMAA T2x (`VIDEO_OPT_SMAA_T2X`, shown as
+  "SMAA 2x"); its resolve pass is the pixel shader `PS_SmaaResolveReproj` (registered at 0x12d203 into the shader table
+  at 0x377e5xx, code 0x28b4a30, 0x630 bytes). The mod knows TAA is on when that shader is used and sharpens by TAA
+  Sharpness then. On the test PC the choice went back to SMAA when applied (the user preferences save kept SMAA), so
+  the shader was never created; why the game refuses it is not found yet. The option labels are not translated
+  through the text lookup the mod hooks, so the Options menu's `OptionsArrowSelectionWidget.SetPropertyData` passes
+  each choice's text through the mod (`SOR_LABEL|`).
+- **Split screen, new game.** `title.gfx`: the other players' copies wait on the title screen (`SorPoll`, an
+  ENTER_FRAME handler added to `TitleMenu`, asks `SOR_TITLE_POLL`); player 1's `ContinueGame` / `ToLoadSaveSlots` /
+  `ToNewSaveSlots` / `StartNewGameFirstTime` tell the mod first (`SOR_TITLE_CHOSE|c` or `|n`), which tells the others
+  over the link (`tShare` kind 2). The character creator is the Wardrobe's movie (`fortmenu/Vanity_2.swf`,
+  `VanityMenu_2`) in its new game steps (`ProcessLobbyFlowStart`, `m_BootStep` 0..8): the last step's `Close()` first
+  asks `SOR_CREATOR_DONE`; "0" keeps the player on the last step (`m_BootStep--`, `ProcessLobbyFlowEnd()`), and the
+  ready state goes over the link (kind 3).
+- **Memory.** Each copy of the game commits about 4 GB at the title screen; on a 32 GB PC, 4 copies left about 6 GB of
+  commit, so 8 copies on one PC need more memory (or a larger page file) than the test PC had.

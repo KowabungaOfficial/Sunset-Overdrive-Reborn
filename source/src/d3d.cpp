@@ -141,10 +141,17 @@ static ID3D11ShaderResourceView* s_black;
 static thread_local ShaderInfo* t_curPS;           // the shader the game set (before any swap)
 static volatile LONG s_effectsOn = 0;              // something to do at all (fast path otherwise)
 
+// TAA: the game's own temporal anti-aliasing is SMAA T2x (Options > Video > Anti-Aliasing). Its last pass is the pixel
+// shader PS_SmaaResolveReproj, built into Sunset.exe (0x28b4a30, 0x630 bytes): known by its bytes, so the mod knows when
+// TAA is on (that pass ran this frame) and uses TAA Sharpness instead of Sharpening then.
+static const uint64_t kTaaResolveHash = 0x47efe4d4e0e2680cull;
+static ID3D11PixelShader* volatile s_taaPS = nullptr; static volatile LONG s_taaFrame = -100, s_frameNo = 0;
+bool TaaActive() { return s_frameNo - s_taaFrame < 3; }
 static HRESULT STDMETHODCALLTYPE Hook_CreatePS(ID3D11Device* d, const void* code, SIZE_T n, ID3D11ClassLinkage* l, ID3D11PixelShader** out) {
     HRESULT h = o_CreatePS(d, code, n, l, out);
     if (SUCCEEDED(h) && out && *out && code) {
         ShaderInfo* si = Classify(code, n, "PS");
+        if (si->hash == kTaaResolveHash) { s_taaPS = *out; Log("TAA: the game's temporal anti-aliasing (SMAA T2x) is in use"); }
         AcquireSRWLockExclusive(&s_lock);
         si->self = *out; s_ps[*out] = si;
         if (si->kind == kToneMap) { s_tones.push_back(si); if (!s_toneVariant[si->fx & 15]) { s_toneVariant[si->fx & 15] = si; s_toneVariants++; } s_found[0]++; LinkVariants(); }
@@ -276,6 +283,7 @@ static ShaderInfo* Lookup(void* ps) {
     return r;
 }
 static void STDMETHODCALLTYPE Hook_PSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT n) {
+    if (ps && ps == s_taaPS) s_taaFrame = s_frameNo;
     if (!s_effectsOn) { t_curPS = nullptr; o_PSSetShader(c, ps, ci, n); return; }
     ShaderInfo* si = Lookup(ps); t_curPS = si;
     if (si && si->kind == kToneMap) {
@@ -475,7 +483,9 @@ static bool SharpenInit() {
     return ok;
 }
 static void Sharpen(ID3D11Texture2D* bb) {
-    if (cfg.sharpen <= 0 || !s_rtv || !SharpenInit()) return;
+    InterlockedIncrement(&s_frameNo);
+    int amount = TaaActive() && cfg.taaSharpen > 0 ? cfg.taaSharpen : cfg.sharpen;      // TAA softens more: its own amount
+    if (amount <= 0 || !s_rtv || !SharpenInit()) return;
     D3D11_TEXTURE2D_DESC d; bb->GetDesc(&d);
     if (d.SampleDesc.Count > 1) return;
     if (!s_copy) { D3D11_TEXTURE2D_DESC c = d; c.BindFlags = D3D11_BIND_SHADER_RESOURCE; c.Usage = D3D11_USAGE_DEFAULT; c.CPUAccessFlags = 0; c.MiscFlags = 0; c.MipLevels = 1; c.ArraySize = 1;
@@ -491,7 +501,7 @@ static void Sharpen(ID3D11Texture2D* bb) {
     ID3D11GeometryShader* gs = nullptr; c->GSGetShader(&gs, nullptr, nullptr);
     ID3D11ShaderResourceView* srv0 = nullptr; c->PSGetShaderResources(0, 1, &srv0); ID3D11Buffer* cb0 = nullptr; c->PSGetConstantBuffers(0, 1, &cb0);
     D3D11_PRIMITIVE_TOPOLOGY topo; c->IAGetPrimitiveTopology(&topo); ID3D11InputLayout* il = nullptr; c->IAGetInputLayout(&il);
-    D3D11_MAPPED_SUBRESOURCE m; if (SUCCEEDED(c->Map(s_shCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { float k[4] = { cfg.sharpen / 100.0f, 0, 0, 0 }; memcpy(m.pData, k, 16); c->Unmap(s_shCB, 0); }
+    D3D11_MAPPED_SUBRESOURCE m; if (SUCCEEDED(c->Map(s_shCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { float k[4] = { amount / 100.0f, 0, 0, 0 }; memcpy(m.pData, k, 16); c->Unmap(s_shCB, 0); }
     D3D11_VIEWPORT v = { 0, 0, (float)d.Width, (float)d.Height, 0, 1 };
     c->OMSetRenderTargets(1, &s_rtv, nullptr); c->OMSetBlendState(nullptr, nullptr, 0xffffffff); c->OMSetDepthStencilState(nullptr, 0); c->RSSetState(nullptr); c->RSSetViewports(1, &v);
     c->IASetInputLayout(nullptr); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); c->VSSetShader(s_shVS, nullptr, 0); c->GSSetShader(nullptr, nullptr, 0);
