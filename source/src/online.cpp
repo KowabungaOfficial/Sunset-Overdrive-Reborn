@@ -136,6 +136,7 @@ void OnlineTick() {
     bool host = online && st == 9 && ((bool (*)(void*))At<void*>(kIsHost))(gs);
     if (s_hosting && !online && !s_hostWait && st != 1) s_hosting = false;   // the session it hosted is gone
     extern void CoopTick(bool guest); CoopTick(online && st == 9 && !host && !s_hosting);
+    extern void WorldListTick(bool, int, bool); WorldListTick(host, host ? (int)*(uint32_t*)(sess + 0x5a88) : 0, InWorld());
     if (host || s_hosting || s_hostWait) { if (SavesGuest()) SavesSetGuest(false); return; }
     bool joining = (css >= 4 && css <= 7) || (online && st >= 1 && st <= 9);
     if (joining) SavesSetGuest(true);
@@ -187,6 +188,10 @@ bool InviteDecode(const char* code, char* ip, size_t n) {
 void NetDev(const char* what) {
     if (!strncmp(what, "trace", 5)) { extern void NetTrace(int); NetTrace(atoi(what + 5) > 0 ? atoi(what + 5) : 200); return; }
     if (!s_ok) { Log("net: the online code is not active (unknown build)"); return; }
+    if (!strncmp(what, "join", 4)) { OnlineJoin(what + 4); return; }
+    if (!strcmp(what, "leave")) { OnlineLeave(); return; }
+    if (!strcmp(what, "list")) { WorldListItem g[16]; int n = WorldListGet(g, 16); Log("net: %d game(s) in the list", n);
+        for (int i = 0; i < n; i++) Log("net:   \"%s\" at %s, %d player(s), %s, mod %s", g[i].name, g[i].ip, g[i].players, g[i].inWorld ? "playing" : "title screen", g[i].version); return; }
     s_stayInWorld = !strcmp(what, "hostworld");
     void (*fn)(void*) = !strcmp(what, "host") || s_stayInWorld ? Host : !strcmp(what, "search") ? Search : Info;
     if (!RunOnGameThread(fn, nullptr)) Log("net: the game thread is not running yet");

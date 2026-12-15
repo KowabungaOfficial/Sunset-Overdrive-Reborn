@@ -215,3 +215,28 @@ Other findings:
   ModeDebugFrontend.
 - GameNet state 9 writes room properties every update (0x552cf0): 0 = 0, 1 = a byte of 0x12a3230() +0x4e0, 2 = the game
   mode (0x12aa140, [0x12a70f0() + 0x260]), 3 = players (minus one on a dedicated server), 4, 7 = dedicated.
+
+
+## Joining a host far into the story (1.4)
+
+With a 100% save on the host, both games crashed the moment a friend joined: the mission state sync. Network messages
+carry arrays as fields cut into 0x20-byte pieces named "0_<name>", "1_<name>", ...; each message type declares how
+many pieces it has.
+- Host: the writer 0x124ca30(message, name hash, data, bytes, count) looks each piece up (0x1e481b0 in the message
+  type at [message]+0xc, count byte +0xec). For a piece the type does not have, the lookup returns -1 and the writer
+  copies 0x20 bytes to message+0x10-0x20, over the message header ([message] became null): crash reading 0xAB at
+  0x124cb4b, called from 0x12451f0 (+0x12457a5).
+- Guest: 0x123d570 (MissionStateCompletedMissionSync) reads the list with 0x124c4a0(message, hash, out, 4, 64) into a
+  64-entry stack array; the reader fills every piece the message has (80 entries with the 100% save), over the return
+  address: crash at the function's ret (0x123d64b).
+Fix (src/mpfix.cpp): a detour at 0x124cafb skips pieces the message type does not have, and the reader hook reads into
+a large scratch array and gives the caller at most the count it asked for (logged: "a mission list had 80 entries,
+more than the 64 the game keeps"). Tested: join, play, leave with the 100% save.
+
+## The game list (1.4)
+
+The game's own LAN search joins the first game that answers and cannot list games. A hosting copy of the mod sends
+"SORGAME1|<computer name>|<players>|<in the world>|<mod version>" every two seconds on UDP port 59011 (to
+255.255.255.255 and each network card's /24 broadcast address); every copy listens on that port (SO_REUSEADDR, so two
+copies on one PC both hear it) and the Multiplayer page lists what it heard in the last six seconds, with Join
+buttons (src/worldlist.cpp).

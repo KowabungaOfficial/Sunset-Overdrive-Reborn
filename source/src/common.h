@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "1.3"
+#define SOR_VERSION "1.4"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
@@ -135,6 +135,9 @@ void NetGetStatus(NetStatus* s);
 // online.cpp: playing together (the game's own LAN session layer, driven by the mod)
 struct OnlineInfo { bool ready, inWorld; int phase; int members; };   // phase: 0 offline, 1 hosting, 2 looking, 3 joining, 4 joined
 OnlineInfo OnlineGetInfo();
+struct WorldListItem { char ip[48]; char name[64]; int players; bool inWorld; char version[16]; };
+int WorldListGet(WorldListItem* out, int max);      // games hosted on this network (worldlist.cpp)
+void WorldListStart();
 void OnlineHost();
 void OnlineFind();
 bool OnlineJoin(const char* addressOrCode);

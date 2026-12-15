@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 1.3
+Sunset Overdrive Reborn 1.4
 ===========================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -38,7 +38,8 @@ Playing together (experimental)
   SunsetOverdriveReborn\GuestSaves, so a friend's world never overwrites your story.
   A friend who falls more than 75 m behind the host is brought next to them ("Follow the host",
   and "Go to the host" on the Multiplayer page).
-  Everyone needs this mod (1.3) and the same Steam version of the game.
+  Title screen: MULTIPLAYER (host, the list of games on your network, invite codes).
+  Everyone needs this mod (1.4) and the same Steam version of the game.
 
   Host:  main menu, F10, Multiplayer page, "Host a game", then Continue or Load Game as usual.
          The page shows an invite code.

@@ -153,7 +153,7 @@ static void InstallAnimSetFix() {
     Log("Multiplayer crash fix (animations): active");
 }
 void InstallFixes() {
-    { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); }
+    { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); }
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
 #ifdef SOR_DEV   // the apply check and the weapon-cycle logs: developer builds only
     if (Matches(kApply, "40534883ec20486381a8220000488bd94c69c00801000048") && Matches(kLookup, "4889742410574881ece00000008bf90f29b424d000000048")) {

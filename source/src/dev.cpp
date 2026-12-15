@@ -164,6 +164,7 @@ static void Run(char* line) {
     }
     else if (IEquals(cmd, "kbtest")) KeybindSelfTest();
     else if (IEquals(cmd, "net") && a1) { extern void NetDev(const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1, a2 ? a2 : ""); NetDev(w); Sleep(300); }
+    else if (IEquals(cmd, "menurow") && a1 && a2) { extern void DevMenuRow(const char*, int); DevMenuRow(a1, atoi(a2)); Sleep(400); }
     else if (IEquals(cmd, "vjoy")) { extern void DevVirtualJoystick(const char*); DevVirtualJoystick(a1); Sleep(500); }
     else if (IEquals(cmd, "coop")) { extern void CoopDev(const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1 ? a1 : "", a2 ? a2 : ""); CoopDev(w); Sleep(300); }
     else if (IEquals(cmd, "uitex")) { extern void RequestUiTextureCapture(const char*); RequestUiTextureCapture(a1); Sleep(2500); }

@@ -206,6 +206,8 @@ void DevPadConnect() {
     if (HWND w = GameWindow()) { PostMessageW(w, WM_DEVICECHANGE, 0x8000 /* DBT_DEVICEARRIVAL */, (LPARAM)&dev); PostMessageW(w, WM_DEVICECHANGE, 0x0007 /* DBT_DEVNODES_CHANGED */, 0); }
     Log("dev: virtual controller connected");
 }
+// Any controller plugged in (for "Controller only": without one, the keyboard and mouse must keep working).
+bool PadConnected() { for (int i = 0; i < kMax; i++) if (s_slot[i].js) return true; return s_vconnected != 0; }
 static volatile LONG s_gameCalls[4];
 int PadCalls(int i) { return i >= 0 && i < 4 ? (int)s_gameCalls[i] : 0; }
 static bool VirtualPad(DWORD i, XState* s, DWORD e) {

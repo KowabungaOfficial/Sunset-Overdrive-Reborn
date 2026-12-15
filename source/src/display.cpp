@@ -29,6 +29,18 @@ static void Place() {
     HWND w = s_hwnd; if (!w || !IsWindow(w)) return;
     UINT async = GetCurrentThreadId() == s_wndThread ? 0 : SWP_ASYNCWINDOWPOS;   // never wait on the window's thread from the render thread
     RECT m = MonitorRect(w);
+    static int s_placed = 0;     // the window mode last put in place
+    int was = s_placed; s_placed = cfg.windowMode;
+    if (cfg.windowMode == 0) {
+        // Back to the game's own mode after Borderless or Window: the frame the mod added stays unless it is taken off
+        // again, leaving the game a title bar shorter (seen: 3840x2120 instead of 3840x2160). The game's own window is a
+        // popup covering the screen.
+        if (was == 0) return;
+        SetWindowLongPtrW(w, GWL_STYLE, (GetWindowLongPtrW(w, GWL_STYLE) & ~(WS_OVERLAPPEDWINDOW | WS_DLGFRAME)) | WS_POPUP | WS_VISIBLE);
+        SetWindowPos(w, HWND_TOP, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW | async);
+        Log("Window mode: back to the game's own (full screen window %ldx%ld)", m.right - m.left, m.bottom - m.top);
+        return;
+    }
     if (cfg.windowMode == 1) {
         SetWindowLongPtrW(w, GWL_STYLE, (GetWindowLongPtrW(w, GWL_STYLE) & ~(WS_OVERLAPPEDWINDOW | WS_DLGFRAME)) | WS_POPUP | WS_VISIBLE);
         SetWindowLongPtrW(w, GWL_EXSTYLE, GetWindowLongPtrW(w, GWL_EXSTYLE) & ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE | WS_EX_TOPMOST));

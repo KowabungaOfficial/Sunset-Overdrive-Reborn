@@ -12,6 +12,7 @@
 // "SOR_GET_<id>" answers the row's current choice, "SOR_SET_<id>_<n>" applies choice n, "SOR_LIST_<id>_<n>" gives
 // the n-th choice of a list made when the menu opens (the resolutions), and "SOR_CLOSED" says the menu has closed
 // (resolution, render scale and window mode are applied then). All are answered here, before the game looks the text up.
+// ui/export/lobby/title.gfx gets a MULTIPLAYER item on the title screen ("SOR_TITLE_MULTIPLAYER", "SOR_OPEN_MULTIPLAYER").
 #include "common.h"
 #include "MinHook.h"
 #include "menu_patch_data.h"
@@ -90,7 +91,8 @@ static void* Hook_GetCacheFile(uint8_t* entry) {
     return o_GetCacheFile(entry);
 }
 
-// The Options menus are loaded by the menu shells while the game runs, and so are streamed from the archive in pieces.
+// The Options menus (and the title screen) are loaded by the menu shells while the game runs, and so are streamed from the
+// archive in pieces.
 // For those two files the hook first has the game read the whole file into its cache (as it does for the HUD), so the
 // open that follows comes through GetCacheFile above. The file then stays cached: about half a megabyte each.
 typedef void* (*OpenFile_t)(void* self, const char* path);
@@ -98,6 +100,7 @@ typedef bool (*CacheMovie_t)(const char* path);
 static OpenFile_t o_OpenFile;
 static bool IsOptionsMenu(const char* p) {
     size_t n = strlen(p); if (n >= 16 && !_stricmp(p + n - 16, "uimanageras3.swf")) return true;   // the wheel pictures
+    if (n >= 15 && !_stricmp(p + n - 15, "lobby/title.gfx")) return true;                         // the MULTIPLAYER item
     if (n < 11 || _stricmp(p + n - 11, "options.gfx")) return false;
     char low[260]; size_t k = 0; for (; p[k] && k < sizeof low - 1; k++) low[k] = (char)tolower((unsigned char)p[k]); low[k] = 0;
     return strstr(low, "lobby") || strstr(low, "pause");
@@ -123,6 +126,8 @@ static int* RowSetting(const char* key, bool* numeric) {
         { "vulkan", &cfg.vulkan, false }, { "drawdist", &cfg.drawDistance, false }, { "detail", &cfg.lodDetail, false }, { "prompts", &cfg.buttonPrompts, false }, { "input", &cfg.inputMode, false },
         { "deadzone", &cfg.deadzone, true }, { "runbg", &cfg.runInBackground, false }, { "mutebg", &cfg.muteInBackground, false },
         { "skipintro", &cfg.skipIntro, false }, { "renderscale", &cfg.renderScale, true }, { "windowmode", &cfg.windowMode, false },
+        { "nomblur", &cfg.noMotionBlur, false }, { "cursor", &cfg.clipCursor, false },
+        { "morepads", &cfg.morePads, false }, { "priority", &cfg.highPriority, false }, { "follow", &cfg.coopFollow, false },
     };
     for (const K& k : kKeys) if (!strcmp(k.key, key)) { *numeric = k.num; return k.v; }
     return nullptr;
@@ -179,6 +184,8 @@ static void RowSet(int row, int choice) {
     if (!strcmp(k, "fov") || !strcmp(k, "ultrawide")) UpdateGameHooks();
     else if (!strcmp(k, "vignette") || !strcmp(k, "lensdirt") || !strcmp(k, "lensflare") || !strcmp(k, "grading") ||
              !strcmp(k, "outlines") || !strcmp(k, "sharpen")) D3DSettingsChanged();
+    else if (!strcmp(k, "priority")) SetPriorityClass(GetCurrentProcess(), cfg.highPriority ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
+    else if (!strcmp(k, "nomblur") || !strcmp(k, "morepads")) OverlayNotify("This one takes effect from the next start  -  F10 to restart now");
     else if (!strcmp(k, "mutebg")) { if (!cfg.muteInBackground) MuteProcess(false); }
     else if (!strcmp(k, "vulkan")) OverlayNotify(cfg.vulkan ? "Vulkan: from the next start  -  F10 to restart now" : "DirectX 11: from the next start  -  F10 to restart now");
     else if (!strcmp(k, "skipintro")) {}
@@ -186,6 +193,24 @@ static void RowSet(int row, int choice) {
     else if (!strcmp(k, "drawdist") || !strcmp(k, "detail")) { extern void ApplyDrawDistance(); ApplyDrawDistance(); }
     SaveSettings();
 }
+
+#ifdef SOR_DEV
+// Developer test: "menurow <key> <choice>" sets a row the way choosing it in the Options menu does (and closes the menu
+// for the rows that apply then), on the game thread.
+static int s_devRow = -1, s_devChoice = 0;
+static void DevRowJob(void*) {
+    RowSet(s_devRow, s_devChoice);
+    const char* k = k_menuRows[s_devRow].key;
+    if (!strcmp(k, "windowmode") || !strcmp(k, "renderscale") || !strcmp(k, "resolution")) MenuClosed();
+}
+void DevMenuRow(const char* key, int choice) {
+    for (int i = 0; i < kMenuRows; i++) if (!strcmp(k_menuRows[i].key, key)) {
+        if (choice < 0 || (k_menuRows[i].values && choice >= k_menuRows[i].values)) { Log("dev: %s has %d choices", key, k_menuRows[i].values); return; }
+        s_devRow = i; s_devChoice = choice; if (!RunOnGameThread(DevRowJob, nullptr)) Log("dev: game thread not running"); return;
+    }
+    Log("dev: no row %s", key);
+}
+#endif
 
 // ------------------------------------------------------------ the text lookup
 typedef const char* (*Lookup_t)(void* table, const char* key);
@@ -197,6 +222,10 @@ static const char* Answer(const char* key) {
         char* b = ring[InterlockedIncrement(&at) & 7]; snprintf(b, 16, "%d", RowGet(id - kMenuRowId0)); return b;
     }
     if (!strcmp(key, "SOR_CLOSED")) { MenuClosed(); return ""; }
+    // The title screen's MULTIPLAYER item (after Continue / New Game / Load Game, the single player ones): its label, and
+    // choosing it opens the mod's Multiplayer page (host, the list of games, invite codes).
+    if (!strcmp(key, "SOR_TITLE_MULTIPLAYER")) return "MULTIPLAYER";
+    if (!strcmp(key, "SOR_OPEN_MULTIPLAYER")) { extern void OverlayShowPage(int); OverlayShowPage(4); Log("Title screen: Multiplayer chosen"); return ""; }
     if (sscanf(key, "SOR_LIST_%d_%d", &id, &choice) == 2 && id >= kMenuRowId0 && id < kMenuRowId0 + kMenuRows)
         return ListLabel(id - kMenuRowId0, choice);
     if (sscanf(key, "SOR_SET_%d_%d", &id, &choice) == 2 && id >= kMenuRowId0 && id < kMenuRowId0 + kMenuRows) {
