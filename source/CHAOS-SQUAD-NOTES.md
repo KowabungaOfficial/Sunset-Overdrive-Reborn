@@ -526,3 +526,24 @@ The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, i
 - Developer commands: `missiontest list` (every mission with its state), `missiontest <part of a name>` (start it on the
   game thread as the host's game would), `missiontest reset <name>` (state back to 0), `storypad <hex>` (the picker as
   a controller: 1 up, 2 down, 1000 A, 10 START, 2000 B).
+
+## Mod 1.12
+
+- **Vibration** (`src/pad.cpp`). The game imports only `XInputGetState` from `xinput9_1_0.dll` (the mod). Its rumble
+  is a small class of its own (constructor 0x224d560): 0x224d590 takes Windows' `XInput1_4.dll` (`GetModuleHandleW`,
+  else `XInput1_3.dll`, else `LoadLibraryW` of each; the module at 0x45a9f88, a count at 0x45a9f90), keeps
+  `XInputGetCapabilities` and `XInputSetState` from it at 0x45a9f78 and 0x45a9f80, asks the capabilities of its
+  controller (0x224d650: vibration counts if either motor is non-zero) and sends the motors from floats at 0x224d738,
+  to the controller number in the object's byte at +8. So the vibration went to Windows' controller 0 whatever the
+  mod showed the game: Xbox controllers only, and in split screen every copy shook Windows' first one (the README's
+  old note that the Steam build sends no vibration was wrong: it sends it past the mod). A second loader (0x195edbc,
+  `LoadLibraryExW` and pin, for Windows 8 or later) only keeps the DLL loaded.
+- The loader is hooked; after it runs the two pointers are the mod's own functions (not its exports, which the Steam
+  overlay may patch). With More Pads on, the motors go to one SDL controller: this player's own in split screen
+  (`-sor_padkey`), else the one last used, and a controller that stops being the one is stopped. SDL's rumble covers
+  XInput, the PlayStation drivers (PS4 and PS5 rumble hints on, for Bluetooth), the Nintendo drivers and DirectInput
+  force feedback; when a controller's driver says no, SDL's haptic side is tried (`SDL_HapticRumblePlay`). With More
+  Pads off, Windows' XInput gets the call for this player's controller number, as the input does.
+- Tested with SDL's virtual controllers (whose rumble callback the developer build logs): firing and landing reached
+  a virtual DualSense; in split screen the host's game shook only the host's DualSense and player 2's copy only its
+  DualShock 4, both plugged into the same PC.

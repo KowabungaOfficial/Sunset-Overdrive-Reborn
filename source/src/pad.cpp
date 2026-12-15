@@ -4,6 +4,7 @@
 // and all of them together are shown to the game as one Xbox pad in the first slot. Otherwise Windows' own XInput is used.
 #include "common.h"
 #include <SDL.h>
+#include "MinHook.h"
 #include "padmap_data.h"
 
 struct XPad { WORD b; BYTE lt, rt; SHORT lx, ly, rx, ry; };
@@ -22,7 +23,8 @@ static BOOL CALLBACK LoadSystemXInput(PINIT_ONCE, PVOID, PVOID*) {
 }
 static void Sys() { InitOnceExecuteOnce(&s_sysOnce, LoadSystemXInput, nullptr, nullptr); }
 
-struct Slot { SDL_GameController* gc; SDL_Joystick* js; SDL_JoystickID id; int kind; bool steamVirtual; DWORD connectedAt; char name[80]; char key[200]; XPad pad; LONG vibSent; DWORD vibAt; };
+struct Slot { SDL_GameController* gc; SDL_Joystick* js; SDL_JoystickID id; int kind; bool steamVirtual; DWORD connectedAt; char name[80]; char key[200]; XPad pad; LONG vibSent; DWORD vibAt;
+              SDL_Haptic* hap; bool rumbleBad, hapTried, rumbleSaid; };
 static const int kMax = 8; static Slot s_slot[kMax]; static CRITICAL_SECTION s_cs;
 static XPad s_merged; static DWORD s_mergedPacket = 1; static bool s_any = false; static int s_last = -1;
 static XVib s_vib; static LONG s_vibSeq = 0;
@@ -76,13 +78,15 @@ static void Open(int index) {
       else { int same = 0; for (int i = 0; i < kMax; i++) if (s_slot[i].js && !strcmp(s_slot[i].name, n.name)) same++; snprintf(n.key, sizeof n.key, "%s#%d", n.name, same); } }
     if (gc) SDL_GameControllerSetPlayerIndex(gc, 0);
     EnterCriticalSection(&s_cs); s_slot[s] = n; LeaveCriticalSection(&s_cs);
-    Log("Controller connected: %s (%s%s%s)", n.name, KindName(n.kind), gc ? "" : ", no button map: guessed layout", n.steamVirtual ? ", Steam's virtual pad" : "");
+    Log("Controller connected: %s (%s%s%s%s)", n.name, KindName(n.kind), gc ? "" : ", no button map: guessed layout", n.steamVirtual ? ", Steam's virtual pad" : "",
+        SDL_JoystickHasRumble(js) ? ", vibrates" : ", its driver reports no vibration");
     if (!n.steamVirtual || !RealPadPresent()) { if (s_last >= 0 && s_last != s && s_slot[s_last].js) RumbleOff(s_slot[s_last]); s_last = s; }
     ShowKindOf(s, "plugged in");
 }
 static void Close(SDL_JoystickID id) {
     for (int i = 0; i < kMax; i++) if (s_slot[i].js && s_slot[i].id == id) {
         Slot old = s_slot[i]; if (s_last == i) s_last = -1; EnterCriticalSection(&s_cs); memset(&s_slot[i], 0, sizeof s_slot[i]); LeaveCriticalSection(&s_cs);
+        if (old.hap) SDL_HapticClose(old.hap);
         if (old.gc) SDL_GameControllerClose(old.gc); else SDL_JoystickClose(old.js);
         Log("Controller disconnected: %s", old.name);
         int best = -1; for (int k = 0; k < kMax; k++) if (s_slot[k].js && (!s_slot[k].steamVirtual || !RealPadPresent()) && (best < 0 || s_slot[k].connectedAt > s_slot[best].connectedAt)) best = k;
@@ -92,7 +96,23 @@ static void Close(SDL_JoystickID id) {
         else if (g_padKind != kPadXbox) { InterlockedExchange(&g_padKind, kPadXbox); Log("Controllers: none left, Xbox pictures"); }
     }
 }
-static void RumbleOff(Slot& s) { if (s.gc) SDL_GameControllerRumble(s.gc, 0, 0, 0); else SDL_JoystickRumble(s.js, 0, 0, 0); }
+// Vibration: through the controller's own driver in SDL (XInput, the PlayStation and Nintendo drivers, DirectInput force
+// feedback), and for a controller whose driver says no, through SDL's force feedback (haptic) side instead.
+static void Rumble(Slot& s, WORD low, WORD high, Uint32 ms) {
+    if (!s.rumbleBad) {
+        int r = s.gc ? SDL_GameControllerRumble(s.gc, low, high, ms) : SDL_JoystickRumble(s.js, low, high, ms);
+        if (r == 0) { if ((low || high) && !s.rumbleSaid) { s.rumbleSaid = true; Log("Controllers: %s vibrates (%u, %u)", s.name, low, high); } return; }
+        s.rumbleBad = true; Log("Controllers: %s does not vibrate through its driver (%s): trying force feedback", s.name, SDL_GetError());
+    }
+    if (!s.hapTried) {
+        s.hapTried = true;
+        if (SDL_WasInit(SDL_INIT_HAPTIC) || SDL_InitSubSystem(SDL_INIT_HAPTIC) == 0) s.hap = SDL_HapticOpenFromJoystick(s.js);
+        if (s.hap && SDL_HapticRumbleSupported(s.hap) == SDL_TRUE && SDL_HapticRumbleInit(s.hap) == 0) Log("Controllers: %s vibrates through force feedback", s.name);
+        else { if (s.hap) SDL_HapticClose(s.hap); s.hap = nullptr; Log("Controllers: %s has no vibration Windows can reach", s.name); }
+    }
+    if (s.hap) { float st = (low > high ? low : high) / 65535.0f; if (st > 0 && ms) SDL_HapticRumblePlay(s.hap, st, ms); else SDL_HapticRumbleStop(s.hap); }
+}
+static void RumbleOff(Slot& s) { Rumble(s, 0, 0, 0); }
 static SHORT Neg(Sint16 v) { return v == -32768 ? 32767 : (SHORT)-v; }
 static BYTE Trig(Sint16 v) { return v <= 0 ? 0 : (BYTE)((v * 255 + 16383) / 32767); }
 static void Read(Slot& s, XPad& p) {
@@ -133,10 +153,11 @@ void DevVirtualJoystick(const char* what) {
 static void VirtualJoystickJob() {
     LONG r = InterlockedExchange(&s_vjoyReq, 0); if (!r) return;
     if (r == 5) { int n = 0; for (int i = SDL_NumJoysticks() - 1; i >= 0; i--) if (SDL_JoystickIsVirtual(i) && SDL_JoystickDetachVirtual(i) == 0) n++; Log("dev: %d virtual controller(s) unplugged", n); return; }
-    static const struct { Uint16 vid, pid; const char* name; } ids[] = { { 0x054C, 0x0CE6, "DualSense (virtual)" }, { 0x054C, 0x09CC, "DualShock 4 (virtual)" },
-        { 0x057E, 0x2009, "Switch Pro Controller (virtual)" }, { 0x045E, 0x0B12, "Xbox Series Controller (virtual)" } };
+    static const struct { Uint16 vid, pid; const char* name; } ids[] = { { 0x054C, 0x0CE6, "DualSense_virtual" }, { 0x054C, 0x09CC, "DualShock4_virtual" },
+        { 0x057E, 0x2009, "SwitchPro_virtual" }, { 0x045E, 0x0B12, "XboxSeries_virtual" } };     // no spaces: "splitpad <name>#0" can name them
     SDL_VirtualJoystickDesc d; SDL_zero(d); d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION; d.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
     d.naxes = SDL_CONTROLLER_AXIS_MAX; d.nbuttons = SDL_CONTROLLER_BUTTON_DPAD_RIGHT + 1; d.vendor_id = ids[r - 1].vid; d.product_id = ids[r - 1].pid; d.name = ids[r - 1].name;
+    d.Rumble = [](void*, Uint16 lo, Uint16 hi) -> int { static int n = 0; static Uint16 plo = 1, phi = 1; if ((lo != plo || hi != phi) && n < 60) { n++; Log("dev: the virtual controller vibrates %u %u", lo, hi); } plo = lo; phi = hi; return 0; };
     int idx = SDL_JoystickAttachVirtualEx(&d);
     Log("dev: virtual controller %s %s", ids[r - 1].name, idx >= 0 ? "plugged in" : SDL_GetError());
 }
@@ -162,7 +183,7 @@ static DWORD WINAPI PadThread(void*) {
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4_RUMBLE, "1"); SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5_RUMBLE, "1");
     SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_THREAD, "1");
-    if (SDL_Init(SDL_INIT_GAMECONTROLLER) != 0) { Log("Controller library could not start (%s): Windows' XInput only", SDL_GetError()); InterlockedExchange(&s_state, -1); return 0; }
+    if (SDL_Init(SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC) != 0 && SDL_Init(SDL_INIT_GAMECONTROLLER) != 0) { Log("Controller library could not start (%s): Windows' XInput only", SDL_GetError()); InterlockedExchange(&s_state, -1); return 0; }
     static uint8_t raw[PADMAP_RAW + 64]; extern size_t InflateZ(const uint8_t*, size_t, uint8_t*, size_t);
     size_t n = InflateZ(kPadMap, sizeof kPadMap, raw, sizeof raw); int added = n ? SDL_GameControllerAddMappingsFromRW(SDL_RWFromConstMem(raw, (int)n), 1) : -1;
     char user[MAX_PATH]; snprintf(user, sizeof user, "%s\\gamecontrollerdb.txt", ModDir()); int mine = GetFileAttributesA(user) != INVALID_FILE_ATTRIBUTES ? SDL_GameControllerAddMappingsFromFile(user) : 0;
@@ -198,10 +219,14 @@ static DWORD WINAPI PadThread(void*) {
         }
         EnterCriticalSection(&s_cs); if (any != s_any || memcmp(&all, &s_merged, sizeof all)) { s_merged = all; s_mergedPacket++; } s_any = any; LeaveCriticalSection(&s_cs);
         if (s_last < 0 || !s_slot[s_last].js) for (int i = 0; i < kMax; i++) if (s_slot[i].js) { s_last = i; break; }
-        if (s_last >= 0) { Slot& s = s_slot[s_last]; LONG seq = s_vibSeq; bool on = s_vib.low || s_vib.high;
+        // Vibration goes to one controller: this player's own in split screen, else the one last used. A controller
+        // that stops being the one is stopped.
+        int target = only >= 0 ? only : only == -1 ? s_last : -1; static int rumbling = -1;
+        if (target != rumbling) { if (rumbling >= 0 && s_slot[rumbling].js) RumbleOff(s_slot[rumbling]); rumbling = target; if (target >= 0) s_slot[target].vibSent = s_vibSeq - 1; }
+        if (target >= 0 && s_slot[target].js) { Slot& s = s_slot[target]; LONG seq = s_vibSeq; bool on = s_vib.low || s_vib.high;
             if (seq != s.vibSent || (on && now - s.vibAt > 1000)) {
                 s.vibSent = seq; s.vibAt = now;
-                if (s.gc) SDL_GameControllerRumble(s.gc, s_vib.low, s_vib.high, 2000); else SDL_JoystickRumble(s.js, s_vib.low, s_vib.high, 2000);
+                Rumble(s, s_vib.low, s_vib.high, on ? 2000 : 0);
             } }
         Sleep(1);
     }
@@ -252,12 +277,15 @@ static void Chord(const XPad& p) {   // Back + Start together opens / closes the
     if ((p.b & both) == both && (prev & both) != both) OverlayToggle();
     prev = p.b;
 }
+// Windows' XInput (More Pads off): in split screen this player's controller is Windows' controller g_padOnly, shown to
+// the game as its first; the game's other slots are empty.
+static DWORD PlayerPad(DWORD i) { if (g_padOnly == -1) return i; return i != 0 || g_padOnly < 0 || g_padOnly > 3 ? 99 : (DWORD)g_padOnly; }
 static DWORD WINAPI GameGetState(DWORD i, XState* s) {
     DWORD e; Sys();
     if (FromMod(__builtin_return_address(0))) return o_Get ? o_Get(i, s) : ERROR_DEVICE_NOT_CONNECTED;   // the controller library itself (old Windows without xinput1_4)
     if (i < 4) InterlockedIncrement(&s_gameCalls[i]);
     if (!Sdl()) {
-        DWORD pi = i; if (g_padOnly != -1) { if (i != 0 || g_padOnly < 0 || g_padOnly > 3) pi = 99; else pi = (DWORD)g_padOnly; }   // split screen: this player's controller only
+        DWORD pi = PlayerPad(i);                 // split screen: this player's controller only
         e = pi < 4 && o_Get ? o_Get(pi, s) : ERROR_DEVICE_NOT_CONNECTED;
         if (e == ERROR_SUCCESS && s && i == 0) { static XPad prev; if (Active(prev, s->pad)) InputSawPad(); prev = s->pad; }
     } else { e = ERROR_DEVICE_NOT_CONNECTED; if (i == 0 && s) { EnterCriticalSection(&s_cs); if (s_any) { s->packet = s_mergedPacket; s->pad = s_merged; e = ERROR_SUCCESS; } LeaveCriticalSection(&s_cs); } }
@@ -295,22 +323,51 @@ void PadsTakeGameCalls() {
         }
     }
 }
-extern "C" DWORD WINAPI XInputSetState(DWORD i, XVib* v) {
+static DWORD WINAPI GameSetState(DWORD i, XVib* v) {
     Sys();
-    if (!Sdl()) return o_Set ? o_Set(i, v) : ERROR_DEVICE_NOT_CONNECTED;
-    if (i != 0 || !v || !s_any) return ERROR_DEVICE_NOT_CONNECTED;
-    if (memcmp(v, &s_vib, sizeof *v)) { s_vib = *v; InterlockedIncrement(&s_vibSeq); }
-    return ERROR_SUCCESS;
+    DWORD r;
+    if (!Sdl()) { DWORD pi = PlayerPad(i); r = pi < 4 && o_Set ? o_Set(pi, v) : ERROR_DEVICE_NOT_CONNECTED; }
+    else if (i != 0 || !v || !s_any) r = ERROR_DEVICE_NOT_CONNECTED;
+    else { if (memcmp(v, &s_vib, sizeof *v)) { s_vib = *v; InterlockedIncrement(&s_vibSeq); } r = ERROR_SUCCESS; }
+#ifdef SOR_DEV
+    { static int n = 0; static XVib prev = { 1, 1 }; if (v && memcmp(v, &prev, sizeof prev) && n < 60) { n++; prev = *v; Log("dev: the game vibrates controller %lu: %u %u -> %lu", i, v->low, v->high, r); } }
+#endif
+    return r;
 }
-extern "C" DWORD WINAPI XInputGetCapabilities(DWORD i, DWORD fl, XCaps* c) {
+static DWORD WINAPI GameGetCaps(DWORD i, DWORD fl, XCaps* c) {
     Sys();
     bool virt = false;
 #ifdef SOR_DEV
     virt = i == 0 && c && s_vconnected;          // the developer build's virtual controller
 #endif
-    if (!Sdl() && !virt) return o_Cap ? o_Cap(i, fl, c) : ERROR_DEVICE_NOT_CONNECTED;
+    if (!Sdl() && !virt) { DWORD pi = PlayerPad(i); return pi < 4 && o_Cap ? o_Cap(pi, fl, c) : ERROR_DEVICE_NOT_CONNECTED; }
     if (i != 0 || !c || !(s_any || virt)) return ERROR_DEVICE_NOT_CONNECTED;
     memset(c, 0, sizeof *c); c->type = 1; c->sub = 1; c->pad.b = 0xF3FF; c->pad.lt = c->pad.rt = 255; c->pad.lx = c->pad.ly = c->pad.rx = c->pad.ry = 0x7FFF; c->vib.low = c->vib.high = 0xFFFF; return ERROR_SUCCESS;
+}
+extern "C" DWORD WINAPI XInputSetState(DWORD i, XVib* v) { return GameSetState(i, v); }
+extern "C" DWORD WINAPI XInputGetCapabilities(DWORD i, DWORD fl, XCaps* c) { return GameGetCaps(i, fl, c); }
+// The game's vibration does not come through this DLL: a small class of its own (0x224d560) loads Windows' XInput1_4.dll
+// (or 1_3) itself (0x224d590: GetModuleHandleW, else LoadLibraryW), keeps XInputGetCapabilities and XInputSetState from
+// it (0x45a9f78, 0x45a9f80) and sends the vibration straight to Windows' controller of that number (the call at
+// 0x224d738). So only Xbox controllers ever vibrated, and in split screen every copy shook the first one. That loader is
+// hooked: once it has run, the two pointers are the mod's, and the vibration goes where the game's input comes from.
+static const uint32_t kRumbleLoad = 0x224d590, kRumbleCaps = 0x45a9f78, kRumbleSet = 0x45a9f80;
+typedef void (*RumbleLoad_t)(void*); static RumbleLoad_t o_RumbleLoad;
+static void RumbleThroughMod() {
+    void** caps = (void**)((uint8_t*)g_exe + kRumbleCaps); void** set = (void**)((uint8_t*)g_exe + kRumbleSet);
+    bool did = false;
+    if (*set && *set != (void*)GameSetState) { *set = (void*)GameSetState; did = true; }
+    if (*caps && *caps != (void*)GameGetCaps) { *caps = (void*)GameGetCaps; did = true; }
+    static bool said = false; if (did && !said) { said = true; Log("Controllers: the game's vibration goes through the mod (every controller; each player's own in split screen)"); }
+}
+static void Hook_RumbleLoad(void* self) { o_RumbleLoad(self); RumbleThroughMod(); }
+void PadsTakeGameRumble() {
+    static bool done = false; if (done || !g_exe) return; done = true;
+    static const uint8_t want[] = { 0x48, 0x83, 0xec, 0x28, 0x48, 0x83, 0x3d, 0xec, 0xc9, 0x35, 0x02, 0x00, 0x74, 0x0b, 0xff, 0x05, 0xec, 0xc9, 0x35, 0x02 };
+    uint8_t* t = (uint8_t*)g_exe + kRumbleLoad; MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery(t, &mi, sizeof mi) || mi.State != MEM_COMMIT || memcmp(t, want, sizeof want)) { Log("Controllers: the game's vibration code is not as expected (left as it is)"); return; }
+    if (MH_CreateHook(t, (void*)Hook_RumbleLoad, (void**)&o_RumbleLoad) != MH_OK || MH_EnableHook(t) != MH_OK) { Log("Controllers: the game's vibration could not be taken"); return; }
+    RumbleThroughMod();                          // in case it already ran
 }
 extern "C" DWORD WINAPI XInputGetDSoundAudioDeviceGuids(DWORD, GUID* a, GUID* b) { if (a) memset(a, 0, sizeof *a); if (b) memset(b, 0, sizeof *b); return ERROR_DEVICE_NOT_CONNECTED; }
 

@@ -218,7 +218,7 @@ static void InstallAnimSetFix() {
     Log("Multiplayer crash fix (animations): active");
 }
 void InstallFixes() {
-    { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallCollect(); InstallCollect(); extern void InstallChaos(); InstallChaos(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); }
+    { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void PadsTakeGameRumble(); PadsTakeGameRumble(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallCollect(); InstallCollect(); extern void InstallChaos(); InstallChaos(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); }
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
     // the apply check: a row that did not take is applied again (all builds)
     if (Matches(kApply, "40534883ec20486381a8220000488bd94c69c00801000048") && Matches(kLookup, "4889742410574881ece00000008bf90f29b424d000000048")) {

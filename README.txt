@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 1.11
+Sunset Overdrive Reborn 1.12
 ============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -35,6 +35,8 @@ What it does
   - Borderless fullscreen or a window that fits the resolution, on the monitor you pick
   - A frame rate cap of your choice and a frame rate counter
   - PlayStation, Switch and most other controllers, shown to the game as an Xbox pad
+  - Vibration on every controller with motors (before, only Xbox controllers shook), and in split
+    screen on each player's own controller
   - Keyboard/mouse and controller stop fighting each other ("Last used wins")
   - Sharp on screens with Windows scaling above 100%
   - Skip the intro video, mute or keep running in the background, PNG screenshots with F12
@@ -60,7 +62,7 @@ Playing together (experimental)
   story (1.9 also stops the game deleting an old save from your real save folder while you are a
   guest). A friend who falls more than 75 m behind the host is brought next to them ("Follow the host",
   and "Go to the host" on the Multiplayer page).
-  Everyone needs this mod (1.11) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (1.12) and the same Steam version of the game. No VPN needed.
   Your name: asked the first time the game starts (type one or keep your Steam name; a controller
   uses the on-screen keyboard). Change it in Options > Gameplay > Your Name, on the Multiplayer
   page or in F10. It shows in the world list, to the other players and over your hero in their

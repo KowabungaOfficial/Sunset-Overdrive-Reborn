@@ -4,6 +4,14 @@ Sunset Overdrive on PC, fixed up. The PCGamingWiki issues are fixed, and you get
 slider up to 120, an ultrawide fix, post-processing switches the game never had, a frame rate cap of your choice,
 support for almost every controller, and a modern in-game menu that works with mouse, keyboard or controller.
 
+**New in 1.12: vibration on every controller.** The game never sent its vibration through the controller code the mod
+replaces: a small piece of it loaded Windows' own XInput itself and shook Windows' controller number 1 directly. So only
+Xbox controllers ever vibrated, PlayStation, Switch and other controllers never did, and in split screen every
+player's copy shook the first Xbox controller. Now the game's vibration goes through the mod: it reaches whichever
+controller you play with (Xbox, DualSense, DualShock 4, Switch Pro and Joy-Cons, and any other controller with motors
+that Windows can reach, through DirectInput force feedback if its driver has no other way), and in split screen each
+player's controller shakes for that player's game only. The log says, for each controller, whether it vibrates.
+
 **New in 1.11: story missions in a free roam game for 8.** In a **Free Roam** game the host can now start story
 missions and quests. With 4 players or fewer nothing changes: the mission starts as in story co-op. With 5 to 8, the
 host gets a **Story Mission** screen with everyone's names: tick the 3 who come along (the first 3 to join are ticked)
@@ -215,7 +223,7 @@ PCGamingWiki issues
 | The game does not start, or crashes on New Game | Not reproduced in 1.5 (a dozen cold starts and a new game). An antivirus that blocks `Sunset.exe` can cause it |
 | No multiplayer on PC | Back, experimental: up to 4 players in the host's story (8 in free roam) over the internet (no VPN), P2P or your own network, and split screen (see [Playing together](#playing-together)), and Chaos Squad matches (1.9) |
 | Button prompts are always Xbox | PlayStation and Nintendo pictures, chosen by the controller in use (Options > Gameplay > Button Prompts) |
-| No vibration on the Steam version | Not yet: the Steam build sends no vibration to XInput |
+| No vibration on the Steam version | Fixed in 1.12: the game sends its vibration to Windows' own XInput, past the mod, so only Xbox controllers shook. It now goes through the mod to every controller (PlayStation, Nintendo, DirectInput force feedback), and to each player's own in split screen |
 
 
 Reported online
@@ -289,7 +297,7 @@ In a Chaos Squad match:
 - **Saves:** while the match is on, the game's saves go to `SunsetOverdriveReborn\ChaosSquadSaves`, so your story
   save never changes. Going back to the title screen ends the match.
 
-Everyone needs the same version of Sunset Overdrive Reborn (1.11) and the same Steam version of the game.
+Everyone needs the same version of Sunset Overdrive Reborn (1.12) and the same Steam version of the game.
 
 **Your name:** the first time the game starts, the mod asks for it (type one, or **Use the default**: your Steam name);
 a controller types on the on-screen keyboard (D-pad and A, then **Use this name**), a keyboard just types (ENTER when
@@ -548,6 +556,8 @@ Not there yet
   looks like the driver's state rather than the game (a restart of the PC or a driver update may clear it). The mod
   cannot stop a driver reset; it restarts the game with DirectX 11 when one happens (see New in 1.10). If it keeps
   happening, use DirectX 11 (Display page), or `OthersRenderer=1` under `[SplitScreen]` for split screen.
+- **Vibration** was tested with SDL's virtual DualSense and DualShock 4 (the game's vibration reached them, one
+  player's each in split screen), not with real controllers in hand: report one that does not shake.
 - **Names over heroes in split screen:** when several split screen heroes stand within a metre or two of each other
   (as they do just after joining), a name can show over the wrong one, and a name stays on a marker the HUD already
   named.
