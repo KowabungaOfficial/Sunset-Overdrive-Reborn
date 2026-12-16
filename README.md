@@ -33,6 +33,60 @@ To uninstall, delete `xinput9_1_0.dll`, the `dxvk` folder, `SunsetOverdriveRebor
 copy of the saves if you want them).
 
 
+Linux and Steam Deck
+-------
+
+Sunset Overdrive Reborn runs on Linux and the Steam Deck through Proton (Steam's Windows compatibility layer), with the
+same files as on Windows.
+
+> [!NOTE]
+> These steps haven't been tested on Linux or a Steam Deck yet. If something doesn't work, open an
+> [issue](../../issues) and attach `SunsetOverdriveReborn.log`.
+
+1. Install Sunset Overdrive in Steam. On a Steam Deck, do steps 2 and 3 in Desktop Mode (Steam button > Power >
+   Switch to Desktop).
+2. Open the game folder: in Steam, right-click Sunset Overdrive > Manage > Browse local files. It is the folder with
+   `Sunset.exe` in it.
+3. Download the zip from the latest release on the [Releases](../../releases) and copy everything in it into that
+   folder.
+4. Proton uses its own `xinput9_1_0.dll` unless it is told to load the one next to the game. In Steam, open Sunset
+   Overdrive's Properties > General > Launch Options and put in:
+   ```
+   WINEDLLOVERRIDES="xinput9_1_0=n,b" %command%
+   ```
+5. Start the game. The first time, the mod asks for your name. On a Linux PC, if Steam doesn't offer Play:
+   Properties > Compatibility > Force the use of a specific Steam Play compatibility tool, then pick Proton
+   Experimental or the newest Proton.
+
+To uninstall, delete the same files as on Windows and clear the launch options.
+
+**On a Steam Deck**
+
+- **The mod menu:** View + Menu (Back + Start) opens it, so no keyboard is needed.
+- **Options > Video:** Resolution 1280x800. **Video (Advanced):** a frame rate limit of 60, or 30 for longer battery
+  life. A Render Scale below 100% gives more frame rate.
+- **Typing:** the name screen has its own on-screen keyboard for controllers; anywhere else, STEAM + X opens Steam's.
+- **Steam Cloud** can stay on. The false "Save files have been corrupted" message, which made Deck players turn it
+  off, is fixed by the mod.
+- The Deck's controls reach the game as an Xbox pad, so the button pictures are Xbox, which match the Deck's A, B, X
+  and Y.
+- **Split screen** opens a window for each player's copy of the game, and Game Mode shows one window at a time, so play
+  split screen in Desktop Mode (not tested yet).
+
+**Notes for Linux**
+
+- **Vulkan (DXVK):** Proton already runs DirectX 11 on Vulkan with its own DXVK, so the game is on Vulkan either way:
+  Graphics API Vulkan uses the mod's DXVK 3.2.1 from the `dxvk` folder, DirectX 11 uses Proton's.
+- **Button Prompts:** Steam Input shows most controllers to the game as an Xbox pad, so Automatic picks Xbox pictures.
+  With a PlayStation or Nintendo pad, set Button Prompts to PlayStation or Nintendo.
+- **Saves** are in the game's Proton prefix:
+  `steamapps/compatdata/847370/pfx/drive_c/users/steamuser/AppData/Local/Sunset/Saves` in your Steam library (the
+  folder Windows calls `%LOCALAPPDATA%\Sunset\Saves`). The mod's `OldSaves` and `SaveBackups` stay in the
+  `SunsetOverdriveReborn` folder next to `Sunset.exe`.
+- **Online co-op** works as on Windows, and Linux and Windows players can play together (the same mod version and the
+  same Steam version of the game for everyone). The P2P helper, `sor_p2p.exe`, runs through Proton too.
+
+
 Features
 -------
 
