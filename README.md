@@ -153,7 +153,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.07 --> 2.08): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.08 --> 2.09): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -228,7 +228,7 @@ Controllers and button pictures
   cable or Bluetooth.
 - **Gyro aiming** (Options > Controller, or F10 > Controls) with any controller SDL reads a gyro from: DualSense,
   DualShock 4, Switch Pro, Joy-Cons, Steam Deck and others. The gyro turns the camera directly, like a mouse
-  (sensitivity 100% turns the camera as far as the controller turned), on foot and on rails, and not in menus,
+  (sensitivity 1.00 turns the camera as far as the controller turned: real world sensitivity), on foot and on rails, and not in menus,
   cutscenes or the weapon wheel. Modes: always on, or only while aiming (left trigger). Player space (the default)
   works however the controller is held; world space, local yaw and local roll are there too. Calibration is
   automatic while the controller rests (GamepadMotionHelpers); Gyro Calibration > Calibrate Now if the camera drifts.
@@ -560,6 +560,9 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.09**
+- Changed: gyro sensitivity is a number instead of a percentage: 1.00 instead of 100%, 2.50 instead of 250%, the way games with their own gyro aiming show it, so a sensitivity from one of them is easier to carry over. 1.00 still turns the camera as far as the controller turned. Options > Controller has it from 0.50 to 8.00, 0.10 at a time up to 3.00; F10 > Controls goes from 0.10 to 10.00, and a controller moves it 0.10 a press (0.01 holding LB / L1, 1.00 holding RB / R1). Vertical sensitivity is a number too (1.00 turns up and down as much as left and right). Your setting stays as it was. Suggested by AL2009man (#33).
 
 **2.08**
 - Fixed: with TAA, edges went jagged whenever the camera moved and smooth again when it stopped (they "blurred and unblurred"). The game switches its TAA off as soon as the camera moves at all and fades it back in over six frames when it stops, because its motion vectors only hold what moves by itself (people, cars), not the camera. With Improved TAA the mod now works out the camera's motion for every pixel, from the depth buffer and the camera's place in this frame and the last, so TAA stays on while you turn, run and fight.

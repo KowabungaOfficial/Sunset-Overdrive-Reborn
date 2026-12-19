@@ -123,27 +123,36 @@ static void* Hook_OpenFile(void* self, const char* path) {
 }
 
 // ------------------------------------------------------------ the rows
-// Rows whose choices are numbers (the label's number is the setting; "Off" and "Game Default" are 0).
-static int* RowSetting(const char* key, bool* numeric) {
-    *numeric = false;
-    struct K { const char* key; int* v; bool num; };
+// Rows whose choices are numbers: the label's number is the setting ("Off" and "Game Default" are 0). num 1: as it
+// reads; 100: kept in hundredths (the gyro's "2.50" is 250).
+static int* RowSetting(const char* key, int* numeric) {
+    *numeric = 0;
+    struct K { const char* key; int* v; int num; };
     static const K kKeys[] = {
-        { "fov", &cfg.fov, true }, 
-        { "fpscap", &cfg.fpsCap, true }, { "aa", &cfg.antiAliasing, false }, { "vignette", &cfg.vignette, false },
-        { "shake", &cfg.screenShake, false }, { "updates", &cfg.updateNotices, false },
-        { "gyro", &cfg.gyroMode, false }, { "gyrosens", &cfg.gyroSens, true }, { "gyrovert", &cfg.gyroVertical, true }, { "gyrospace", &cfg.gyroSpace, false },
-        { "gyroinvx", &cfg.gyroInvertX, false }, { "gyroinvy", &cfg.gyroInvertY, false },
-        { "lensdirt", &cfg.lensDirt, false }, { "lensflare", &cfg.lensFlare, false }, { "grading", &cfg.colorGrading, false },
-        { "outlines", &cfg.outlines, false }, { "ultrawide", &cfg.ultrawide, false }, { "hudedges", &cfg.hudEdges, false }, { "taasharp", &cfg.taaSharpen, true }, { "hudcracks", &cfg.hudCracks, false }, { "showfps", &cfg.showFps, false },
-        { "vulkan", &cfg.vulkan, false }, { "drawdist", &cfg.drawDistance, false }, { "detail", &cfg.lodDetail, false }, { "prompts", &cfg.buttonPrompts, false }, { "input", &cfg.inputMode, false },
-        { "deadzone", &cfg.deadzone, true }, { "runbg", &cfg.runInBackground, false }, { "mutebg", &cfg.muteInBackground, false },
-        { "skipintro", &cfg.skipIntro, false }, { "renderscale", &cfg.renderScale, true }, { "windowmode", &cfg.windowMode, false },
-        { "nomblur", &cfg.noMotionBlur, false }, { "cursor", &cfg.clipCursor, false },
-        { "morepads", &cfg.morePads, false }, { "priority", &cfg.highPriority, false }, { "follow", &cfg.coopFollow, false },
-        { "netmode", &cfg.netMode, false }, { "mppublic", &cfg.mpPublic, false }, { "gametype", &cfg.gameType, false }, { "splitown", &cfg.splitOwnSave, false },
+        { "fov", &cfg.fov, 1 }, 
+        { "fpscap", &cfg.fpsCap, 1 }, { "aa", &cfg.antiAliasing, 0 }, { "vignette", &cfg.vignette, 0 },
+        { "shake", &cfg.screenShake, 0 }, { "updates", &cfg.updateNotices, 0 },
+        { "gyro", &cfg.gyroMode, 0 }, { "gyrosens", &cfg.gyroSens, 100 }, { "gyrovert", &cfg.gyroVertical, 100 }, { "gyrospace", &cfg.gyroSpace, 0 },
+        { "gyroinvx", &cfg.gyroInvertX, 0 }, { "gyroinvy", &cfg.gyroInvertY, 0 },
+        { "lensdirt", &cfg.lensDirt, 0 }, { "lensflare", &cfg.lensFlare, 0 }, { "grading", &cfg.colorGrading, 0 },
+        { "outlines", &cfg.outlines, 0 }, { "ultrawide", &cfg.ultrawide, 0 }, { "hudedges", &cfg.hudEdges, 0 }, { "taasharp", &cfg.taaSharpen, 1 }, { "hudcracks", &cfg.hudCracks, 0 }, { "showfps", &cfg.showFps, 0 },
+        { "vulkan", &cfg.vulkan, 0 }, { "drawdist", &cfg.drawDistance, 0 }, { "detail", &cfg.lodDetail, 0 }, { "prompts", &cfg.buttonPrompts, 0 }, { "input", &cfg.inputMode, 0 },
+        { "deadzone", &cfg.deadzone, 1 }, { "runbg", &cfg.runInBackground, 0 }, { "mutebg", &cfg.muteInBackground, 0 },
+        { "skipintro", &cfg.skipIntro, 0 }, { "renderscale", &cfg.renderScale, 1 }, { "windowmode", &cfg.windowMode, 0 },
+        { "nomblur", &cfg.noMotionBlur, 0 }, { "cursor", &cfg.clipCursor, 0 },
+        { "morepads", &cfg.morePads, 0 }, { "priority", &cfg.highPriority, 0 }, { "follow", &cfg.coopFollow, 0 },
+        { "netmode", &cfg.netMode, 0 }, { "mppublic", &cfg.mpPublic, 0 }, { "gametype", &cfg.gameType, 0 }, { "splitown", &cfg.splitOwnSave, 0 },
     };
     for (const K& k : kKeys) if (!strcmp(k.key, key)) { *numeric = k.num; return k.v; }
     return nullptr;
+}
+// The number a label starts with, times scale ("2.50" with 100 is 250, "50%" with 1 is 50, "Off" is 0). Read by hand,
+// not with atof: under a locale whose decimal point is a comma, atof stops at the point.
+static int LabelNumber(const char* t, int scale) {
+    long long n = 0, d = 1;
+    for (; *t >= '0' && *t <= '9'; t++) n = n * 10 + (*t - '0');
+    if (*t == '.') for (t++; *t >= '0' && *t <= '9' && d < 1000000; t++) { n = n * 10 + (*t - '0'); d *= 10; }
+    return (int)((n * scale + d / 2) / d);
 }
 // Resolution, render scale and window mode resize the game's picture: that is done when the Options menu has closed
 // (resizing under the open menu left it not taking any more keys).
@@ -193,11 +202,11 @@ static int RowGet(int row) {
         for (int i = 0; i < s_modeN; i++) if (s_modes[i][0] == cfg.resWidth && s_modes[i][1] == cfg.resHeight) return i + 1;
         return 0;
     }
-    bool num; int* v = RowSetting(r.key, &num);
+    int num; int* v = RowSetting(r.key, &num);
     if (!v) return 0;
     if (!num) return *v < 0 ? 0 : *v >= r.values ? r.values - 1 : *v;
-    int best = 0, bestD = 1 << 30;     // the choice nearest the setting (a value typed into the ini may sit between two)
-    for (int i = 0; i < r.values; i++) { int d = abs(atoi(r.labels[i]) - *v); if (d < bestD) { bestD = d; best = i; } }
+    int best = 0, bestD = 1 << 30;     // the choice nearest the setting (a value from F10 or the ini may sit between two)
+    for (int i = 0; i < r.values; i++) { int d = abs(LabelNumber(r.labels[i], num) - *v); if (d < bestD) { bestD = d; best = i; } }
     return best;
 }
 extern void UpdateGameHooks();
@@ -220,9 +229,9 @@ static void RowSet(int row, int choice) {
         cfg.resWidth = w; cfg.resHeight = h; Log("Options menu: Resolution = %dx%d%s", w, h, w ? "" : " (the game's own)");
         s_resizePending = true; SaveSettings(); return;
     }
-    bool num; int* v = RowSetting(r.key, &num);
+    int num; int* v = RowSetting(r.key, &num);
     if (!v || choice < 0 || choice >= r.values) return;
-    int nv = num ? atoi(r.labels[choice]) : choice;
+    int nv = num ? LabelNumber(r.labels[choice], num) : choice;
     if (*v == nv) return;
     *v = nv;
     Log("Options menu: %s = %s", r.title, r.labels[choice]);

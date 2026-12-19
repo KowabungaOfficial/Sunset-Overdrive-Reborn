@@ -33,6 +33,7 @@ import abcdump
 # (key, title, [value labels]). The key names the setting in menu.cpp.
 # Row ids are 100 + position in ROWS, the same in both files.
 def pct(a, b, s): return ['Off'] + ['%d%%' % v for v in range(a, b + 1, s)]
+def HUNDREDTHS(vals): return ['%d.%02d' % (v // 100, v % 100) for v in vals]
 FOV = ['Game Default (69)'] + [str(v) for v in range(60, 121, 5)]
 FPS = ['Off', '30', '40', '45', '50', '60', '72', '75', '90', '100', '120', '144', '165', '180', '240']
 # A row's fifth field, when there is one, places it: 'replace': (index variable, the game's title) puts it in the place of
@@ -77,8 +78,10 @@ ROWS_GAMEPLAY = [
 ]
 ROWS_CONTROLLER = [  # Controller page, after the game's rows
     ('gyro',       'Gyro Aiming',              ['Off', 'Always On', 'While Aiming (Left Trigger)']),
-    ('gyrosens',   'Gyro Sensitivity',         ['%d%%' % v for v in (50, 75, 100, 125, 150, 175, 200, 250, 300, 350, 400, 500, 600, 800)]),
-    ('gyrovert',   'Gyro Vertical Sensitivity', ['%d%%' % v for v in range(50, 151, 10)]),
+    # gyro sensitivity as a plain number (real world sensitivity: 1.00 turns the camera as far as the controller turned),
+    # 0.10 at a time up to 3.00; vertical as a share of it. menu.cpp keeps both in hundredths.
+    ('gyrosens',   'Gyro Sensitivity',         HUNDREDTHS(list(range(50, 301, 10)) + list(range(325, 501, 25)) + list(range(550, 801, 50)))),
+    ('gyrovert',   'Gyro Vertical Sensitivity', HUNDREDTHS(range(50, 151, 10))),
     ('gyrospace',  'Gyro: Turn With',          ['Player Space', 'World Space', 'Local Yaw', 'Local Roll', 'Local Yaw and Roll']),
     ('gyroinvx',   'Gyro: Invert Left / Right', ['Off', 'On']),
     ('gyroinvy',   'Gyro: Invert Up / Down',   ['Off', 'On']),

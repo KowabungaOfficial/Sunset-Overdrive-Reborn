@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 2.08
+Sunset Overdrive Reborn 2.09
 ============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -75,7 +75,7 @@ Playing together (experimental)
   guest). A friend who falls more than 75 m behind the host is brought next to them ("Follow the host"
   in F10 > Multiplayer). The pause menu's MULTIPLAYER tab > Teleport to a Friend takes you to any
   player at once, and the pause menu's map shows every player live, with their names.
-  Everyone needs this mod (2.08) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (2.09) and the same Steam version of the game. No VPN needed.
   Your name: asked the first time you choose MULTIPLAYER (type one or keep your Steam name; with a
   controller there is an on-screen keyboard: D-pad, A types, X deletes, Y done; with the keyboard and
   mouse you just type). Change it on the Multiplayer screen (Your Name), in Options > Gameplay >
@@ -151,6 +151,11 @@ Files
 
 Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.
 Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not affiliated with them.
+
+New in 2.09
+  - Gyro sensitivity is a number instead of a percentage (1.00 instead of 100%, 2.50 instead of 250%), the
+    way games with their own gyro aiming show it. 1.00 still turns the camera as far as the controller
+    turned. Vertical sensitivity is a number too. Your setting stays as it was.
 
 New in 2.08
   - TAA stays on while the camera moves. The game switched its TAA off whenever the camera moved and back on

@@ -303,6 +303,18 @@ static bool SliderI(const char* label, int* v, int lo, int hi, const char* fmt, 
     bool ch = ImGui::SliderInt("##s", v, lo, hi, fmt, ImGuiSliderFlags_AlwaysClamp); if (ch) s_dirty = true;
     if (help) Note(help); ImGui::PopID(); return ch;
 }
+// A setting kept in hundredths, shown as a plain number (250 shows as 2.50). The slider starts at 0 so that a controller's
+// or the keyboard's steps (1% of the slider) land on round numbers: 0.10 at a time for a slider up to 10.00 (0.01 holding
+// the slow button); lo is the least it takes. Ctrl+click types a value.
+static bool SliderHundredths(const char* label, int* v, int lo, int hi, const char* fmt, const char* help) {
+    ImGui::PushID(label); ImGui::TextUnformatted(label); ImGui::SetNextItemWidth(-1);
+    float f = *v / 100.0f; bool ch = false;
+    if (ImGui::SliderFloat("##s", &f, 0.0f, hi / 100.0f, fmt, ImGuiSliderFlags_AlwaysClamp)) {
+        int n = (int)(f * 100.0f + 0.5f); n = n < lo ? lo : n > hi ? hi : n;
+        if (n != *v) { *v = n; ch = true; s_dirty = true; }
+    }
+    if (help) Note(help); ImGui::PopID(); return ch;
+}
 static bool NeedsRestart() {
     char now[1024], then[1024]; Settings keep = cfg; BuildMultiplayerArgs(now, sizeof now); cfg = s_launch; BuildMultiplayerArgs(then, sizeof then); cfg = keep;
     return strcmp(now, then) || cfg.vulkan != s_launch.vulkan || cfg.noMotionBlur != s_launch.noMotionBlur || strcmp(cfg.extraArgs, s_launch.extraArgs) || (cfg.morePads && !s_launch.morePads) ||
@@ -388,8 +400,8 @@ static void PageControls() {
       static const char* gm[] = { "Off", "Always on", "While aiming (left trigger)" };
       Choice("Gyro aiming", &cfg.gyroMode, gm, 3, "Turn the controller to aim, as precise as a mouse. The sticks still work as usual.");
       if (cfg.gyroMode) {
-        SliderI("Sensitivity", &cfg.gyroSens, 25, 800, "%d%%", "100% turns the camera as far as the controller turned. 200% to 300% suits most people.");
-        SliderI("Vertical sensitivity", &cfg.gyroVertical, 25, 200, "%d%% of horizontal", nullptr);
+        SliderHundredths("Sensitivity", &cfg.gyroSens, 10, 1000, "%.2f", "Real world sensitivity: 1.00 turns the camera as far as the controller turned, 2.00 twice as far. 2.00 to 3.00 suits most people.");
+        SliderHundredths("Vertical sensitivity", &cfg.gyroVertical, 10, 200, "%.2fx horizontal", "1.00 turns up and down as much as left and right.");
         static const char* sp[] = { "Player space", "World space", "Local yaw", "Local roll", "Local yaw + roll" };
         Choice("Turn with", &cfg.gyroSpace, sp, 5, "Player space (recommended) works however you hold the controller: turn it or tilt it sideways. Local yaw is turning only, local roll is tilting only.");
         Toggle("Invert left / right", &cfg.gyroInvertX, nullptr); Toggle("Invert up / down", &cfg.gyroInvertY, nullptr);
