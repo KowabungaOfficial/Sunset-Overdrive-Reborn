@@ -329,7 +329,7 @@ In a story co-op game:
   enemies, and you can come along on the host's story missions.
 - **Following the host:** if a friend is more than 75 m from the host for a few seconds (a cutscene, a mission start
   or fast travel moved the host on), the game's own hero warp brings them next to the host, with a loading screen when
-  it is far. **Teleport to a Friend** (pause menu, Options > MULTIPLAYER) takes you to any player at once, and
+  it is far. **Teleport to** a friend (the pause menu's MULTIPLAYER tab) takes you to any player at once, and
   **Follow the host** (F10, Multiplayer) turns the automatic part off for free roaming on your own. When the host dies, the checkpoint restart brings everyone back anyway.
 
 In a free roam game:
@@ -346,7 +346,7 @@ In a free roam game:
 In a Chaos Squad match:
 
 - **The host** chooses **Chaos Squad** on the Host a Game screen, then **Host and Continue Game** or **Host and Load
-  Game**; or, while playing single player, pause menu > Options > MULTIPLAYER > **Start Chaos Squad** (the game goes
+  Game**; or, while playing single player, the pause menu's MULTIPLAYER tab > **Play Chaos Squad** (the game goes
   back to the title screen, hosts the match and continues by itself). Use a save that is out
   in the city: the match's areas follow how far the save is in the story (Horror Night only at the very start, all
   four areas later on). The world becomes the match: the host is taken to the match's area with a loading screen, and
@@ -388,9 +388,11 @@ Game**, **New Game** and **Load Game** are single player, and **MULTIPLAYER** op
 | **Join with an Invite Code** | The host's invite code or address |
 | **Your Name** | The name the other players see |
 
-In a game, the pause menu's **Options > MULTIPLAYER** has **Teleport to a Friend** (the list of the other players),
-**Start Chaos Squad** and **Play Online: Host This World** (from single player), **Back to Single Player** (leaves the
-game the game's own way and continues your own save), and the invite code while you host. The pause menu's **map**
+In a game, the pause menu has a **MULTIPLAYER** tab after OPTIONS, with the game's own multiplayer icon and the game's
+own multiplayer page from the console version (the one that offered Chaos Squad). The mod fills its list: **Teleport
+to** each of the other players, **Play Chaos Squad** and **Play Online: Host This World** (from single player), **Switch
+to Chaos Squad** and **Copy Invite Code** (while you host), and **Back to Single Player** (leaves the game the game's own
+way and continues your own save). Up and down choose, A (or a click) does it. The pause menu's **map**
 shows the other players where they are now, with their names, and moves them as they move.
 
 The mod menu (F10) keeps its Multiplayer page too, with every setting.
@@ -553,6 +555,12 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.07**
+- New: the pause menu has a **MULTIPLAYER** tab after OPTIONS, with the game's own multiplayer page from the console version. Its icon is two people joined by a chain link, both with the game's Chaos Squad face and shaded like it. Its list is the mod's multiplayer actions: Teleport to a friend, Play Chaos Squad, Play Online: Host This World, Switch to Chaos Squad and Copy Invite Code (while you host), Back to Single Player.
+- New: the Multiplayer tab shows the button for what you play with: the A button (the cross or B with PlayStation or Nintendo button pictures) with a controller, the left click with the keyboard and mouse. Its hints at the bottom are just Close, also after the map's (Center on Player, Open Legend).
+- Changed: MULTIPLAYER is no longer inside the pause menu's Options (it has its own tab).
+- Changed: the pause menu's tab bar is longer for the new tab, and the dark spray marks on it stay under their icons.
 
 **2.06**
 - Changed: the F10 menu has a new look in the style of the game's title menu: black, white and the gold of the title menu's highlight, with a gold stripe under the header.

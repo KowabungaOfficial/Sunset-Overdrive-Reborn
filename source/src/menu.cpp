@@ -108,6 +108,7 @@ static bool IsOptionsMenu(const char* p) {
     if (n >= 15 && !_stricmp(p + n - 15, "lobby/title.gfx")) return true;                         // the MULTIPLAYER item
     if (n >= 12 && !_stricmp(p + n - 12, "hud/pois.gfx")) return true;                            // other players' names
     if (n >= 21 && !_stricmp(p + n - 21, "fortmenu/vanity_2.swf")) return true;                   // the character creator (split screen)
+    if (n >= 21 && !_stricmp(p + n - 21, "pause/multiplayer.gfx")) return true;                   // the pause menu's MULTIPLAYER page
     if (n < 11 || _stricmp(p + n - 11, "options.gfx")) return false;
     char low[260]; size_t k = 0; for (; p[k] && k < sizeof low - 1; k++) low[k] = (char)tolower((unsigned char)p[k]); low[k] = 0;
     return strstr(low, "lobby") || strstr(low, "pause");
@@ -294,6 +295,21 @@ static const char* Answer(const char* key) {
     if (!strcmp(key, "SOR_TITLE_SPLITSCREEN")) return "SPLIT SCREEN";
     if (!strcmp(key, "SOR_PAUSE_MULTIPLAYER")) return "MULTIPLAYER";
     if (!strcmp(key, "SOR_PAUSE_POLL")) { extern const char* MpPausePoll(); return MpPausePoll(); }
+    // the pause menu's MULTIPLAYER tab (the game's own pause/Multiplayer.gfx, drawing the mod's list: mp.cpp)
+#ifdef SOR_DEV
+    if (!strncmp(key, "SOR_DBG_", 8)) { Log("dev: page says %s", key + 8); return ""; }
+#endif
+    if (!strncmp(key, "SOR_MPPAGE_", 11)) {
+        extern void MpPageOpen(); extern const char* MpPageView(); extern void MpPageMove(int); extern const char* MpPageDo(); extern const char* MpPagePick(int);
+        const char* k = key + 11;
+        if (!strcmp(k, "OPEN")) { MpPageOpen(); return ""; }
+        if (!strcmp(k, "VIEW")) return MpPageView();
+        if (!strcmp(k, "UP")) { MpPageMove(-1); return ""; }
+        if (!strcmp(k, "DOWN")) { MpPageMove(1); return ""; }
+        if (!strcmp(k, "DO")) return MpPageDo();
+        if (!strncmp(k, "PICK_sorRow", 11)) return MpPagePick(atoi(k + 11));
+        return "";
+    }
     if (!strcmp(key, "SOR_MAP_ALLIES")) {        // the map asks every frame: new positions 5 times a second, else "=" (unchanged)
         static char buf[1400]; static ULONGLONG last = 0; ULONGLONG now = GetTickCount64();
         if (now - last < 200) return "=";
