@@ -956,15 +956,16 @@ class Patch:
             A.op('getlocal', G); v(PX, w2); v(CY, bot); gcall('lineTo', 2)
             A.op('getlocal', G); v(PX, -w2); v(CY, bot); gcall('lineTo', 2)
         for side in (-1, 1):
-            # the person's shoulders: a rounded bust with a thick black outline, shaded like the face:
-            # a white rim inside the outline (thicker at the sides and bottom), a darker grey band, a light grey middle
+            # the person's shoulders: a rounded bust with a black outline as thin as the head's (the face's ring, about a
+            # third of the 60 it had), shaded like the face: a white rim inside the outline (thicker at the sides and
+            # bottom), a darker grey band, a light grey middle. Its outer edge is where it was with the thick outline.
             v(CX, side * 255); A.op('setlocal', PX)
-            A.op('getlocal', G); sv(60); A.op('pushbyte', 0); A.op('pushbyte', 1); gcall('lineStyle', 3)
+            A.op('getlocal', G); sv(19); A.op('pushbyte', 0); A.op('pushbyte', 1); gcall('lineStyle', 3)
             A.op('getlocal', G); A.op('pushbyte', -1); gcall('beginFill', 1)
-            bust(250, 30, 400, 190)
+            bust(270, 10, 420, 210)
             A.op('getlocal', G); gcall('endFill', 0)
             A.op('getlocal', G); A.op('pushbyte', 0); A.op('pushbyte', 0); A.op('pushbyte', 0); gcall('lineStyle', 3)
-            for (w2, top, bot, r), g in (((204, 68, 352, 148), 0xA8), ((190, 72, 326, 134), 0xCC)):
+            for (w2, top, bot, r), g in (((244, 28, 392, 188), 0xA8), ((230, 32, 366, 174), 0xCC)):
                 A.op('getlocal', G); grey(g); gcall('beginFill', 1)
                 bust(w2, top, bot, r)
                 A.op('getlocal', G); gcall('endFill', 0)
