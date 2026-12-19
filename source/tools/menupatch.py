@@ -93,7 +93,7 @@ ROWS_DISPLAY = [
     ('taasharp',   'TAA Sharpness',            ['Off'] + [str(v) for v in range(10, 101, 10)], {'after': ('VIDEO_ANTI_ALIASING_INDEX', 'VIDEO_VSYNC_INDEX'), 'slider': True}),
     ('monitor',    'Monitor',                  None),
     ('renderscale', 'Render Scale',            ['50%', '67%', '75%', '85%', '100%', '125%', '150%', '200%']),
-    ('windowmode', 'Window Mode',              ['Use Display Mode', 'Borderless Fullscreen', 'Window']),
+    ('windowmode', 'Window Mode',              ['Use Display Mode', 'Borderless Fullscreen', 'Window'], {'after': ('VIDEO_DISPLAY_MODE_INDEX', 'VIDEO_ANTI_ALIASING_INDEX')}),
 ]
 _NO = set(os.environ.get('MENUPATCH_NO', '').split(','))     # testing: leave parts out (slider, controller, dpad, replace, after, optskip)
 def _row(g, r):
@@ -563,7 +563,9 @@ class Patch:
         m_act = s.new_method('SorAct', 1, 2, tb)
         m_row = s.new_method('SorRowClick', 1, 2, tb)
         m_pr = s.new_method('SorPromptClick', 1, 2, tb)
+        m_hov = s.new_method('SorRowHover', 1, 2, tb)
         SorPage, SorAct, SorRowClick, SorPromptClick = s.qname('SorPage'), s.qname('SorAct'), s.qname('SorRowClick'), s.qname('SorPromptClick')
+        SorRowHover = s.qname('SorRowHover')
         A = Asm(); A.op('getlocal0'); A.op('pushscope')
         # The button picture by the chosen row: the page's own is a fixed Xbox A (its paint-splatter A), so it is hidden and
         # the game's own button pictures take its place, the one for the device in use: the controller A (which the mod
@@ -617,6 +619,8 @@ class Patch:
         A.op('getlocal', 5); A.op('pushstring', s.string('left')); A.op('setproperty', S('autoSize'))
         A.op('getlocal', 5); A.op('pushfalse'); A.op('setproperty', S('selectable'))
         A.op('getlocal', 5); A.op('pushstring', s.string('click')); A.op('getlocal0'); A.op('getproperty', SorRowClick); A.op('callpropvoid', q('callpropvoid', 'addEventListener'), 2)
+        for ev in ('rollOver', 'mouseMove'):     # (the game's lists follow the mouse with mouseMove; rollOver alone did not come)
+            A.op('getlocal', 5); A.op('pushstring', s.string(ev)); A.op('getlocal0'); A.op('getproperty', SorRowHover); A.op('callpropvoid', q('callpropvoid', 'addEventListener'), 2)
         # at the bottom of the page's layers: the page's masks (its wipe-in) cover everything above them
         A.op('getlocal0'); A.op('getlocal', 5); A.op('pushbyte', 0); A.op('callpropvoid', q('callpropvoid', 'addChildAt'), 2)
         A.label('have')
@@ -629,23 +633,39 @@ class Patch:
         A.op('getlocal', 5); A.op('getlocal', 4); A.op('getlocal', 7); A.op('subtract'); A.op('convert_i'); A.op('setproperty', S('tabIndex'))
         A.label('next')
         A.op('inclocal_i', 4); A.op('getlocal', 4); A.op('pushbyte', 10); A.op('iflt', 'loop')
-        # every frame: the rows follow the game's text (px, py, row height); the game's text shows the chosen row
+        # every frame: the rows stay in their places, one under the other from the page's own line (px, py, row height,
+        # clear of the stroke's tail), and the stroke, its button picture and the game's text move to the chosen row, so the
+        # mouse can point at a row (it becomes the chosen one) as in the game's own menus. The page's places (twips, from
+        # its timeline): stroke 504.05, btnA 457.15, prompt 249.6 533.8; its masks (stroke, button, text: 661.15, 544.1,
+        # 661.15) wipe in up to frame 20 and move along after that. The text sits a little further from its button picture.
         A.label('layout')
+        A.op('getlocal0'); A.op('getproperty', prompt); A.op('pushshort', 4992 + 280); A.op('pushbyte', 20); A.op('divide'); A.op('setproperty', S('x'))
         A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('x')); ptxt(A); A.op('getproperty', G('x'))
         A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleX')); A.op('multiply'); A.op('add'); A.op('setlocal', 8)
-        A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('y')); ptxt(A); A.op('getproperty', G('y'))
+        A.op('pushshort', 10676); A.op('pushbyte', 20); A.op('divide'); ptxt(A); A.op('getproperty', G('y'))
         A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleY')); A.op('multiply'); A.op('add'); A.op('setlocal', 9)
-        ptxt(A); A.op('getproperty', G('textHeight')); A.op('pushbyte', 26); A.op('add')
+        ptxt(A); A.op('getproperty', G('textHeight')); A.op('pushbyte', 50); A.op('add')
         A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleY')); A.op('multiply'); A.op('setlocal', 10)
+        # how far down the chosen row is: rows carry their place from the chosen one (tabIndex), sorRow0 is the first row
+        A.op('pushbyte', 0); A.op('setlocal', 11)
+        A.op('getlocal0'); A.op('pushstring', s.string('sorRow0')); A.op('callproperty', q('callproperty', 'getChildByName'), 1); A.op('setlocal', 12)
+        A.op('getlocal', 12); A.op('iffalse', 'nod')
+        A.op('getlocal', 12); A.op('getproperty', G('tabIndex')); A.op('negate'); A.op('getlocal', 10); A.op('multiply'); A.op('setlocal', 11)
+        A.label('nod')
+        for nm, tw, wiped in (('stroke', 10081, False), ('btnA', 9143, False), ('prompt', 10676, False),
+                              ('stroke_mask', 13223, True), ('button_mask', 10882, True), ('text_mask', 13223, True)):
+            lab = 'mv_' + nm
+            if wiped: A.op('getlocal0'); A.op('getproperty', G('currentFrame')); A.op('pushbyte', 21); A.op('iflt', lab)
+            A.op('getlocal0'); A.op('pushstring', s.string(nm)); A.op('callproperty', q('callproperty', 'getChildByName'), 1); A.op('setlocal', 12)
+            A.op('getlocal', 12); A.op('iffalse', lab)
+            A.op('getlocal', 12); A.op('pushshort', tw); A.op('pushbyte', 20); A.op('divide'); A.op('getlocal', 11); A.op('add'); A.op('setproperty', S('y'))
+            A.label(lab)
         A.op('pushbyte', 0); A.op('setlocal', 4)
         A.label('l2'); A.op('label')
         A.op('getlocal0'); A.op('pushstring', s.string('sorRow')); A.op('getlocal', 4); A.op('add'); A.op('callproperty', q('callproperty', 'getChildByName'), 1); A.op('setlocal', 5)
         A.op('getlocal', 5); A.op('iffalse', 'n2')
         A.op('getlocal', 5); A.op('getlocal', 8); A.op('setproperty', S('x'))
-        A.op('getlocal', 5); A.op('getlocal', 9); A.op('getlocal', 5); A.op('getproperty', G('tabIndex')); A.op('getlocal', 10); A.op('multiply'); A.op('add')
-        A.op('getlocal', 5); A.op('getproperty', G('tabIndex')); A.op('pushbyte', 0); A.op('ifngt', 'above')     # below the stroke: clear of its tail
-        A.op('pushbyte', 24); A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleY')); A.op('multiply'); A.op('add')
-        A.label('above'); A.op('setproperty', S('y'))
+        A.op('getlocal', 5); A.op('getlocal', 9); A.op('getlocal', 4); A.op('getlocal', 10); A.op('multiply'); A.op('add'); A.op('setproperty', S('y'))
         A.op('getlocal', 5); A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleX')); A.op('setproperty', S('scaleX'))
         A.op('getlocal', 5); A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleY')); A.op('setproperty', S('scaleY'))
         A.op('getlocal', 5); A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('alpha')); A.op('pushbyte', 7); A.op('pushbyte', 10); A.op('divide'); A.op('multiply'); A.op('setproperty', S('alpha'))
@@ -655,6 +675,39 @@ class Patch:
         A.op('getlocal0'); A.op('getproperty', btnA); A.op('pushtrue'); A.op('setproperty', S('visible'))
         A.label('n2')
         A.op('inclocal_i', 4); A.op('getlocal', 4); A.op('pushbyte', 10); A.op('iflt', 'l2')
+        # the mouse: a row the pointer moves onto becomes the chosen one, as in the game's own menus (the rows' own mouse
+        # events did not come: the page follows the pointer itself). Only while the page is in use; a pointer that stays
+        # where it is changes nothing (the D-pad keeps its choice). Where it was is kept on the mouse picture's holder
+        # (sorKeyA, a MovieClip) as sorMx, sorMy; the first frame only notes it.
+        A.op('getlocal0'); A.op('getproperty', G('canInteract')); A.op('iffalse', 'mdone')
+        A.op('getlocal0'); A.op('getproperty', G('visible')); A.op('iffalse', 'mdone')
+        A.op('getlocal0'); A.op('getproperty', btnA); A.op('pushstring', s.string('sorKeyA')); A.op('callproperty', q('callproperty', 'getChildByName'), 1); A.op('setlocal', 11)
+        A.op('getlocal', 11); A.op('iffalse', 'mdone')
+        A.op('getlocal0'); A.op('getproperty', G('mouseX')); A.op('setlocal', 12)
+        A.op('getlocal0'); A.op('getproperty', G('mouseY')); A.op('setlocal', 13)
+        A.op('getlocal', 11); A.op('getproperty', s.qname('sorMx')); A.op('pushundefined'); A.op('ifstricteq', 'mnote')
+        A.op('getlocal', 11); A.op('getproperty', s.qname('sorMx')); A.op('getlocal', 12); A.op('ifne', 'mmoved')
+        A.op('getlocal', 11); A.op('getproperty', s.qname('sorMy')); A.op('getlocal', 13); A.op('ifeq', 'mdone')
+        A.label('mmoved')
+        A.op('pushbyte', 0); A.op('setlocal', 4)
+        A.label('m2'); A.op('label')
+        A.op('getlocal0'); A.op('pushstring', s.string('sorRow')); A.op('getlocal', 4); A.op('add'); A.op('callproperty', q('callproperty', 'getChildByName'), 1); A.op('setlocal', 5)
+        A.op('getlocal', 5); A.op('iffalse', 'mn')
+        A.op('getlocal', 5); A.op('getproperty', G('visible')); A.op('iffalse', 'mn')
+        A.op('getlocal', 12); A.op('getlocal', 5); A.op('getproperty', G('x')); A.op('iflt', 'mn')
+        A.op('getlocal', 12); A.op('getlocal', 5); A.op('getproperty', G('x')); A.op('getlocal', 5); A.op('getproperty', G('width')); A.op('add'); A.op('ifge', 'mn')
+        A.op('getlocal', 13); A.op('getlocal', 5); A.op('getproperty', G('y')); A.op('iflt', 'mn')
+        A.op('getlocal', 13); A.op('getlocal', 5); A.op('getproperty', G('y')); A.op('getlocal', 5); A.op('getproperty', G('height')); A.op('add'); A.op('ifge', 'mn')
+        A.op('getlex', EI); A.op('pushstring', s.string('localize')); A.op('pushstring', s.string('SOR_MPPAGE_HOVER_sorRow')); A.op('getlocal', 4); A.op('add'); A.op('callproperty', CALL, 2)
+        A.op('pushstring', s.string('s')); A.op('ifne', 'mnote')
+        A.op('getlex', EI); A.op('pushstring', s.string('playSound')); A.op('pushstring', s.string('UIMenuMoveEvent')); A.op('callpropvoid', CALLV, 2)
+        A.op('jump', 'mnote')
+        A.label('mn')
+        A.op('inclocal_i', 4); A.op('getlocal', 4); A.op('pushbyte', 10); A.op('iflt', 'm2')
+        A.label('mnote')
+        A.op('getlocal', 11); A.op('getlocal', 12); A.op('setproperty', s.qname('sorMx'))
+        A.op('getlocal', 11); A.op('getlocal', 13); A.op('setproperty', s.qname('sorMy'))
+        A.label('mdone')
         A.op('returnvoid')
         s.set_body(m_page, A.build(), 10)
         # SorAct(code)
@@ -674,6 +727,15 @@ class Patch:
         s.set_body(m_row, C.build(), 6)
         D = Asm(); D.op('getlocal0'); D.op('pushscope'); D.op('getlocal0'); loc(D, 'SOR_MPPAGE_DO'); D.op('callpropvoid', SorAct, 1); D.op('returnvoid')
         s.set_body(m_pr, D.build(), 5)
+        # SorRowHover(e): the mouse on a row makes it the chosen one (the mod answers "s" when the choice moved)
+        V = Asm(); V.op('getlocal0'); V.op('pushscope')
+        V.op('getlocal0'); V.op('getproperty', G('canInteract')); V.op('iffalse', 'r')
+        V.op('getlex', EI); V.op('pushstring', s.string('localize')); V.op('pushstring', s.string('SOR_MPPAGE_HOVER_'))
+        V.op('getlocal', 1); V.op('getproperty', G('currentTarget')); V.op('getproperty', G('name')); V.op('add'); V.op('callproperty', CALL, 2)
+        V.op('pushstring', s.string('s')); V.op('ifne', 'r')
+        V.op('getlex', EI); V.op('pushstring', s.string('playSound')); V.op('pushstring', s.string('UIMenuMoveEvent')); V.op('callpropvoid', CALLV, 2)
+        V.label('r'); V.op('returnvoid')
+        s.set_body(m_hov, V.build(), 6)
         # Intro: tell the mod, then the page draws the list each frame
         ii = instrs(a, s.code(m_intro)); sup = next(x for x in ii if x[1] == 0x4e)   # callsupervoid Intro
         E = Asm(); loc(E, 'SOR_MPPAGE_OPEN', void=True)
@@ -894,15 +956,16 @@ class Patch:
             A.op('getlocal', G); v(PX, w2); v(CY, bot); gcall('lineTo', 2)
             A.op('getlocal', G); v(PX, -w2); v(CY, bot); gcall('lineTo', 2)
         for side in (-1, 1):
-            # the person's shoulders: a rounded bust with a thick black outline, shaded like the face:
-            # a white rim inside the outline (thicker at the sides and bottom), a darker grey band, a light grey middle
+            # the person's shoulders: a rounded bust with a black outline as thin as the head's (the face's ring, about a
+            # third of the 60 it had), shaded like the face: a white rim inside the outline (thicker at the sides and
+            # bottom), a darker grey band, a light grey middle. Its outer edge is where it was with the thick outline.
             v(CX, side * 255); A.op('setlocal', PX)
-            A.op('getlocal', G); sv(60); A.op('pushbyte', 0); A.op('pushbyte', 1); gcall('lineStyle', 3)
+            A.op('getlocal', G); sv(19); A.op('pushbyte', 0); A.op('pushbyte', 1); gcall('lineStyle', 3)
             A.op('getlocal', G); A.op('pushbyte', -1); gcall('beginFill', 1)
-            bust(250, 30, 400, 190)
+            bust(270, 10, 420, 210)
             A.op('getlocal', G); gcall('endFill', 0)
             A.op('getlocal', G); A.op('pushbyte', 0); A.op('pushbyte', 0); A.op('pushbyte', 0); gcall('lineStyle', 3)
-            for (w2, top, bot, r), g in (((204, 68, 352, 148), 0xA8), ((190, 72, 326, 134), 0xCC)):
+            for (w2, top, bot, r), g in (((244, 28, 392, 188), 0xA8), ((230, 32, 366, 174), 0xCC)):
                 A.op('getlocal', G); grey(g); gcall('beginFill', 1)
                 bust(w2, top, bot, r)
                 A.op('getlocal', G); gcall('endFill', 0)
@@ -999,9 +1062,82 @@ class Patch:
             A.label(L('next'))
         A.op('returnvoid')
         s.set_body(mi, A.build(), 8)
-        # CheckAnalogInput: SorAllies() first
+        # SorBooths: the Chaos Squad photo booths (mapmarks.cpp), as the Xbox One map showed them: the game's own Chaos Squad
+        # mark ('riotSquad', the smiley face) on a map pin, a point of interest named "Chaos Squad", shown or hidden with the
+        # key's "Chaos Squad" entry. Made once the mod has the places (the map data loads after the map opens):
+        #   var ol = map.other_layer, vis = IsLocationTypeVisible('riotSquad');
+        #   if (ol.getChildByName('sorBooth0')) { for (i = 0; (p = ol.getChildByName('sorBooth' + i)); i++) p.visible = vis; return; }
+        #   v = localize('SOR_MAP_BOOTHS'); if (v == '') return; lab = localize('SOR_MAP_CHAOS');
+        #   for each "x\x1fy\x1fz" in v: pos = GetMapPositionFromGamePosition([x, y, z]); pin = new MapPin(); pin.x/y = pos;
+        #     pin.name = 'sorBooth' + k; pin.SetIconType('riotSquad'); ol.addChild(pin); pin.visible = vis; pin.cacheAsBitmap = true;
+        #     o = {label: lab, mapX, mapY, id: pin.name, locationType: 'riotSquad', mission_icon: pin};
+        #     CreateMapIconItem(pin.image_pivot, ITEM_TYPE_POI (2), o); _mapLocations.push(o);
+        mft = s.method_of(ci, 'RefreshFastTravelPoints'); mle = s.method_of(ci, 'InitializeLegendEntries')
+        F = dict(pinF=s.harvest(mft, 'findpropstrict', 'MapPin'), pinC=s.harvest(mft, 'constructprop', 'MapPin'), icon=s.harvest(mft, 'callpropvoid', 'SetIconType'),
+                 ol=s.harvest(mft, 'getproperty', 'other_layer'), add=s.harvest(mft, 'callpropvoid', 'addChild'), piv=s.harvest(mft, 'getproperty', 'image_pivot'),
+                 cmi=s.harvest(mft, 'callpropvoid', 'CreateMapIconItem'), locs=s.harvest(mft, 'getproperty', '_mapLocations'), push=s.harvest(mft, 'callpropvoid', 'push'),
+                 vis=s.harvest(mft, 'callproperty', 'IsLocationTypeVisible'), sx=s.harvest(mft, 'setproperty', 'x'), sy=s.harvest(mft, 'setproperty', 'y'),
+                 sn=s.harvest(mft, 'setproperty', 'name'), sv=s.harvest(mft, 'setproperty', 'visible'), cab=s.harvest(mft, 'setproperty', 'cacheAsBitmap'),
+                 leg=s.harvest(mle, 'getproperty', '_legendEntries'))
+        mb = s.new_method('SorBooths', 0, 12, tb)
+        D = Asm(); D.op('getlocal0'); D.op('pushscope')
+        D.op('getlocal0'); D.op('getproperty', H['map']); D.op('getproperty', F['ol']); D.op('setlocal', 1)
+        D.op('getlocal0'); D.op('pushstring', s.string('riotSquad')); D.op('callproperty', F['vis'], 1); D.op('convert_b'); D.op('setlocal', 2)
+        D.op('getlocal', 1); D.op('pushstring', s.string('sorBooth0')); D.op('callproperty', H['byname'], 1); D.op('iffalse', 'make')
+        D.op('pushbyte', 0); D.op('setlocal', 3)
+        D.label('vl'); D.op('label')
+        D.op('getlocal', 1); D.op('pushstring', s.string('sorBooth')); D.op('getlocal', 3); D.op('add'); D.op('callproperty', H['byname'], 1); D.op('setlocal', 4)
+        D.op('getlocal', 4); D.op('iffalse', 'vd'); D.op('getlocal', 4); D.op('getlocal', 2); D.op('setproperty', F['sv'])
+        D.op('inclocal_i', 3); D.op('jump', 'vl')
+        D.label('vd'); D.op('returnvoid')
+        D.label('make')
+        D.op('getlex', H['EI']); D.op('pushstring', s.string('localize')); D.op('pushstring', s.string('SOR_MAP_BOOTHS')); D.op('callproperty', H['call'], 2); D.op('coerce_s'); D.op('setlocal', 5)
+        D.op('getlocal', 5); D.op('pushstring', s.string('')); D.op('ifne', 'go'); D.op('returnvoid'); D.label('go')
+        D.op('getlex', H['EI']); D.op('pushstring', s.string('localize')); D.op('pushstring', s.string('SOR_MAP_CHAOS')); D.op('callproperty', H['call'], 2); D.op('coerce_s'); D.op('setlocal', 6)
+        D.op('getlocal', 5); D.op('pushstring', s.string('\x1e')); D.op('callproperty', Q('split'), 1); D.op('setlocal', 7)
+        D.op('pushbyte', 0); D.op('setlocal', 3); D.op('pushbyte', 0); D.op('setlocal', 11)
+        D.label('ml'); D.op('label')
+        D.op('getlocal', 3); D.op('getlocal', 7); D.op('getproperty', Q('length')); D.op('ifge', 'md')
+        D.op('getlocal', 7); D.op('getlocal', 3); D.op('getproperty', rt); D.op('pushstring', s.string('\x1f')); D.op('callproperty', Q('split'), 1); D.op('setlocal', 8)
+        D.op('getlocal', 8); D.op('getproperty', Q('length')); D.op('pushbyte', 3); D.op('iflt', 'mn')
+        D.op('getlocal0')
+        for k in range(3): D.op('getlocal', 8); D.op('pushbyte', k); D.op('getproperty', rt); D.op('convert_d')
+        D.op('newarray', 3); D.op('callproperty', H['g2m'], 1); D.op('setlocal', 9)
+        D.op('findpropstrict', F['pinF']); D.op('constructprop', F['pinC'], 0); D.op('setlocal', 4)
+        D.op('getlocal', 4); D.op('getlocal', 9); D.op('pushbyte', 0); D.op('getproperty', rt); D.op('setproperty', F['sx'])
+        D.op('getlocal', 4); D.op('getlocal', 9); D.op('pushbyte', 1); D.op('getproperty', rt); D.op('setproperty', F['sy'])
+        D.op('getlocal', 4); D.op('pushstring', s.string('sorBooth')); D.op('getlocal', 11); D.op('add'); D.op('setproperty', F['sn'])
+        D.op('getlocal', 4); D.op('pushstring', s.string('riotSquad')); D.op('callpropvoid', F['icon'], 1)
+        D.op('getlocal', 1); D.op('getlocal', 4); D.op('callpropvoid', F['add'], 1)
+        D.op('getlocal', 4); D.op('getlocal', 2); D.op('setproperty', F['sv'])
+        D.op('getlocal', 4); D.op('pushtrue'); D.op('setproperty', F['cab'])
+        D.op('pushstring', s.string('label')); D.op('getlocal', 6)
+        D.op('pushstring', s.string('mapX')); D.op('getlocal', 9); D.op('pushbyte', 0); D.op('getproperty', rt)
+        D.op('pushstring', s.string('mapY')); D.op('getlocal', 9); D.op('pushbyte', 1); D.op('getproperty', rt)
+        D.op('pushstring', s.string('id')); D.op('pushstring', s.string('sorBooth')); D.op('getlocal', 11); D.op('add')
+        D.op('pushstring', s.string('locationType')); D.op('pushstring', s.string('riotSquad'))
+        D.op('pushstring', s.string('mission_icon')); D.op('getlocal', 4)
+        D.op('newobject', 6); D.op('setlocal', 10)
+        D.op('getlocal0'); D.op('getlocal', 4); D.op('getproperty', F['piv']); D.op('pushbyte', 2); D.op('getlocal', 10); D.op('callpropvoid', F['cmi'], 3)
+        D.op('getlocal0'); D.op('getproperty', F['locs']); D.op('getlocal', 10); D.op('callpropvoid', F['push'], 1)
+        D.op('inclocal_i', 11)
+        D.label('mn'); D.op('inclocal_i', 3); D.op('jump', 'ml')
+        D.label('md'); D.op('returnvoid')
+        s.set_body(mb, D.build(), 16)
+        # InitializeLegendEntries: a "Chaos Squad" entry at the end (before the shown / hidden choices are asked for);
+        # its index is past the persistent slots the game keeps only when the DLC entry is there, so its choice holds
+        # for the visit, harmlessly (the game's own store takes indexes 0..20 and ignores the rest).
+        li = instrs(a, s.code(mle))
+        rq = next(j for j, x in enumerate(li) if x[1] == 0x2c and a.s(x[2][0]) == ':requestLegendVisibility')
+        at = li[rq - 2][0]                                                                  # getlex ExternalInterface
+        G2 = Asm(); G2.op('getlocal0'); G2.op('getproperty', F['leg'])
+        G2.op('pushstring', s.string('label')); G2.op('getlex', H['EI']); G2.op('pushstring', s.string('localize')); G2.op('pushstring', s.string('SOR_MAP_CHAOS')); G2.op('callproperty', H['call'], 2)
+        G2.op('pushstring', s.string('locationType')); G2.op('pushstring', s.string('riotSquad'))
+        G2.op('pushstring', s.string('show')); G2.op('pushtrue'); G2.op('newobject', 3); G2.op('callpropvoid', F['push'], 1)
+        s.patch_body(mle, [(at, G2.build())], 10)
+        # CheckAnalogInput: SorBooths() and SorAllies() first
         ii = instrs(a, s.code(mca)); ps = next(x for x in ii if x[1] == 0x30)
-        B = Asm(); B.op('getlocal0'); B.op('callpropvoid', Q('SorAllies'), 0)
+        B = Asm(); B.op('getlocal0'); B.op('callpropvoid', Q('SorBooths'), 0); B.op('getlocal0'); B.op('callpropvoid', Q('SorAllies'), 0)
         s.patch_body(mca, [(ps[0] + ps[3], B.build())], 1)
         # PlacePlayerIcon(i, at, heading): the game's heading for this PC's player, told to the mod (developer builds log it)
         ii = instrs(a, s.code(mpp)); ps = next(x for x in ii if x[1] == 0x30)
@@ -1162,7 +1298,7 @@ class Patch:
         H['catControllerPropertyList'] = s.harvest(s.method_of(ci, 'SetInvertY'), 'getproperty', 'catControllerPropertyList')
         H['valueIndex'] = s.harvest(m_opt, 'setproperty', 'valueIndex')
         H['currentDataCategoryIndex'] = s.harvest(s.method_of(ci, 'AddProperty'), 'getproperty', 'currentDataCategoryIndex')
-        for nm in ('VIDEO_DISPLAY_RESOLUTION_INDEX', 'VIDEO_ANTI_ALIASING_INDEX', 'VIDEO_VSYNC_INDEX', 'VIDEO_ADVANCED_FRAMERATE_THROTTLE_INDEX'):
+        for nm in ('VIDEO_DISPLAY_RESOLUTION_INDEX', 'VIDEO_DISPLAY_MODE_INDEX', 'VIDEO_ANTI_ALIASING_INDEX', 'VIDEO_VSYNC_INDEX', 'VIDEO_ADVANCED_FRAMERATE_THROTTLE_INDEX'):
             H[nm] = s.harvest(ctor, 'getproperty', nm)
         for op_, nm in [('getproperty', '_categoryLists'), ('getproperty', '_categoryListsCurrentIndex'), ('getproperty', 'propertyList'),
                         ('callproperty', 'GetSelectedData'), ('getproperty', 'widgetClass'), ('callpropvoid', 'ChangeSelectedWidget'),
@@ -1213,7 +1349,14 @@ class Patch:
         for var, tag in replaced:
             p0, p1 = row_span(tag); A = Asm(); A.jump_orig(p1); points.append((p0,) + A.built())
         # a row placed below one of the game's: the rows below it move down one (the index variable of the next one)
-        for r in ROWS:
+        # (in the order of the page: a row placed below one of the game's moves the next one, and a row placed below that
+        # one moves the row after it from there, e.g. Window Mode below Display Mode, then TAA Sharpness below Anti-Aliasing)
+        after = [r for r in ROWS if 'after' in r[4]]
+        ordered = []
+        while after:
+            first = next(r for r in after if not any(o[4]['after'][1] == r[4]['after'][0] for o in after if o is not r))
+            ordered.append(first); after.remove(first)
+        for r in ordered:
             if 'after' in r[4]:
                 var, nxt = r[4]['after']; A = Asm()
                 A.op('getlocal0'); A.op('getlocal0'); A.op('getproperty', H[var]); A.op('pushbyte', 2); A.op('add'); A.op('setproperty', H[nxt])

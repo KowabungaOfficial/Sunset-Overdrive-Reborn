@@ -19,6 +19,7 @@ enum { kIdle, kAsk, kDownloading, kInstalling, kFailed, kDone, kWaiting };     /
 static volatile LONG s_state = kIdle;
 static char s_newVer[32] = "", s_zipUrl[512] = "", s_error[160] = "";
 static volatile LONG s_progress = 0;     // download, percent
+static volatile LONG s_httpCode = 0;     // the last answer that was not "OK" (0: no answer at all)
 static int s_sel = 0;                    // 0 yes, 1 no, 2 never
 static float s_btn[3][4];                // the buttons on screen (x0, y0, x1, y1), for the mouse
 
@@ -47,7 +48,7 @@ static bool Get(const char* url, std::string* out, bool follow, std::string* loc
                     ok = true; char buf[65536];
                     for (;;) { DWORD n = 0; if (!WinHttpReadData(r, buf, sizeof buf, &n)) { ok = false; break; } if (!n) break; out->append(buf, n);
                         if (pct && total) InterlockedExchange(pct, (LONG)(out->size() * 100 / total)); if (out->size() > 200u << 20) { ok = false; break; } }
-                } else Log("Update check: %s answered %lu", url, code);
+                } else { InterlockedExchange(&s_httpCode, (LONG)code); Log("Update check: %s answered %lu", url, code); }
             }
             WinHttpCloseHandle(r);
         }
@@ -152,7 +153,11 @@ static bool Install(const std::string& z) {
 static DWORD WINAPI DownloadThread(void*) {
     std::string z; InterlockedExchange(&s_progress, 0);
     Log("Update: downloading %s", s_zipUrl);
-    if (!Get(s_zipUrl, &z, true, nullptr, &s_progress)) { snprintf(s_error, sizeof s_error, "The download did not finish (check the internet connection)"); InterlockedExchange(&s_state, kFailed); return 0; }
+    InterlockedExchange(&s_httpCode, 0);
+    if (!Get(s_zipUrl, &z, true, nullptr, &s_progress)) {     // GitHub answered with an error (the file is not there), or no answer / a cut-off download
+        if (s_httpCode) snprintf(s_error, sizeof s_error, "GitHub did not have the download (error %ld). Try again later, or get it from the GitHub releases page", (long)s_httpCode);
+        else snprintf(s_error, sizeof s_error, "The download did not finish (check the internet connection)");
+        Log("Update failed: %s", s_error); InterlockedExchange(&s_state, kFailed); return 0; }
     InterlockedExchange(&s_state, kInstalling);
     if (!Install(z)) { Log("Update failed: %s", s_error); InterlockedExchange(&s_state, kFailed); return 0; }
     InterlockedExchange(&s_state, kDone); Sleep(1200);

@@ -298,7 +298,7 @@ static DWORD WINAPI StuckWatch(void*) {
     }
 }
 void InstallFixes() {
-    { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void PadsTakeGameRumble(); PadsTakeGameRumble(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallCollect(); InstallCollect(); extern void InstallChaos(); InstallChaos(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); }
+    { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void PadsTakeGameRumble(); PadsTakeGameRumble(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallCollect(); InstallCollect(); extern void InstallChaos(); InstallChaos(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); extern void InstallGfx(); InstallGfx(); extern void InstallMapMarks(); InstallMapMarks(); }
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
     CloseHandle(CreateThread(nullptr, 0, StuckWatch, nullptr, 0, nullptr));
     // the apply check: a row that did not take is applied again (all builds)

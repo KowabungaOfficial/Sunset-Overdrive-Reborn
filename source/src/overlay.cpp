@@ -362,7 +362,7 @@ static void PageGraphics() {
     if (Choice("Anti-aliasing", &cfg.antiAliasing, aas, 4, "TAA (the default) is the game's temporal anti-aliasing with the mod's resolve: the smoothest edges, no shimmer on wires, railings and leaves. "
                 "SMAA: sharp, some shimmer in motion. FXAA: the mod's own, at its highest quality, the lightest on the GPU. This replaces the game's own Anti-Aliasing option.")) D3DSettingsChanged();
     if (cfg.antiAliasing == 3) {
-        Toggle("Improved TAA", &cfg.betterTaa, "The mod's TAA resolve: keeps the anti-aliasing while you move and checks the last frame against this one (no ghost trails). Off: the game's own resolve.");
+        Toggle("Improved TAA", &cfg.betterTaa, "The mod's TAA: the camera visits eight places inside each pixel instead of two, and the mod keeps its own picture of the past frames, so every pixel holds eight samples (smoother edges, steadier wires and leaves). The past frames are checked against the current one (no ghost trails) and kept while you move. Off: the game's own two-frame resolve.");
         SliderI("TAA sharpness", &cfg.taaSharpen, 0, 100, cfg.taaSharpen ? "%d" : "Off", "Brings back the detail TAA softens. 30 to 60 suits most screens.");
         { extern bool TaaActive(); if (D3DReady()) { if (TaaActive()) ImGui::TextColored(kGood, "   TAA is on now"); else ImGui::TextColored(kDim, "   TAA starts when the game draws the world"); } }
     }
@@ -460,7 +460,7 @@ static void PageMultiplayer() {
         Section("Host a game");
         static const char* types[] = { "Story co-op: up to 4 players", "Free roam: up to 8 players", "Chaos Squad: up to 8 players" };
         ImGui::SetNextItemWidth(560 * s_scale);
-        if (ImGui::Combo("##type", &cfg.gameType, types, 3)) s_dirty = true;
+        if (ImGui::Combo("##type", &cfg.gameType, types, 3)) { s_dirty = true; extern void MpGameTypeChosen(); MpGameTypeChosen(); }
         Note(cfg.gameType == 0 ? "You play your story with every cutscene; up to 3 friends tag along." :
              cfg.gameType == 1 ? "Up to 7 friends in your world for free roam. A story mission takes 4: with more players, you pick the 3 who come along." :
              "Host, then Continue or Load Game: your world becomes a Chaos Squad match, and your friends join it. The match never changes your story save.");
@@ -840,8 +840,8 @@ static void UpdateBox(float w, float h) {
     const ImU32 kT = IM_COL32(245, 242, 250, 255), kD = IM_COL32(170, 160, 190, 255), kP = IM_COL32(255, 46, 135, 255), kO = IM_COL32(255, 176, 0, 255);
     auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) {
         ImVec2 sz = f->CalcTextSizeA(size, FLT_MAX, 0, t); dl->AddText(f, size, ImVec2(x - sz.x * align, y), c, t); };
-    float cx = w * .5f, bw = 1000 * u, bh = 420 * u, x0 = cx - bw / 2, y0 = h * .5f - bh / 2;
-    dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(0, 0, 0, 150));
+    float cx = w * .5f, bw = 1000 * u, bh = 470 * u, x0 = cx - bw / 2, y0 = h * .5f - bh / 2;
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(0, 0, 0, 200));
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), IM_COL32(14, 8, 24, 245), 10 * u);
     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), kP, 10 * u, 0, 3 * u);
     text(s_head, 36 * u, cx, y0 + 34 * u, kT, v.title, .5f);
@@ -853,7 +853,7 @@ static void UpdateBox(float w, float h) {
         dl->AddRectFilled(ImVec2(px0, py), ImVec2(px0 + (px1 - px0) * v.progress / 100.f, py + 26 * u), kP, 6 * u);
         char pc[16]; snprintf(pc, sizeof pc, "%d%%", v.progress); text(s_head, 26 * u, cx, py + 36 * u, kT, pc, .5f);
     }
-    float r[3][4] = {}; float gap = 30 * u, by = y0 + bh - 100 * u, tot = 0, bwid[3];
+    float r[3][4] = {}; float gap = 30 * u, by = y0 + bh - 150 * u, tot = 0, bwid[3];
     for (int i = 0; i < v.nbtn; i++) { bwid[i] = s_head->CalcTextSizeA(30 * u, FLT_MAX, 0, v.btn[i]).x + 70 * u; tot += bwid[i] + (i ? gap : 0); }
     float bx = cx - tot / 2;
     for (int i = 0; i < v.nbtn; i++) {
@@ -863,7 +863,7 @@ static void UpdateBox(float w, float h) {
         bx += bwid[i] + gap;
     }
     UpdatePromptButtons(r, v.nbtn);
-    if (v.nbtn) text(s_body, 22 * u, cx, y0 + bh + 18 * u, kD, v.nbtn > 1 ? "D-pad / arrows: choose     A / Enter: OK     B / Esc: not now" : "A / Enter: OK", .5f);
+    if (v.nbtn) text(s_body, 22 * u, cx, y0 + bh - 56 * u, kD, v.nbtn > 1 ? "D-pad / arrows: choose     A / Enter: OK     B / Esc: not now" : "A / Enter: OK", .5f);
     // the mouse: hover picks, a click chooses (the game may hide its own pointer: ImGui draws one)
     POINT pt; HWND gw = GameWindow(); if (gw && GetCursorPos(&pt) && ScreenToClient(gw, &pt)) {
         RECT cr; GetClientRect(gw, &cr); float mx = cr.right > 0 ? pt.x * w / (float)cr.right : (float)pt.x, my = cr.bottom > 0 ? pt.y * h / (float)cr.bottom : (float)pt.y;

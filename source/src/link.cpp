@@ -248,6 +248,16 @@ static HANDLE s_thread; static volatile LONG s_stop = 0;
 static void SendSome(SOCKET s, std::string& out) {
     while (!out.empty()) { int k = send(s, out.data(), (int)(out.size() > 65536 ? 65536 : out.size()), 0); if (k <= 0) break; InterlockedExchangeAdd(&s_bytesOut, k); out.erase(0, k); }
 }
+// The host's game ended while this player was in it (the host quit or lost the connection): the game says "Connection
+// to the server has been lost", and after Cancel it stayed on a loading screen for good. A few seconds later, unless the
+// game is back at the title screen by itself (or this player has joined a game again), the mod takes it there.
+static DWORD WINAPI HostGone(void*) {
+    Sleep(4000);
+    extern bool TitleScreenShown(); if (s_role || TitleScreenShown()) return 0;
+    Log("Link: the host's game is gone: back to the title screen");
+    OverlayNotify("The host's game ended"); extern void OnlineLeave(); OnlineLeave();
+    return 0;
+}
 static void DropConn(int i, const char* why) {
     Conn& c = s_conns[i]; if (c.s == INVALID_SOCKET) return;
     CloseSock(c.s); c.s = INVALID_SOCKET;
@@ -256,8 +266,10 @@ static void DropConn(int i, const char* why) {
         if (m) { Log("Link: %s left (%s)", m->name, why); std::string b; Put32(b, c.v); Broadcast(Frame(tLeave, b), i); DropMember(c.v); NumberNames(); OverlayNotify("A player left your game"); }
     } else {
         Log("Link: the connection to the host ended (%s)", why);
+        bool wasIn = s_role == 3;
         while (s_members.size()) DropMember(s_members.back().v);
         InterlockedExchange(&s_role, 0);
+        extern bool SplitGuest(); if (wasIn && !LinkKickedRecently() && !SplitGuest()) CloseHandle(CreateThread(nullptr, 0, HostGone, nullptr, 0, nullptr));
     }
     c.in.clear(); c.out.clear(); c.v = 0; c.hello = false;
 }

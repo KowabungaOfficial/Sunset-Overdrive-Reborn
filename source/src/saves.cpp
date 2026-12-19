@@ -78,10 +78,14 @@ static bool KeepOld(const wchar_t* path, const wchar_t* rel, bool move) {
     else Log("Saves: %ls could not be kept in OldSaves (%lu)%ls", rel, GetLastError(), move ? L": it stays in the save folder" : L"");
     return ok != 0;
 }
+// The game's own settings (Sunset_userprefs.save: brightness, display mode, controls, sound) are the player's in every
+// game, and stay in the player's own folder: before 2.07 a change made in a Chaos Squad match or as a guest went to the
+// copy, and the game was back to the old settings after it.
 static bool GuestPath(const wchar_t* in, wchar_t* out) {
     if (!in || !s_rootLen) return false;
     if (in[0] == L'\\' && in[1] == L'\\' && (in[2] == L'?' || in[2] == L'.') && in[3] == L'\\') in += 4;
     size_t n = wcslen(in); if (n <= s_rootLen || n >= MAX_PATH) return false;
+    { const wchar_t* base = in; for (const wchar_t* c = in; *c; c++) if (*c == L'\\' || *c == L'/') base = c + 1; if (IsPrefs(base)) return false; }
     for (size_t i = 0; i < s_rootLen; i++) {
         wchar_t a = in[i] == L'/' ? L'\\' : in[i], b = s_root[i];
         if (towlower(a) != towlower(b)) return false;

@@ -82,11 +82,15 @@ void SaveSettings() {
     if (s_overridden) { Settings keep = cfg; cfg.mpMode = s_saved.mpMode; memcpy(cfg.mpJoin, s_saved.mpJoin, sizeof cfg.mpJoin); cfg.windowMode = s_saved.windowMode; cfg.inputMode = s_saved.inputMode; cfg.vulkan = s_saved.vulkan;
         bool o = s_overridden; s_overridden = false; SaveSettings(); s_overridden = o;
         cfg.mpMode = keep.mpMode; memcpy(cfg.mpJoin, keep.mpJoin, sizeof cfg.mpJoin); cfg.windowMode = keep.windowMode; cfg.inputMode = keep.inputMode; cfg.vulkan = keep.vulkan; return; }
+    // a Chaos Squad match started from the pause menu hosts Chaos Squad only for that match: the file keeps the kind of
+    // game the player chose (quitting during the match left "Chaos Squad" as the title screen's choice for good)
+    extern int MpChosenGameType(); int playing = cfg.gameType; cfg.gameType = MpChosenGameType();
     for (auto& f : kFields) {
         char b[600];
         if (f.i) snprintf(b, sizeof b, "%d", *f.i); else snprintf(b, sizeof b, "%s", f.s);
         WritePrivateProfileStringA(f.sec, f.key, b, s_ini);
     }
+    cfg.gameType = playing;
 }
 
 // ------------------------------------------------------------ engine launch options
