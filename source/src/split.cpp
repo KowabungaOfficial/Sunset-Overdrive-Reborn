@@ -331,23 +331,41 @@ void DevCutscene(bool on) { InterlockedExchange(&s_cine, on ? 1 : 0); Log("dev: 
 static const uint32_t kViewportFit = 0x1890f90, kViewportRect = 0x18912f0;
 // The window's size changed (0x17e3260): the game sets the rectangle with 0x18912f0(viewport, w, h, centred), a 16:9
 // box centred in the window. In a split screen part it gets the whole part instead.
+// On a screen wider than 16:9 (21:9, 32:9) with "Ultrawide: keep the full picture" on, the picture fills the whole window
+// too (before 2.03 it stayed a 16:9 box with black bars at the sides, so the Hor+ view never got the wider shape): the
+// view is then as wide as the window, and gamecode.cpp keeps its vertical angle what it is at 16:9.
 typedef void (*Rect_t)(uint8_t* vp, int w, int h, bool centred); static Rect_t o_Rect;
+static bool Split() { return g_tile.right > g_tile.left && g_tile.bottom > g_tile.top; }
+static bool WideFill(int w, int h) { return !Split() && cfg.ultrawide && GameBuildKnown() && w > 0 && h > 0 && (float)w / (float)h > 16.0f / 9.0f + 0.01f; }
 static void Hook_Rect(uint8_t* vp, int w, int h, bool centred) {
-    if (centred && g_tile.right > g_tile.left && g_tile.bottom > g_tile.top) {
+    if (centred && Split()) {
         float a = (float)(g_tile.right - g_tile.left) / (float)(g_tile.bottom - g_tile.top);
         if (fabsf(a - 16.0f / 9.0f) > 0.01f) { centred = false; static int told = 0; if (told++ < 3) Log("Split screen: the picture fills this player's part (not boxed to 16:9)"); }
     }
+    // w and h are the box's size, the window's own is at vp+0 and vp+4. Only the width grows: the box's height is the
+    // game's own (in a framed window the window can be a row or two taller than the picture the game draws, and a box
+    // that tall read past the bottom of the game's images: a green glow).
+    bool wide = false;
+    if (centred && vp && !Split() && WideFill(*(int*)vp, h) && w < *(int*)vp) {
+        wide = true; w = *(int*)vp;
+        static int lastW, lastH; if (w != lastW || h != lastH) { lastW = w; lastH = h; Log("Ultrawide: the picture fills the window's width (%dx%d, %.2f:1, not boxed to 16:9)", w, h, (float)w / h); }
+    }
     o_Rect(vp, w, h, centred);
+    if (wide) UpdateGameHooks();      // the view is wider than 16:9 now: the Hor+ field of view goes in (once)
 }
 typedef bool (*Fit_t)(uint8_t* vp, void* params); static Fit_t o_Fit;
 static bool Hook_Fit(uint8_t* vp, void* params) {
     bool r = o_Fit(vp, params);
-    if (vp && g_tile.right > g_tile.left && g_tile.bottom > g_tile.top) {
-        int w = *(int*)vp, h = *(int*)(vp + 4);
-        if (w > 0 && h > 0 && (*(int*)(vp + 0x10) != w || *(int*)(vp + 0x14) != h)) {
-            *(int*)(vp + 8) = 0; *(int*)(vp + 0xc) = 0; *(int*)(vp + 0x10) = w; *(int*)(vp + 0x14) = h;
-            static int told = 0; if (told++ < 3) Log("Split screen: the picture fills this player's part (%dx%d, not boxed to 16:9)", w, h);
-        }
+    if (!vp) return r;
+    int w = *(int*)vp, h = *(int*)(vp + 4);
+    bool boxed = w > 0 && h > 0 && (*(int*)(vp + 0x10) != w || *(int*)(vp + 0x14) != h);
+    if (boxed && Split()) {
+        *(int*)(vp + 8) = 0; *(int*)(vp + 0xc) = 0; *(int*)(vp + 0x10) = w; *(int*)(vp + 0x14) = h;
+        static int told = 0; if (told++ < 3) Log("Split screen: the picture fills this player's part (%dx%d, not boxed to 16:9)", w, h);
+    } else if (boxed && *(int*)(vp + 0x10) < w && WideFill(w, *(int*)(vp + 0x14))) {      // as in Hook_Rect: only the width grows
+        int bh = *(int*)(vp + 0x14); *(int*)(vp + 8) = 0; *(int*)(vp + 0x10) = w;
+        static int lastW, lastH; if (w != lastW || bh != lastH) { lastW = w; lastH = bh; Log("Ultrawide: the picture fills the window's width (%dx%d, %.2f:1, not boxed to 16:9)", w, bh, (float)w / bh); }
+        UpdateGameHooks();      // the view is wider than 16:9 now: the Hor+ field of view goes in (once)
     }
     return r;
 }

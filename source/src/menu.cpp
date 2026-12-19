@@ -221,7 +221,8 @@ static void RowSet(int row, int choice) {
     *v = nv;
     Log("Options menu: %s = %s", r.title, r.labels[choice]);
     const char* k = r.key;
-    if (!strcmp(k, "fov") || !strcmp(k, "ultrawide")) UpdateGameHooks();
+    if (!strcmp(k, "fov")) UpdateGameHooks();
+    else if (!strcmp(k, "ultrawide")) { UpdateGameHooks(); DisplayApply(); ApplyResolution(); }      // the picture's box is worked out again
     else if (!strcmp(k, "vignette") || !strcmp(k, "lensdirt") || !strcmp(k, "lensflare") || !strcmp(k, "grading") ||
              !strcmp(k, "outlines") || !strcmp(k, "sharpen")) D3DSettingsChanged();
     else if (!strcmp(k, "priority")) SetPriorityClass(GetCurrentProcess(), cfg.highPriority ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);

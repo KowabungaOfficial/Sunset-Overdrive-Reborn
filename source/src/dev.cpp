@@ -174,7 +174,7 @@ static void Run(char* line) {
     else if ((IEquals(cmd, "shot") || IEquals(cmd, "shotui")) && a1) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dev_%s.jpg", ModDir(), a1); RequestScreenshotTo(p, IEquals(cmd, "shotui")); Sleep(1500); }
     else if ((IEquals(cmd, "png") || IEquals(cmd, "pngui")) && a1) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dev_%s.png", ModDir(), a1); RequestScreenshotTo(p, IEquals(cmd, "pngui")); Sleep(2500); }   // full size
     else if (IEquals(cmd, "fakename") && a1) { extern int g_fakeNameFrom; g_fakeNameFrom = atoi(a1); }   // test players named "Player <n>", "Player <n+1>"... (0: "Tester <n>")
-    else if (IEquals(cmd, "set") && a1 && a2) { if (SetSettingByName(a1, a2)) { extern volatile LONG g_hudGen; InterlockedIncrement(&g_hudGen); D3DSettingsChanged(); UpdateGameHooks(); DisplayApply(); } else Log("dev: no setting %s", a1); }
+    else if (IEquals(cmd, "set") && a1 && a2) { if (SetSettingByName(a1, a2)) { extern volatile LONG g_hudGen; InterlockedIncrement(&g_hudGen); D3DSettingsChanged(); UpdateGameHooks(); DisplayApply(); ApplyResolution(); } else Log("dev: no setting %s", a1); }
     else if (IEquals(cmd, "wheel") && a1) { HWND w = GameWindow(); RECT r; GetWindowRect(w, &r); Front();
         PostMessageA(w, WM_MOUSEWHEEL, MAKEWPARAM(0, (short)(atoi(a1) * WHEEL_DELTA)), MAKELPARAM((r.left + r.right) / 2, (r.top + r.bottom) / 2)); Sleep(200); }
     else if (IEquals(cmd, "click") && a1 && a2) {   // click at a fraction of the window (0..1, 0..1)

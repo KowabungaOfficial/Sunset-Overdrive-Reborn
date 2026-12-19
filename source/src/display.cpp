@@ -58,8 +58,13 @@ static void Place() {
         // a framed window whose inside is exactly the game's resolution (PCGamingWiki: the window size did not follow it)
         LONG st = (LONG)((GetWindowLongPtrW(w, GWL_STYLE) & ~WS_POPUP) | WS_OVERLAPPEDWINDOW | WS_VISIBLE);
         SetWindowLongPtrW(w, GWL_STYLE, st);
+        // The inside is the Resolution row's choice when there is one. Worked out from the picture's size (which is the
+        // resolution times the render scale), a render scale change made the window from the old picture and the new
+        // scale, the picture followed the window, and the two chased each other down to a tiny window (seen: 208x136).
         int sc = cfg.renderScale < 25 ? 25 : cfg.renderScale > 200 ? 200 : cfg.renderScale;   // the window shows the picture at 100%
-        RECT r = { 0, 0, (LONG)(s_bufW * 100 / sc), (LONG)(s_bufH * 100 / sc) }; AdjustWindowRectEx(&r, st, FALSE, (DWORD)GetWindowLongPtrW(w, GWL_EXSTYLE));
+        LONG cw = (LONG)(s_bufW * 100 / sc), ch = (LONG)(s_bufH * 100 / sc);
+        if (cfg.resWidth >= 640 && cfg.resHeight >= 360) { cw = cfg.resWidth; ch = cfg.resHeight; }
+        RECT r = { 0, 0, cw, ch }; AdjustWindowRectEx(&r, st, FALSE, (DWORD)GetWindowLongPtrW(w, GWL_EXSTYLE));
         int ww = r.right - r.left, wh = r.bottom - r.top, x = m.left + ((m.right - m.left) - ww) / 2, y = m.top + ((m.bottom - m.top) - wh) / 2;
         if (y < m.top) y = m.top; if (x < m.left) x = m.left;
         SetWindowPos(w, HWND_NOTOPMOST, x, y, ww, wh, SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW | async);
