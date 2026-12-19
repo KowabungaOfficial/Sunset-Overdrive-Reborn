@@ -72,8 +72,9 @@ static ULONG LoadCount(uintptr_t base, uintptr_t end) {
     uint8_t* e = nullptr; if (!p_Find || p_Find((void*)base, (void**)&e) != 0 || !e) return 0;
     if (*(uintptr_t*)(e + 0x30) != base || (end && *(ULONG*)(e + 0x40) != end - base)) return 0;      // DllBase, SizeOfImage
     uint8_t* node = *(uint8_t**)(e + 0x98); if (!node) return 0;                                       // DdagNode
-    if (*(uint8_t**)node != e + 0xa0 && *(uint8_t**)(node + 8) != e + 0xa0) return 0;                  // its module list holds this one
-    return *(ULONG*)(node + 0x18);
+    bool held = false; uint8_t* p = *(uint8_t**)node;                                                  // its module list holds this one
+    for (int i = 0; i < 16 && p && p != node; i++, p = *(uint8_t**)p) if (p == e + 0xa0) { held = true; break; }
+    return held ? *(ULONG*)(node + 0x18) : 0;
 }
 static void NameOf(uintptr_t base, char* out, size_t n) {
     char p[MAX_PATH] = ""; GetModuleFileNameA((HMODULE)base, p, sizeof p); const char* b = strrchr(p, '\\');
@@ -85,9 +86,22 @@ static bool SayAgain(const char* name) {   // each library's unloads are noted t
     return true;
 }
 
+#ifdef SOR_DEV
+static struct { uintptr_t base; char name[48]; int n; ULONG refs; } s_dc[48]; static int s_dcN = 0;   // dev: who lets go of what
+static void DevCount(uintptr_t base) {
+    ULONG refs = LoadCount(base, 0); EnterCriticalSection(&s_cs);
+    int i = 0; for (; i < s_dcN; i++) if (s_dc[i].base == base) break;
+    if (i == s_dcN && s_dcN < 48) { s_dc[i].base = base; NameOf(base, s_dc[i].name, sizeof s_dc[i].name); s_dc[i].n = 0; s_dcN++; }
+    if (i < s_dcN) { s_dc[i].n++; s_dc[i].refs = refs; }
+    LeaveCriticalSection(&s_cs);
+}
+#endif
 static LONG NTAPI Hook_Unload(void* h) {
     uintptr_t base = (uintptr_t)h; MEMORY_BASIC_INFORMATION mi;
     InterlockedIncrement(&s_calls);
+#ifdef SOR_DEV
+    if (s_ready) DevCount(base);
+#endif
     if (!s_ready || !base || (base & 0xffff) || (HMODULE)base == g_self || (HMODULE)base == g_exe ||
         !VirtualQuery((void*)base, &mi, sizeof mi) || mi.Type != MEM_IMAGE || mi.AllocationBase != (void*)base) return o_Unload(h);
     EnterCriticalSection(&s_cs);
@@ -175,6 +189,9 @@ void InstallUnloadGuard() {
 void UnloadGuardStats() {
     Log("dev: unload guard: %ld unloads asked, %ld checked (%lld us in all), %d kept loaded, %d unloaded; reference count %s",
         (long)s_calls, (long)s_scans, (long long)s_scanUs, s_pinnedN, s_goneN, LoadCount((uintptr_t)g_self, 0) ? "readable" : "not readable");
+#ifdef SOR_DEV
+    for (int i = 0; i < s_dcN; i++) Log("dev:   %s let go %d times (references then %lu)", s_dc[i].name, s_dc[i].n, (unsigned long)s_dc[i].refs);
+#endif
 }
 #ifdef SOR_DEV
 // dev "unloadtest 1": a test library (dev_unloadtest.dll) starts a thread that waits, the library is let go, then the
