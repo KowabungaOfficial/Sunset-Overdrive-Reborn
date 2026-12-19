@@ -422,6 +422,7 @@ missions run.
 | Report | What the mod does |
 | --- | --- |
 | "Save files have been corrupted" at every start; crash when that save is deleted in the menu; instant crash with Steam Cloud on | Fixed: Steam Cloud's `steam_autocloud.vdf` is kept out of the game's save list, so there is no false corrupted save to delete. Steam Cloud can stay on |
+| Endless loading screen after New Game, Continue or a load (mod 2.0 and 2.01) | Fixed in 2.02. It happened when the game is on another drive than the saves (a second drive on Windows; on Linux and the Steam Deck, the game on another drive than its Proton prefix). If a loading screen still never ends, attach `SunsetOverdriveReborn.log` to the report: after 90 seconds it gets a "Stuck report" with where the game waits |
 | "Game crashed and my save is gone" (after hours of play, sometimes at a menu) | Fixed: the game deletes the previous save each time it saves; now every save it deletes or writes over is kept in `SunsetOverdriveReborn\OldSaves`, and the backups at each start keep older states. Copy one back into `%LOCALAPPDATA%\Sunset\Saves\<id>` to restore it |
 | Random crashes "every 30 minutes" for some players | Not reproduced in hours of play on the test PC. The mod fixes the crashes it found (save list, Steam Cloud, multiplayer) and writes any crash with its call stack to `SunsetOverdriveReborn.log`, so one can be tracked down |
 | Won't launch, or crashes at New Game | Usually an antivirus blocking `Sunset.exe` (the developers' pinned post); add an exception. Not reproduced otherwise |
@@ -463,11 +464,6 @@ Not there yet
 - **TAA:** the game's own temporal anti-aliasing (SMAA 2x) went back to SMAA when applied on the test PC; TAA Sharpness
   is ready for when it is on.
 - **Flicker on Windows 7 below 1080p** is not reproduced on Windows 11 (see the table above).
-- **Endless loading screen (reported):** a player on Windows (Vulkan, an AMD Radeon RX 7800 XT, a hard drive, Steam
-  with Steam Cloud) sees the loading screen stay after New Game or a load. It is not reproduced on the test PC with the
-  same settings (Vulkan, Level of detail and Draw distance at their highest, the ultrawide HUD, a drive slowed down to
-  hard drive speed, a new game through the character creator). If it happens to you, attach `SunsetOverdriveReborn.log`
-  to the report: from 2.01 it has a "Stuck report" with where the game waits.
 
 
 Building from source
@@ -506,6 +502,10 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.02**
+- Fixed: an endless loading screen after New Game, Continue or loading a save, when the game is on another drive than its saves (a second drive on Windows; on Linux and the Steam Deck, a game on another drive than its Proton prefix). The loading screen waits for the game's autosave, and the autosave deletes the save before it, which the mod moves into `OldSaves`. Across two drives Windows copies the file and then deletes it, and that delete came back to the mod, which waited for itself forever. Reproduced on the test PC with `OldSaves` on a second drive; the same load now finishes.
+- Fixed: a save the game deleted right after writing it. A checkpoint reload saves twice, half a second apart; in the same second both saves get the same file name, so "deleting the save before" deleted the new one, and the world had no save in the folder until the next autosave (the mod kept it in `OldSaves`). The new save stays now.
 
 **2.01**
 - Fixed: on Linux and the Steam Deck (Proton), the depth of field fix's small shader did not compile ("Unable to unroll loop" in the log), so the green glow fix was off there. It is written without loops now.

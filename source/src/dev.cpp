@@ -218,6 +218,11 @@ static void Run(char* line) {
     else if (IEquals(cmd, "kbset") && a1 && a2) { extern void KeybindSet(int, int); KeybindSet(atoi(a1), atoi(a2)); Sleep(300); }
     else if (IEquals(cmd, "ftime") && a1) { extern void FrameTimesStart(); extern void FrameTimesStop(const char*); if (IEquals(a1, "start")) FrameTimesStart(); else FrameTimesStop(a2 ? a2 : "dev"); }
     else if (IEquals(cmd, "dtlog")) { extern void DevDtLog(int); DevDtLog(a1 ? atoi(a1) : 300); }
+    else if (IEquals(cmd, "keepold") && a1) { extern void DevKeepOld(const char*); DevKeepOld(a1); }
+    else if (IEquals(cmd, "savetwice")) { extern void DevSaveTwiceTest(); DevSaveTwiceTest(); }
+    else if (IEquals(cmd, "oldsavesback") && a1) { extern void DevOldSavesBack(const char*, const char*); DevOldSavesBack(a1, a2); }
+    else if (IEquals(cmd, "oldsaves")) { extern void DevOldSaves(const char*); DevOldSaves(a1); }
+    else if (IEquals(cmd, "savetrace")) { extern void DevSaveTrace(int); DevSaveTrace(a1 ? atoi(a1) : 300); }
     else if (IEquals(cmd, "cloudfile") && a1) { extern void DevCloudFile(bool); DevCloudFile(IEquals(a1, "make")); }
     else if (IEquals(cmd, "hexreach") && a1) { extern void DevHexReach(float); DevHexReach((float)atof(a1)); }
     else if (IEquals(cmd, "front")) { Front(); }
