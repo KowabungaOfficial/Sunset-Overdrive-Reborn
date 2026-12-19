@@ -17,11 +17,13 @@ the mod answers both in its hook of the game's text lookup (menu.cpp).
 
 The other files it patches the same way: the root movie (uimanageras3.swf: the mouse wheel pictures), the title
 screen (lobby/title.gfx: MULTIPLAYER and SPLIT SCREEN, and the title screen going on by itself), the HUD's markers
-(HUD/POIs.gfx), the HUD (HUD.gfx), the character creator (fortmenu/Vanity_2.swf) and the pause menu's map
-(pause/Map.gfx: the other players, live, with their names). The pause menu's Options also get a MULTIPLAYER page.
+(HUD/POIs.gfx), the HUD (HUD.gfx), the character creator (fortmenu/Vanity_2.swf), the pause menu's map
+(pause/Map.gfx: the other players, live, with their names), the pause menu's tab bar (PauseShell.gfx: a MULTIPLAYER tab
+with the game's own multiplayer icon) and the game's own multiplayer page behind it (pause/Multiplayer.gfx: the mod's
+multiplayer actions as its list).
 
 Usage: menupatch.py pause_options.gfx lobby_options.gfx out.h [uimanageras3.swf title.gfx POIs.gfx HUD.gfx
-       Vanity_2.swf Map.gfx]
+       Vanity_2.swf Map.gfx PauseShell.gfx Multiplayer.gfx]
 """
 import struct, sys, zlib, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -524,6 +526,410 @@ class Patch:
         for i, m in enumerate(a.mns):
             if i and m[0] == 'q' and a.s(m[2]) == name and (ns is None or a.ns(m[1]) == ns): return i
         raise SystemExit('multiname %s not found' % name)
+    # ---- the pause menu's MULTIPLAYER page (ui/export/pause/Multiplayer.gfx, the console version's Chaos Squad page: hero
+    # art, one choice on a black brush stroke with A). The mod's multiplayer actions become its list: the chosen one sits
+    # where the game's own was (the stroke and A stay put), the others above and below it, following the game's text as it
+    # slides in and out. The mod keeps the list and the choice (mp.cpp); the page draws them and passes the input on:
+    #   Intro: localize('SOR_MPPAGE_OPEN'); addEventListener('enterFrame', SorPage); prompt.addEventListener('click', SorPromptClick)
+    #   SorPage: v = localize('SOR_MPPAGE_VIEW')   ("=" unchanged, else "sel\x1erow0\x1erow1...")
+    #            (changed: one text field per row, sorRow<i>, the chosen one hidden, tabIndex = i - sel)
+    #            every frame: the rows follow prompt.txt; prompt.txt shows the chosen row (tabIndex 0)
+    #   DPad: localize(y > 0 ? 'SOR_MPPAGE_DOWN' : 'SOR_MPPAGE_UP'); ButtonA: SorAct(localize('SOR_MPPAGE_DO'))
+    #   SorRowClick: SorAct(localize('SOR_MPPAGE_PICK_' + e.currentTarget.name)); SorPromptClick: SorAct(localize('SOR_MPPAGE_DO'))
+    #   SorAct(c): 'x' -> options:option_pressed(EXIT_TO_MAIN_MENU 17, 1) (leave the world the game's own way); 'p' -> close the pause menu
+    # The page's A is a fixed Xbox picture: the game's own button pictures for the device in use take its place (SorPage),
+    # and the page sets the keyboard and mouse hints as well as the controller ones (UpdateHints).
+    def build_mppage(s):
+        a = s.a
+        s.pubns = next(i for i, ns in enumerate(a.nss) if ns and ns[0] == 0x16 and a.s(ns[1]) == '')
+        s.class_traits = {}
+        ci = s.find_class('MultiplayerMenu', 'PauseMenuBase'); s.ci = ci
+        m_intro = s.method_of(ci, 'Intro'); m_dpad = s.method_of(ci, 'DPad'); m_a = s.method_of(ci, 'ButtonA'); m_h = s.method_of(ci, 'UpdateHints')
+        tb = s.P.bodies[m_dpad]
+        def q(op_, nm):
+            try: return s.harvest_any(op_, nm)
+            except SystemExit: return s.qname(nm)
+        G = lambda nm: q('getproperty', nm)
+        S = lambda nm: q('setproperty', nm)
+        EI = s.harvest_any('getlex', 'ExternalInterface'); CALL = s.harvest_any('callproperty', 'call'); CALLV = s.harvest_any('callpropvoid', 'call')
+        RT = next(ops[0] for at, c, ops, ln in instrs(a, s.code(m_h)) if c == 0x66 and a.mn(ops[0]) == '[runtime]')
+        TF = s.find_qn('TextField', 'flash.text')
+        prompt, txt, btnA = G('prompt'), G('txt'), G('btnA')
+        def loc(A, key, void=False):
+            A.op('getlex', EI); A.op('pushstring', s.string('localize')); A.op('pushstring', s.string(key)); A.op('callpropvoid' if void else 'callproperty', CALLV if void else CALL, 2)
+        def ptxt(A): A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', txt)
+        m_page = s.new_method('SorPage', 1, 16, tb)
+        m_nop = s.new_method('SorNop', 0, 1, tb)
+        m_act = s.new_method('SorAct', 1, 2, tb)
+        m_row = s.new_method('SorRowClick', 1, 2, tb)
+        m_pr = s.new_method('SorPromptClick', 1, 2, tb)
+        SorPage, SorAct, SorRowClick, SorPromptClick = s.qname('SorPage'), s.qname('SorAct'), s.qname('SorRowClick'), s.qname('SorPromptClick')
+        A = Asm(); A.op('getlocal0'); A.op('pushscope')
+        # The button picture by the chosen row: the page's own is a fixed Xbox A (its paint-splatter A), so it is hidden and
+        # the game's own button pictures take its place, the one for the device in use: the controller A (which the mod
+        # turns into the PlayStation or Nintendo button) or, with the keyboard and mouse, the left click. The keyboard is in
+        # use while the pause menu shows its keyboard hints (parentManager.overlay.button_hints_keyboard.visible).
+        IN, PD, KY, R_, KB = 11, 12, 13, 14, 15
+        PM = s.harvest_any('getlex', 'parentManager')
+        def child(nm): A.op('getlocal0'); A.op('getproperty', btnA); A.op('pushstring', s.string(nm)); A.op('callproperty', q('callproperty', 'getChildByName'), 1)
+        child('sorPadA'); A.op('setlocal', PD); A.op('getlocal', PD); A.op('iffalse', 'nopic')
+        child('sorKeyA'); A.op('setlocal', KY); A.op('getlocal', KY); A.op('iffalse', 'nopic')
+        A.op('getlocal0'); A.op('getproperty', btnA); A.op('getproperty', btnA); A.op('setlocal', IN)
+        if os.environ.get('MENUPATCH_DBG'):     # developer test: says when it hides the page's A (once, unless something shows it again)
+            A.op('getlocal', IN); A.op('getproperty', G('visible')); A.op('iffalse', 'dh'); loc(A, 'SOR_DBG_hide', void=True); A.label('dh')
+        A.op('getlocal', IN); A.op('pushfalse'); A.op('setproperty', S('visible'))
+        A.op('getlocal', IN); A.op('getlocal0'); A.op('getproperty', btnA); A.op('callproperty', q('callproperty', 'getBounds'), 1); A.op('setlocal', R_)
+        A.op('getlocal', R_); A.op('getproperty', G('width')); A.op('pushbyte', 1); A.op('ifngt', 'nosz')
+        for H in (PD, KY):      # centred on the page's picture
+            A.op('getlocal', H); A.op('getlocal', R_); A.op('getproperty', G('x')); A.op('getlocal', R_); A.op('getproperty', G('width')); A.op('pushbyte', 2); A.op('divide'); A.op('add'); A.op('setproperty', S('x'))
+            A.op('getlocal', H); A.op('getlocal', R_); A.op('getproperty', G('y')); A.op('getlocal', R_); A.op('getproperty', G('height')); A.op('pushbyte', 2); A.op('divide'); A.op('add'); A.op('setproperty', S('y'))
+        for H, num, den in ((PD, 50, 5200), (KY, 42, 10600)):     # half of it (the A's circle in the splatter), the mouse a bit less; the pictures' sizes
+            for nm in ('scaleX', 'scaleY'):
+                A.op('getlocal', H); A.op('getlocal', R_); A.op('getproperty', G('width')); A.op('pushshort', num); A.op('multiply'); A.op('pushshort', den); A.op('divide'); A.op('setproperty', S(nm))
+        A.label('nosz')
+        A.op('getlex', PM); A.op('setlocal', KB); A.op('getlocal', KB); A.op('iffalse', 'nokb')
+        for nm in ('overlay', 'button_hints_keyboard'):
+            A.op('getlocal', KB); A.op('getproperty', s.qname(nm)); A.op('setlocal', KB); A.op('getlocal', KB); A.op('iffalse', 'nokb')
+        A.op('getlocal', KB); A.op('getproperty', G('visible')); A.op('convert_b'); A.op('setlocal', KB); A.op('jump', 'kbd')
+        A.label('nokb'); A.op('pushfalse'); A.op('setlocal', KB)
+        A.label('kbd')
+        A.op('getlocal', PD); A.op('getlocal', KB); A.op('not'); A.op('setproperty', S('visible'))
+        A.op('getlocal', KY); A.op('getlocal', KB); A.op('setproperty', S('visible'))
+        A.label('nopic')
+        loc(A, 'SOR_MPPAGE_VIEW'); A.op('coerce_s'); A.op('setlocal', 2)
+        A.op('getlocal', 2); A.op('pushstring', s.string('=')); A.op('ifeq', 'layout')
+        A.op('getlocal', 2); A.op('pushstring', s.string('\x1e')); A.op('callproperty', q('callproperty', 'split'), 1); A.op('setlocal', 3)
+        A.op('getlocal', 3); A.op('getproperty', G('length')); A.op('pushbyte', 1); A.op('subtract'); A.op('convert_i'); A.op('setlocal', 6)
+        A.op('getlocal', 3); A.op('pushbyte', 0); A.op('getproperty', RT); A.op('convert_i'); A.op('setlocal', 7)
+        A.op('getlocal', 6); A.op('pushbyte', 0); A.op('ifgt', 'some')                   # no rows: no text, no A
+        ptxt(A); A.op('pushstring', s.string('')); A.op('setproperty', S('text'))
+        A.op('getlocal0'); A.op('getproperty', btnA); A.op('pushfalse'); A.op('setproperty', S('visible'))
+        A.label('some')
+        A.op('pushbyte', 0); A.op('setlocal', 4)
+        A.label('loop'); A.op('label')
+        A.op('getlocal0'); A.op('pushstring', s.string('sorRow')); A.op('getlocal', 4); A.op('add'); A.op('callproperty', q('callproperty', 'getChildByName'), 1); A.op('setlocal', 5)
+        A.op('getlocal', 5); A.op('iftrue', 'have')
+        A.op('getlocal', 4); A.op('getlocal', 6); A.op('ifge', 'next')
+        A.op('findpropstrict', TF); A.op('constructprop', TF, 0); A.op('setlocal', 5)
+        A.op('getlocal', 5); A.op('pushstring', s.string('sorRow')); A.op('getlocal', 4); A.op('add'); A.op('setproperty', S('name'))
+        for nm in ('defaultTextFormat', 'embedFonts', 'filters', 'antiAliasType'):
+            A.op('getlocal', 5); ptxt(A); A.op('getproperty', G(nm)); A.op('setproperty', S(nm))
+        A.op('getlocal', 5); A.op('pushstring', s.string('left')); A.op('setproperty', S('autoSize'))
+        A.op('getlocal', 5); A.op('pushfalse'); A.op('setproperty', S('selectable'))
+        A.op('getlocal', 5); A.op('pushstring', s.string('click')); A.op('getlocal0'); A.op('getproperty', SorRowClick); A.op('callpropvoid', q('callpropvoid', 'addEventListener'), 2)
+        # at the bottom of the page's layers: the page's masks (its wipe-in) cover everything above them
+        A.op('getlocal0'); A.op('getlocal', 5); A.op('pushbyte', 0); A.op('callpropvoid', q('callpropvoid', 'addChildAt'), 2)
+        A.label('have')
+        A.op('getlocal', 5); A.op('getlocal', 4); A.op('getlocal', 6); A.op('ifnlt', 'blank')
+        A.op('getlocal', 3); A.op('getlocal', 4); A.op('pushbyte', 1); A.op('add'); A.op('getproperty', RT); A.op('jump', 'st')
+        A.label('blank'); A.op('pushstring', s.string(''))
+        A.label('st'); A.op('coerce_s'); A.op('setproperty', S('text'))
+        A.op('getlocal', 5); A.op('getlocal', 4); A.op('getlocal', 6); A.op('ifnlt', 'hide'); A.op('getlocal', 4); A.op('getlocal', 7); A.op('ifeq', 'hide')
+        A.op('pushtrue'); A.op('jump', 'sv'); A.label('hide'); A.op('pushfalse'); A.label('sv'); A.op('setproperty', S('visible'))
+        A.op('getlocal', 5); A.op('getlocal', 4); A.op('getlocal', 7); A.op('subtract'); A.op('convert_i'); A.op('setproperty', S('tabIndex'))
+        A.label('next')
+        A.op('inclocal_i', 4); A.op('getlocal', 4); A.op('pushbyte', 10); A.op('iflt', 'loop')
+        # every frame: the rows follow the game's text (px, py, row height); the game's text shows the chosen row
+        A.label('layout')
+        A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('x')); ptxt(A); A.op('getproperty', G('x'))
+        A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleX')); A.op('multiply'); A.op('add'); A.op('setlocal', 8)
+        A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('y')); ptxt(A); A.op('getproperty', G('y'))
+        A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleY')); A.op('multiply'); A.op('add'); A.op('setlocal', 9)
+        ptxt(A); A.op('getproperty', G('textHeight')); A.op('pushbyte', 26); A.op('add')
+        A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleY')); A.op('multiply'); A.op('setlocal', 10)
+        A.op('pushbyte', 0); A.op('setlocal', 4)
+        A.label('l2'); A.op('label')
+        A.op('getlocal0'); A.op('pushstring', s.string('sorRow')); A.op('getlocal', 4); A.op('add'); A.op('callproperty', q('callproperty', 'getChildByName'), 1); A.op('setlocal', 5)
+        A.op('getlocal', 5); A.op('iffalse', 'n2')
+        A.op('getlocal', 5); A.op('getlocal', 8); A.op('setproperty', S('x'))
+        A.op('getlocal', 5); A.op('getlocal', 9); A.op('getlocal', 5); A.op('getproperty', G('tabIndex')); A.op('getlocal', 10); A.op('multiply'); A.op('add')
+        A.op('getlocal', 5); A.op('getproperty', G('tabIndex')); A.op('pushbyte', 0); A.op('ifngt', 'above')     # below the stroke: clear of its tail
+        A.op('pushbyte', 24); A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleY')); A.op('multiply'); A.op('add')
+        A.label('above'); A.op('setproperty', S('y'))
+        A.op('getlocal', 5); A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleX')); A.op('setproperty', S('scaleX'))
+        A.op('getlocal', 5); A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleY')); A.op('setproperty', S('scaleY'))
+        A.op('getlocal', 5); A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('alpha')); A.op('pushbyte', 7); A.op('pushbyte', 10); A.op('divide'); A.op('multiply'); A.op('setproperty', S('alpha'))
+        A.op('getlocal', 5); A.op('getproperty', G('tabIndex')); A.op('pushbyte', 0); A.op('ifne', 'n2')       # the chosen row: the game's own text and A show it
+        A.op('getlocal', 5); A.op('getproperty', G('text')); A.op('pushstring', s.string('')); A.op('ifeq', 'n2')
+        ptxt(A); A.op('getlocal', 5); A.op('getproperty', G('text')); A.op('setproperty', S('text'))
+        A.op('getlocal0'); A.op('getproperty', btnA); A.op('pushtrue'); A.op('setproperty', S('visible'))
+        A.label('n2')
+        A.op('inclocal_i', 4); A.op('getlocal', 4); A.op('pushbyte', 10); A.op('iflt', 'l2')
+        A.op('returnvoid')
+        s.set_body(m_page, A.build(), 10)
+        # SorAct(code)
+        B = Asm(); B.op('getlocal0'); B.op('pushscope')
+        B.op('getlex', EI); B.op('pushstring', s.string('playSound')); B.op('pushstring', s.string('UIMenuSelectEvent')); B.op('callpropvoid', CALLV, 2)
+        B.op('getlocal', 1); B.op('pushstring', s.string('x')); B.op('ifne', 'np')
+        B.op('getlex', EI); B.op('pushstring', s.string('options:option_pressed')); B.op('pushbyte', 17); B.op('pushbyte', 1); B.op('callpropvoid', CALLV, 3); B.op('returnvoid')
+        B.label('np'); B.op('getlocal', 1); B.op('pushstring', s.string('p')); B.op('ifne', 'out')
+        B.op('getlex', EI); B.op('pushstring', s.string('pauseShell:closePauseMenu')); B.op('callpropvoid', CALLV, 1)
+        B.label('out'); B.op('returnvoid')
+        s.set_body(m_act, B.build(), 5)
+        # SorRowClick(e), SorPromptClick(e)
+        C = Asm(); C.op('getlocal0'); C.op('pushscope'); C.op('getlocal0')
+        C.op('getlex', EI); C.op('pushstring', s.string('localize')); C.op('pushstring', s.string('SOR_MPPAGE_PICK_'))
+        C.op('getlocal', 1); C.op('getproperty', G('currentTarget')); C.op('getproperty', G('name')); C.op('add'); C.op('callproperty', CALL, 2)
+        C.op('callpropvoid', SorAct, 1); C.op('returnvoid')
+        s.set_body(m_row, C.build(), 6)
+        D = Asm(); D.op('getlocal0'); D.op('pushscope'); D.op('getlocal0'); loc(D, 'SOR_MPPAGE_DO'); D.op('callpropvoid', SorAct, 1); D.op('returnvoid')
+        s.set_body(m_pr, D.build(), 5)
+        # Intro: tell the mod, then the page draws the list each frame
+        ii = instrs(a, s.code(m_intro)); sup = next(x for x in ii if x[1] == 0x4e)   # callsupervoid Intro
+        E = Asm(); loc(E, 'SOR_MPPAGE_OPEN', void=True)
+        E.op('getlocal0'); E.op('pushstring', s.string('enterFrame')); E.op('getlocal0'); E.op('getproperty', SorPage); E.op('callpropvoid', q('callpropvoid', 'addEventListener'), 2)
+        E.op('getlocal0'); E.op('getproperty', prompt); E.op('pushstring', s.string('click')); E.op('getlocal0'); E.op('getproperty', SorPromptClick); E.op('callpropvoid', q('callpropvoid', 'addEventListener'), 2)
+        # at the end of Intro: two holders on btnA for the game's button pictures, which the page's asset loader brings
+        #   if (!btnA.getChildByName('sorPadA')) { var p = new MovieClip(); p.name = 'sorPadA'; btnA.addChild(p);
+        #     var k = new MovieClip(); k.name = 'sorKeyA'; k.visible = false; btnA.addChild(k); btnA.btnA.visible = false;
+        #     var v = new Vector.<ImageAttachment>(2);
+        #     v[0] = new ImageAttachment('\\ui\\textures\\buttons\\xb1\\key_15.texture', p, {x: 'center', y: 'center'});
+        #     v[1] = new ImageAttachment('\\ui\\textures\\buttons\\pc\\mouse_leftclick.texture', k, {x: 'center', y: 'center'});
+        #     _assetLoader.PrepareAndAttach(v, this, SorNop, true); }
+        nl = s.P.bodies[m_intro]['locals']; LP, LK, LV = nl, nl + 1, nl + 2
+        MC = s.find_qn('MovieClip', 'flash.display')
+        uh = next(x for x in ii if x[1] == 0x4f and a.mn(x[2][0]) == 'UpdateHints')      # callpropvoid UpdateHints
+        uh0 = ii[ii.index(uh) - 1]                                                         # its getlocal0
+        J = Asm()
+        dbg = lambda A_, w: loc(A_, 'SOR_DBG_' + w, void=True) if os.environ.get('MENUPATCH_DBG') else None
+        dbg(J, 'pics1')
+        J.op('getlocal0'); J.op('getproperty', btnA); J.op('pushstring', s.string('sorPadA')); J.op('callproperty', q('callproperty', 'getChildByName'), 1); J.op('iftrue', 'done')
+        for L_, nm, vis in ((LP, 'sorPadA', True), (LK, 'sorKeyA', False)):
+            J.op('findpropstrict', MC); J.op('constructprop', MC, 0); J.op('setlocal', L_)
+            J.op('getlocal', L_); J.op('pushstring', s.string(nm)); J.op('setproperty', S('name'))
+            if not vis: J.op('getlocal', L_); J.op('pushfalse'); J.op('setproperty', S('visible'))
+            J.op('getlocal0'); J.op('getproperty', btnA); J.op('getlocal', L_); J.op('callpropvoid', q('callpropvoid', 'addChild'), 1)
+        J.op('getlocal0'); J.op('getproperty', btnA); J.op('getproperty', btnA); J.op('pushfalse'); J.op('setproperty', S('visible'))
+        J.op('findpropstrict', s.harvest(m_intro, 'findpropstrict', 'Vector')); J.op('getproperty', s.harvest(m_intro, 'getproperty', 'Vector'))
+        J.op('getlex', s.harvest(m_intro, 'getlex', 'ImageAttachment')); J.op('applytype', 1); J.op('pushbyte', 2); J.op('construct', 1); J.op('setlocal', LV)
+        IAf, IAc = s.harvest(m_intro, 'findpropstrict', 'ImageAttachment'), s.harvest(m_intro, 'constructprop', 'ImageAttachment')
+        for k_, (path, L_) in enumerate(((r'\ui\textures\buttons\xb1\key_15.texture', LP), (r'\ui\textures\buttons\pc\mouse_leftclick.texture', LK))):
+            J.op('getlocal', LV); J.op('pushbyte', k_)
+            J.op('findpropstrict', IAf); J.op('pushstring', s.string(path)); J.op('getlocal', L_)
+            J.op('pushstring', s.string('x')); J.op('pushstring', s.string('center')); J.op('pushstring', s.string('y')); J.op('pushstring', s.string('center')); J.op('newobject', 2)
+            J.op('constructprop', IAc, 3); J.op('setproperty', RT)
+        J.op('getlocal0'); J.op('getproperty', s.harvest(m_intro, 'getproperty', '_assetLoader')); J.op('getlocal', LV); J.op('getlocal0'); J.op('getlocal0'); J.op('getproperty', s.qname('SorNop')); J.op('pushtrue')
+        J.op('callpropvoid', s.harvest(m_intro, 'callpropvoid', 'PrepareAndAttach'), 4)
+        dbg(J, 'pics2')
+        J.label('done')
+        s.patch_body(m_intro, [(sup[0] + sup[3], E.build()), (uh0[0], J.build())], extra_stack=10, extra_locals=3)
+        N = Asm(); N.op('getlocal0'); N.op('pushscope'); dbg(N, 'attached'); N.op('returnvoid')
+        s.set_body(m_nop, N.build(), 4)
+        # UpdateHints: the page sets only the controller hints (Close); the keyboard and mouse hints are set too, or the
+        # last page's stay (the map's Center on Player and Open Legend):
+        #   parentManager.SetButtonHintsKeyboard([[null, localizedStrings[LOC_CLOSE], ButtonBack]])
+        hi_ = instrs(a, s.code(m_h)); hret = [x for x in hi_ if x[1] == 0x47][-1]
+        bb = next(nm for t_, nm, m_ in s.P.inst[ci]['traits'][3] if a.mn(nm) == 'ButtonBack')
+        K = Asm(); dbg(K, 'hints1'); K.op('getlex', s.harvest(m_h, 'getlex', 'parentManager'))
+        K.op('pushnull'); K.op('getlocal0'); K.op('getproperty', G('localizedStrings')); K.op('getlocal0'); K.op('getproperty', G('LOC_CLOSE')); K.op('getproperty', RT)
+        K.op('getlocal0'); K.op('getproperty', bb); K.op('newarray', 3); K.op('newarray', 1)
+        K.op('callpropvoid', s.qname('SetButtonHintsKeyboard'), 1)
+        dbg(K, 'hints2')
+        s.patch_body(m_h, [(hret[0], K.build())], extra_stack=6)
+        # DPad(x, y, n): up / down move the choice
+        di = instrs(a, s.code(m_dpad)); ps = next(x for x in di if x[1] == 0x30)
+        F = Asm()
+        F.op('getlocal0'); F.op('getproperty', G('canInteract')); F.op('iffalse', 'r'); F.op('getlocal', 2); F.op('pushbyte', 0); F.op('ifeq', 'r')
+        F.op('getlex', EI); F.op('pushstring', s.string('localize'))
+        F.op('getlocal', 2); F.op('pushbyte', 0); F.op('ifle', 'up'); F.op('pushstring', s.string('SOR_MPPAGE_DOWN')); F.op('jump', 'go')
+        F.label('up'); F.op('pushstring', s.string('SOR_MPPAGE_UP')); F.label('go'); F.op('callpropvoid', CALLV, 2)
+        F.op('getlex', EI); F.op('pushstring', s.string('playSound')); F.op('pushstring', s.string('UIMenuMoveEvent')); F.op('callpropvoid', CALLV, 2)
+        F.label('r'); F.op('returnvoid')
+        s.patch_body(m_dpad, [(ps[0] + ps[3], F.build())], extra_stack=4)
+        # ButtonA: the chosen row
+        ai = instrs(a, s.code(m_a)); ps = next(x for x in ai if x[1] == 0x30)
+        H = Asm(); H.op('getlocal0'); H.op('getproperty', G('canInteract')); H.op('iffalse', 'r')
+        H.op('getlocal0'); loc(H, 'SOR_MPPAGE_DO'); H.op('callpropvoid', SorAct, 1); H.label('r'); H.op('returnvoid')
+        s.patch_body(m_a, [(ps[0] + ps[3], H.build())], extra_stack=4)
+        return s
+
+    # ---- the pause menu's tab bar (ui/export/PauseShell.gfx): a MULTIPLAYER tab after OPTIONS, with the game's own
+    # multiplayer icon (a frame of the tab icon the PC version never shows) and the game's own multiplayer page
+    # (pauseMultiplayer: pause/Multiplayer.gfx, which the mod fills with its multiplayer actions):
+    #   _headerInfo[6] = { label: Localize('SOR_PAUSE_MULTIPLAYER'), icon: 'multiplayer', reference: 'pauseMultiplayer',
+    #                      gameType: 0, hasNewItems: false }
+    def build_pauseshell(s):
+        a = s.a
+        s.pubns = next(i for i, ns in enumerate(a.nss) if ns and ns[0] == 0x16 and a.s(ns[1]) == '')
+        s.class_traits = {}
+        ci = s.find_class('PauseMenuManager', 'MenuManager'); s.ci = ci
+        ctor = s.P.inst[ci]['iinit']; ins = instrs(a, s.code(ctor))
+        sid = [i for i, st in enumerate(a.strs) if st == 'TITLE_OPTIONS']
+        k = next(j for j in range(len(ins)) if ins[j][1] == 0x2c and ins[j][2][0] in sid)
+        setp = next(j for j in range(k, len(ins)) if ins[j][1] == 0x61)            # the options entry's setproperty [runtime]
+        hi = next(x[2][0] for x in ins if x[1] == 0x66 and a.mn(x[2][0]) == '_headerInfo')
+        locf = next(x for x in ins[k - 3:k] if x[1] == 0x5d)[2][0]                 # findpropstrict Localize
+        locc = next(x for x in ins[k:setp] if x[1] == 0x46)[2][0]                  # callproperty Localize
+        A = Asm(); A.op('getlocal0'); A.op('getproperty', hi); A.op('pushbyte', 6)
+        A.op('pushstring', s.string('label')); A.op('findpropstrict', locf); A.op('pushstring', s.string('SOR_PAUSE_MULTIPLAYER')); A.op('callproperty', locc, 1)
+        A.op('pushstring', s.string('icon')); A.op('pushstring', s.string('multiplayer'))
+        A.op('pushstring', s.string('reference')); A.op('pushstring', s.string('pauseMultiplayer'))
+        A.op('pushstring', s.string('gameType')); A.op('pushbyte', 0)
+        A.op('pushstring', s.string('hasNewItems')); A.op('pushfalse')
+        A.op('newobject', 5); A.op('setproperty', ins[setp][2][0])
+        # The tab bar has six tab slots placed by hand (item0..item5, about 103 apart, climbing 3.65 each) on a white
+        # banner sized for six, which the list collects by name on its first frame. A seventh slot of the game's own kind
+        # goes after them, the banner's white strip grows to fit it (not its picture of dark splotches, one under each
+        # icon: SorTabs gives the new slot its own) and the RB hint moves along:
+        #   var tl = overlay.tab_list_wrapper.tab_list; var it = new TabListItem(); it.name = 'item6';
+        #   it.x = 712; it.y = 38; tl.addChildAt(it, 1); tl.bg.getChildByName('shapes').scaleX = 116 / 100; overlay.hint_rb.x += 103;
+        P = lambda nm: s.harvest_any('getproperty', nm)
+        def setp_(nm):
+            try: return s.harvest_any('setproperty', nm)
+            except SystemExit: return s.qname(nm)
+        def callpv(nm):
+            try: return s.harvest_any('callpropvoid', nm)
+            except SystemExit: return s.qname(nm)
+        tli = s.P.inst[s.find_class('TabListItem', 'TabSelectorListItem')]['name']
+        ret = [x for x in ins if x[1] == 0x47][-1]                                  # the constructor's returnvoid
+        nl = s.P.bodies[ctor]['locals']; t0, t1 = nl, nl + 1
+        B = Asm()
+        B.op('getlocal0'); B.op('getproperty', P('overlay')); B.op('getproperty', P('tab_list_wrapper')); B.op('getproperty', P('tab_list'))
+        B.op('setlocal', t0)
+        B.op('findpropstrict', tli); B.op('constructprop', tli, 0); B.op('setlocal', t1)
+        B.op('getlocal', t1); B.op('pushstring', s.string('item6')); B.op('setproperty', setp_('name'))
+        B.op('getlocal', t1); B.op('pushshort', 712); B.op('setproperty', setp_('x'))
+        B.op('getlocal', t1); B.op('pushbyte', 38); B.op('setproperty', setp_('y'))
+        B.op('getlocal', t0); B.op('getlocal', t1); B.op('pushbyte', 1); B.op('callpropvoid', callpv('addChildAt'), 2)
+        try: gcbn = s.harvest_any('callproperty', 'getChildByName')
+        except SystemExit: gcbn = s.qname('getChildByName')
+        B.op('getlocal', t0); B.op('getproperty', P('bg')); B.op('pushstring', s.string('shapes')); B.op('callproperty', gcbn, 1)
+        B.op('pushbyte', 116); B.op('pushbyte', 100); B.op('divide'); B.op('setproperty', setp_('scaleX'))
+        B.op('getlocal0'); B.op('getproperty', P('overlay')); B.op('getproperty', P('hint_rb')); B.op('dup')
+        B.op('getproperty', P('x')); B.op('pushbyte', 103); B.op('add'); B.op('setproperty', setp_('x'))
+        # the MULTIPLAYER tab's icon is two people joined by a chain link with the game's own multiplayer face (the Chaos
+        # Squad face) as their heads: SorTabs, each frame until it is built (on the new slot)
+        mi = s.new_method('SorTabs', 1, 20, s.P.bodies[s.method_of(ci, 'HighlightTab')])
+        B.op('getlocal', t1); B.op('pushstring', s.string('enterFrame')); B.op('getlocal0'); B.op('getproperty', s.qname('SorTabs'))
+        B.op('callpropvoid', callpv('addEventListener'), 2)
+        s.patch_body(ctor, [(ins[setp][0] + ins[setp][3], A.build()), (ret[0], B.build())], extra_stack=14, extra_locals=2)
+        s.build_tabs_method(mi, P, setp_, callpv)
+        return s
+
+    def build_tabs_method(s, mi, P0, setp_, callpv):
+        a = s.a; Q = s.qname
+        def P(nm):
+            try: return P0(nm)
+            except SystemExit: return Q(nm)
+        def cp(nm):
+            try: return s.harvest_any('callproperty', nm)
+            except SystemExit: return Q(nm)
+        icon_cls = s.P.inst[s.find_class('tab_item_icon_83', 'MovieClip')]['name']
+        MC = s.find_qn('MovieClip', 'flash.display')
+        TL, ITEM, ICON, FACE, B_, CX, CY, S_, MP, G, HEAD, LINK, PX = 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
+        A = Asm(); A.op('getlocal0'); A.op('pushscope')
+        A.op('getlocal0'); A.op('getproperty', P('overlay')); A.op('getproperty', P('tab_list_wrapper')); A.op('getproperty', P('tab_list')); A.op('setlocal', TL)
+        # the new slot's part of the banner's picture (header_nav_splotches: its dark splotches and specks, laid out for the
+        # six icons): the picture once more, moved one slot along and masked from item5's slot to the banner's new end, so
+        # item5's part (and the picture's own end) carries on under item6; the game's own is masked to end there:
+        #   var bg = tl.bg; if (!bg.getChildByName('sorSplotch')) { var img = bg.getChildByName('image');
+        #     if (img && _texturesLoaded) { var c = new MovieClip(); c.name = 'sorSplotch'; c.x = img.x + 103.1;
+        #       c.y = img.y - 3.65; var ld = new Loader(); ld.load(new URLRequest('img://header_nav_splotches')); c.addChild(ld);
+        #       var m0 = new MovieClip(); m0.graphics.beginFill(0); m0.graphics.drawRect(-300, -150, 920, 300); m0.graphics.endFill();
+        #       bg.addChild(m0); img.mask = m0;
+        #       var m = new MovieClip(); m.graphics.beginFill(0); m.graphics.drawRect(620, -150, 300, 300); m.graphics.endFill();
+        #       bg.addChild(m); bg.addChildAt(c, bg.getChildIndex(img) + 1); c.mask = m; } }
+        BG, IMG, CL, LD, MK = 15, 16, 17, 18, 19
+        LDR, URQ = s.find_qn('Loader', 'flash.display'), s.find_qn('URLRequest', 'flash.net')
+        A.op('getlocal', TL); A.op('getproperty', P('bg')); A.op('setlocal', BG)
+        A.op('getlocal', BG); A.op('pushstring', s.string('sorSplotch')); A.op('callproperty', cp('getChildByName'), 1); A.op('iftrue', 'sp')
+        A.op('getlocal', BG); A.op('pushstring', s.string('image')); A.op('callproperty', cp('getChildByName'), 1); A.op('setlocal', IMG)
+        A.op('getlocal', IMG); A.op('iffalse', 'sp')
+        A.op('getlocal0'); A.op('getproperty', s.harvest(s.method_of(s.ci, 'OnImagesPrepared'), 'initproperty', '_texturesLoaded')); A.op('iffalse', 'sp')     # its pictures are ready
+        A.op('findpropstrict', MC); A.op('constructprop', MC, 0); A.op('setlocal', CL)
+        A.op('getlocal', CL); A.op('pushstring', s.string('sorSplotch')); A.op('setproperty', setp_('name'))
+        A.op('getlocal', CL); A.op('getlocal', IMG); A.op('getproperty', P('x')); A.op('pushshort', 1031); A.op('pushbyte', 10); A.op('divide'); A.op('add'); A.op('setproperty', setp_('x'))
+        A.op('getlocal', CL); A.op('getlocal', IMG); A.op('getproperty', P('y')); A.op('pushshort', 365); A.op('pushbyte', 100); A.op('divide'); A.op('subtract'); A.op('setproperty', setp_('y'))
+        A.op('findpropstrict', LDR); A.op('constructprop', LDR, 0); A.op('setlocal', LD)
+        A.op('getlocal', LD); A.op('findpropstrict', URQ); A.op('pushstring', s.string('img://header_nav_splotches')); A.op('constructprop', URQ, 1); A.op('callpropvoid', callpv('load'), 1)
+        A.op('getlocal', CL); A.op('getlocal', LD); A.op('callpropvoid', callpv('addChild'), 1)
+        def rect(x10, w10):     # MK.graphics: a filled rectangle from x10/10 wide w10/10, -150..150
+            A.op('getlocal', MK); A.op('getproperty', P('graphics')); A.op('pushbyte', 0); A.op('callpropvoid', callpv('beginFill'), 1)
+            A.op('getlocal', MK); A.op('getproperty', P('graphics')); A.op('pushshort', abs(x10)); A.op('pushbyte', 10); A.op('divide')
+            if x10 < 0: A.op('negate')
+            A.op('pushshort', 150); A.op('negate'); A.op('pushshort', w10); A.op('pushbyte', 10); A.op('divide'); A.op('pushshort', 300); A.op('callpropvoid', callpv('drawRect'), 4)
+            A.op('getlocal', MK); A.op('getproperty', P('graphics')); A.op('callpropvoid', callpv('endFill'), 0)
+            A.op('getlocal', BG); A.op('getlocal', MK); A.op('callpropvoid', callpv('addChild'), 1)
+        # the game's own picture ends where the copy starts (its right end, the old banner's end, would show mid-banner);
+        # the join is at 620, under item5's icon (the gears), where it does not show
+        A.op('findpropstrict', MC); A.op('constructprop', MC, 0); A.op('setlocal', MK); rect(-3000, 9200)
+        A.op('getlocal', IMG); A.op('getlocal', MK); A.op('setproperty', setp_('mask'))
+        # the copy from there to the banner's new end (its own end lands on it)
+        A.op('findpropstrict', MC); A.op('constructprop', MC, 0); A.op('setlocal', MK); rect(6200, 3000)
+        A.op('getlocal', BG); A.op('getlocal', CL); A.op('getlocal', BG); A.op('getlocal', IMG); A.op('callproperty', cp('getChildIndex'), 1); A.op('pushbyte', 1); A.op('add'); A.op('callpropvoid', callpv('addChildAt'), 2)
+        A.op('getlocal', CL); A.op('getlocal', MK); A.op('setproperty', setp_('mask'))
+        A.label('sp')
+        # the MULTIPLAYER icon, once its frame is up
+        A.op('getlocal', TL); A.op('pushstring', s.string('item6')); A.op('callproperty', cp('getChildByName'), 1); A.op('setlocal', ITEM)
+        A.op('getlocal', ITEM); A.op('iftrue', 'h1'); A.op('returnvoid'); A.label('h1')
+        A.op('getlocal', ITEM); A.op('getproperty', P('icon')); A.op('setlocal', ICON)
+        A.op('getlocal', ICON); A.op('pushstring', s.string('sorMp')); A.op('callproperty', cp('getChildByName'), 1); A.op('iffalse', 'h2'); A.op('returnvoid'); A.label('h2')
+        A.op('getlocal', ICON); A.op('getproperty', P('currentLabel')); A.op('pushstring', s.string('multiplayer')); A.op('ifeq', 'h3'); A.op('returnvoid'); A.label('h3')
+        A.op('getlocal', ICON); A.op('pushbyte', 0); A.op('callproperty', cp('getChildAt'), 1); A.op('setlocal', FACE)
+        A.op('getlocal', FACE); A.op('getlocal', ICON); A.op('callproperty', cp('getBounds'), 1); A.op('setlocal', B_)
+        A.op('getlocal', B_); A.op('getproperty', P('x')); A.op('getlocal', B_); A.op('getproperty', P('width')); A.op('pushbyte', 2); A.op('divide'); A.op('add'); A.op('setlocal', CX)
+        A.op('getlocal', B_); A.op('getproperty', P('y')); A.op('getlocal', B_); A.op('getproperty', P('height')); A.op('pushbyte', 2); A.op('divide'); A.op('add'); A.op('setlocal', CY)
+        A.op('getlocal', B_); A.op('getproperty', P('width')); A.op('setlocal', S_)
+        A.op('getlocal', FACE); A.op('pushfalse'); A.op('setproperty', setp_('visible'))
+        A.op('findpropstrict', MC); A.op('constructprop', MC, 0); A.op('setlocal', MP)
+        A.op('getlocal', MP); A.op('pushstring', s.string('sorMp')); A.op('setproperty', setp_('name'))
+        A.op('getlocal', ICON); A.op('getlocal', MP); A.op('callpropvoid', callpv('addChild'), 1)
+        A.op('getlocal', MP); A.op('getproperty', P('graphics')); A.op('setlocal', G)
+        def v(base, *terms):        # base + sum(S * permille / 1000), each term (+/-permille)
+            A.op('getlocal', base)
+            for pm in terms:
+                A.op('getlocal', S_); A.op('pushshort', abs(pm)); A.op('multiply'); A.op('pushshort', 1000); A.op('divide'); A.op('add' if pm >= 0 else 'subtract')
+        def sv(pm):                  # S * permille / 1000
+            A.op('getlocal', S_); A.op('pushshort', pm); A.op('multiply'); A.op('pushshort', 1000); A.op('divide')
+        def gcall(nm, n): A.op('callpropvoid', callpv(nm), n)
+        def grey(g):                 # 0xGGGGGG
+            A.op('pushshort', g); A.op('pushshort', 256); A.op('multiply'); A.op('pushshort', g); A.op('add')
+            A.op('pushshort', 256); A.op('multiply'); A.op('pushshort', g); A.op('add')
+        def bust(w2, top, bot, r):   # a rounded bust around PX, CY (permille of S)
+            A.op('getlocal', G); v(PX, -w2); v(CY, bot); gcall('moveTo', 2)
+            A.op('getlocal', G); v(PX, -w2); v(CY, top + r); gcall('lineTo', 2)
+            A.op('getlocal', G); v(PX, -w2); v(CY, top); v(PX, -w2 + r); v(CY, top); gcall('curveTo', 4)
+            A.op('getlocal', G); v(PX, w2 - r); v(CY, top); gcall('lineTo', 2)
+            A.op('getlocal', G); v(PX, w2); v(CY, top); v(PX, w2); v(CY, top + r); gcall('curveTo', 4)
+            A.op('getlocal', G); v(PX, w2); v(CY, bot); gcall('lineTo', 2)
+            A.op('getlocal', G); v(PX, -w2); v(CY, bot); gcall('lineTo', 2)
+        for side in (-1, 1):
+            # the person's shoulders: a rounded bust with a thick black outline, shaded like the face:
+            # a white rim inside the outline (thicker at the sides and bottom), a darker grey band, a light grey middle
+            v(CX, side * 255); A.op('setlocal', PX)
+            A.op('getlocal', G); sv(60); A.op('pushbyte', 0); A.op('pushbyte', 1); gcall('lineStyle', 3)
+            A.op('getlocal', G); A.op('pushbyte', -1); gcall('beginFill', 1)
+            bust(250, 30, 400, 190)
+            A.op('getlocal', G); gcall('endFill', 0)
+            A.op('getlocal', G); A.op('pushbyte', 0); A.op('pushbyte', 0); A.op('pushbyte', 0); gcall('lineStyle', 3)
+            for (w2, top, bot, r), g in (((204, 68, 352, 148), 0xA8), ((190, 72, 326, 134), 0xCC)):
+                A.op('getlocal', G); grey(g); gcall('beginFill', 1)
+                bust(w2, top, bot, r)
+                A.op('getlocal', G); gcall('endFill', 0)
+        for side in (-1, 1):
+            # the head: the game's own multiplayer icon (its face), smaller
+            v(CX, side * 255); A.op('setlocal', PX)
+            A.op('findpropstrict', icon_cls); A.op('constructprop', icon_cls, 0); A.op('setlocal', HEAD)
+            A.op('getlocal', HEAD); A.op('pushstring', s.string('multiplayer')); A.op('callpropvoid', callpv('gotoAndStop'), 1)
+            for nm in ('scaleX', 'scaleY'):
+                A.op('getlocal', HEAD); A.op('pushshort', 470); A.op('pushshort', 1000); A.op('divide'); A.op('setproperty', setp_(nm))
+            A.op('getlocal', HEAD); A.op('getlocal', PX); A.op('getlocal', CX); A.op('pushshort', 470); A.op('multiply'); A.op('pushshort', 1000); A.op('divide'); A.op('subtract'); A.op('setproperty', setp_('x'))
+            A.op('getlocal', HEAD); v(CY, -215); A.op('getlocal', CY); A.op('pushshort', 470); A.op('multiply'); A.op('pushshort', 1000); A.op('divide'); A.op('subtract'); A.op('setproperty', setp_('y'))
+            A.op('getlocal', MP); A.op('getlocal', HEAD); A.op('callpropvoid', callpv('addChild'), 1)
+        for k, (dx, dy) in enumerate(((-75, 260), (75, 175))):
+            # the chain: two links, black with a white inside, tilted, between the two
+            A.op('findpropstrict', MC); A.op('constructprop', MC, 0); A.op('setlocal', LINK)
+            A.op('getlocal', LINK); A.op('getproperty', P('graphics')); A.op('setlocal', G)
+            for th, col in ((80, 0), (34, -1)):
+                A.op('getlocal', G); sv(th); A.op('pushbyte', col); A.op('pushbyte', 1); gcall('lineStyle', 3)
+                A.op('getlocal', G); A.op('pushbyte', 0); sv(150); A.op('subtract'); A.op('pushbyte', 0); sv(72); A.op('subtract'); sv(300); sv(144); sv(144); sv(144); gcall('drawRoundRect', 6)
+            A.op('getlocal', LINK); v(CX, dx); A.op('setproperty', setp_('x'))
+            A.op('getlocal', LINK); v(CY, dy); A.op('setproperty', setp_('y'))
+            A.op('getlocal', LINK); A.op('pushbyte', -35); A.op('setproperty', setp_('rotation'))
+            A.op('getlocal', MP); A.op('getlocal', LINK); A.op('callpropvoid', callpv('addChild'), 1)
+        A.op('returnvoid')
+        s.set_body(mi, A.build(), 12)
+
     def build_map(s):
         a = s.a
         s.pubns = next(i for i, ns in enumerate(a.nss) if ns and ns[0] == 0x16 and a.s(ns[1]) == '')
@@ -816,7 +1222,9 @@ class Patch:
         # Multiplayer screen (teleport to a friend, Chaos Squad, back to single player):
         #   AddCategory('MainMenu_', Localize('SOR_PAUSE_MULTIPLAYER'), 7, category_list_animator_exit, null)
         #   _categoryLists[7] = category_list_animator_exit       (a stand-in: nothing is shown for it)
-        pause = any(a.mn(n) == 'HandleMainMenuClicked' for t, n, m in s.P.inst[ci]['traits'][3]) and 'pausemp' not in _NO
+        # (Off: multiplayer has its own tab in the pause menu now, build_pauseshell / build_mppage. MENUPATCH_PAUSEMP=1 brings
+        # the category back.)
+        pause = any(a.mn(n) == 'HandleMainMenuClicked' for t, n, m in s.P.inst[ci]['traits'][3]) and os.environ.get('MENUPATCH_PAUSEMP') == '1'
         if pause:
             k = at_string('TITLE_EXIT_TO_MAIN_MENU'); j = call_after(k, 'AddCategory')
             addcat = ins[j][2][0]; loc = next(x for x in ins[k - 3:k] if x[1] == 0x5d)        # findpropstrict Localize
@@ -1091,9 +1499,9 @@ def apply(data, edits):
     out += data[cur:]
     return bytes(out)
 
-def make(path, wheel_only=False, title=False, pois=False, hud=False, vanity=False, map_=False):
+def make(path, wheel_only=False, title=False, pois=False, hud=False, vanity=False, map_=False, shell=False, mppage=False):
     data = open(path, 'rb').read()
-    p = Patch(data).build_map() if map_ else Patch(data).build_vanity() if vanity else Patch(data).build_hud() if hud else Patch(data).build_pois() if pois else Patch(data).build_title() if title else Patch(data).build(wheel_only)
+    p = Patch(data).build_mppage() if mppage else Patch(data).build_pauseshell() if shell else Patch(data).build_map() if map_ else Patch(data).build_vanity() if vanity else Patch(data).build_hud() if hud else Patch(data).build_pois() if pois else Patch(data).build_title() if title else Patch(data).build(wheel_only)
     edits = p.finish()
     new = apply(data, edits)
     # check: the result parses and the new code disassembles cleanly
@@ -1117,6 +1525,8 @@ def main():
     hud = sys.argv[7] if len(sys.argv) > 7 else None       # ui/export/HUD.gfx
     vanity = sys.argv[8] if len(sys.argv) > 8 else None    # ui/export/fortmenu/Vanity_2.swf
     map_ = sys.argv[9] if len(sys.argv) > 9 else None      # ui/export/pause/Map.gfx
+    shell = sys.argv[10] if len(sys.argv) > 10 else None   # ui/export/PauseShell.gfx
+    mppage = sys.argv[11] if len(sys.argv) > 11 else None  # ui/export/pause/Multiplayer.gfx
     lines = ['// Generated by source/tools/menupatch.py from the game\'s own Options menu files. Do not edit.',
              '// Each entry: the file it fits (size, CRC-32) and the edits (offset, bytes removed, bytes inserted).',
              '#pragma once', '#include <stdint.h>', '',
@@ -1124,8 +1534,8 @@ def main():
              'struct MenuPatch { const char* name; uint32_t size, crc, newSize; int edits; const MenuEdit* list; };',
              'struct MenuRow { const char* group; const char* key; const char* title; int values; const char* const* labels; };', '']
     patches = []
-    for name, path in (('pause', pause), ('lobby', lobby)) + ((('root', root),) if root else ()) + ((('title', title),) if title else ()) + ((('pois', pois),) if pois else ()) + ((('hud', hud),) if hud else ()) + ((('vanity', vanity),) if vanity else ()) + ((('map', map_),) if map_ else ()):
-        data, edits, new = make(path, name == 'root', name == 'title', name == 'pois', name == 'hud', name == 'vanity', name == 'map')
+    for name, path in (('pause', pause), ('lobby', lobby)) + ((('root', root),) if root else ()) + ((('title', title),) if title else ()) + ((('pois', pois),) if pois else ()) + ((('hud', hud),) if hud else ()) + ((('vanity', vanity),) if vanity else ()) + ((('map', map_),) if map_ else ()) + ((('shell', shell),) if shell else ()) + ((('mppage', mppage),) if mppage else ()):
+        data, edits, new = make(path, name == 'root', name == 'title', name == 'pois', name == 'hud', name == 'vanity', name == 'map', name == 'shell', name == 'mppage')
         for i, (o, l, n) in enumerate(edits):
             lines.append('static const uint8_t k_%s_%d[] = { %s };' % (name, i, cbytes(n) or '0'))
         lines.append('static const MenuEdit k_%s_edits[] = {' % name)

@@ -15,6 +15,7 @@
 // "N" New Game, each only when it applies (no saves: no Continue). A request stays until the title screen says it
 // was done (SOR_TITLE_CHOSE), for at most 20 seconds.
 #include "common.h"
+#include <stdarg.h>
 
 enum Scr { kClosed, kName, kMain, kHost, kJoin, kCode, kBusy, kGame, kTeleport, kMessage };
 static volatile LONG s_scr = kClosed;
@@ -252,6 +253,65 @@ static void Activate(int i) {
     default: break;
     }
 }
+// ---- the pause menu's MULTIPLAYER tab: the game's own multiplayer page (pause/Multiplayer.gfx) draws the list the mod
+// keeps here, one row under the game's black brush stroke and A (the chosen one), the others above and below it. The page
+// asks for the list every frame ("=" when nothing changed), moves the choice and presses A through the mod's text lookup.
+enum PageAct { kPgTeleport, kPgChaos, kPgHost, kPgSingle, kPgCode };
+struct PageRow { char label[72]; int act; char arg[40]; };
+static PageRow s_pg[12]; static int s_pgN, s_pgSel; static bool s_pgForce = true; static char s_pgLast[1024]; static ULONGLONG s_pgAt;
+static void PageBuild() {
+    PageRow r[12]; int n = 0;
+    auto add = [&](int act, const char* arg, const char* fmt, ...) {
+        if (n >= 12) return; PageRow& x = r[n++]; x.act = act; snprintf(x.arg, sizeof x.arg, "%s", arg ? arg : "");
+        va_list v; va_start(v, fmt); vsnprintf(x.label, sizeof x.label, fmt, v); va_end(v); };
+    OnlineInfo o = OnlineGetInfo(); bool guest = o.phase >= 3, host = o.phase == 1;
+    char names[8][40]; int k = LinkNames(names, 8); const char* me = PlayerDisplayName();
+    extern const char* LinkMyName(); const char* mine = LinkMyName();
+    for (int i = 0; i < k; i++) if (strcmp(names[i], mine && *mine ? mine : me)) add(kPgTeleport, names[i], "Teleport to %s", names[i]);
+    extern int LinkHostGameType(); bool chaosOn = host && LinkHostGameType() == 2;
+    if (!guest && !chaosOn) add(kPgChaos, nullptr, host ? "Switch to Chaos Squad" : "Play Chaos Squad");
+    if (!host && !guest) add(kPgHost, nullptr, "Play Online: Host This World");
+    if (host && *OnlineCode()) add(kPgCode, OnlineCode(), "Copy Invite Code (%s)", OnlineCode());
+    if (host || guest) add(kPgSingle, nullptr, "Back to Single Player");
+    // keep the choice on the same row when the list changes (a friend joins or leaves)
+    char was[72] = ""; if (s_pgSel >= 0 && s_pgSel < s_pgN) snprintf(was, sizeof was, "%s", s_pg[s_pgSel].label);
+    memcpy(s_pg, r, sizeof r); s_pgN = n;
+    int keep = -1; for (int i = 0; i < n && *was; i++) if (!strcmp(r[i].label, was)) keep = i;
+    s_pgSel = keep >= 0 ? keep : (s_pgSel >= n ? n - 1 : s_pgSel < 0 ? 0 : s_pgSel);
+}
+void MpPageOpen() { s_pgSel = 0; s_pgN = 0; s_pgForce = true; s_pgAt = 0; Log("Multiplayer page: open (pause menu)"); }
+// "sel\x1erow0\x1erow1...", or "=" when it is the same as last time (the list is looked at again 4 times a second)
+const char* MpPageView() {
+    ULONGLONG now = GetTickCount64();
+    if (!s_pgForce && now - s_pgAt < 250) return "=";
+    s_pgAt = now; PageBuild();
+    static char v[1024]; int o = snprintf(v, sizeof v, "%d", s_pgSel);
+    for (int i = 0; i < s_pgN && o < (int)sizeof v - 80; i++) o += snprintf(v + o, sizeof v - o, "\x1e%s", s_pg[i].label);
+    if (!s_pgForce && !strcmp(v, s_pgLast)) return "=";
+    s_pgForce = false; snprintf(s_pgLast, sizeof s_pgLast, "%s", v); return v;
+}
+void MpPageMove(int d) { if (s_pgN > 0) { s_pgSel = (s_pgSel + d + s_pgN) % s_pgN; s_pgForce = true; } }
+// A on the chosen row. "x": the game leaves the world its own way (EXIT TO MAIN MENU), and the title screen goes on
+// (host / continue); "p": the pause menu closes; "": nothing more to do.
+const char* MpPageDo() {
+    if (s_pgSel < 0 || s_pgSel >= s_pgN) return "";
+    PageRow r = s_pg[s_pgSel]; Log("Multiplayer page: %s", r.label);
+    switch (r.act) {
+    case kPgTeleport: CoopGotoPlayer(r.arg); return "p";
+    case kPgChaos: LeaveThen('h', 2); return MpPausePoll();
+    case kPgHost: LeaveThen('h', cfg.gameType == 2 ? 0 : cfg.gameType); return MpPausePoll();
+    case kPgSingle: LeaveThen('c', 0); return MpPausePoll();
+    case kPgCode: { extern void CopyTextToClipboard(const char*); CopyTextToClipboard(r.arg); OverlayNotify("Invite code copied"); return ""; }
+    }
+    return "";
+}
+// a click on a row: the first one chooses it, a click on the chosen one presses A
+const char* MpPagePick(int i) {
+    if (i < 0 || i >= s_pgN) return "";
+    if (i == s_pgSel) return MpPageDo();
+    s_pgSel = i; s_pgForce = true; return "";
+}
+
 static void Change(int d) {
     if (s_scr != kHost) return;
     if (s_sel == 0) cfg.gameType = (cfg.gameType + d + 3) % 3;
