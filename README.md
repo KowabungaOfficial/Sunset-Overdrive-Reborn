@@ -562,6 +562,7 @@ Changelog
 - New: split screen's join screen works like other games' lobbies: player 1 picks CONTINUE or NEW GAME, START begins, and once every player's game is ready everyone goes on by themselves.
 - Changed: a Chaos Squad match started from the pause menu leaves your host setting as it was afterwards.
 - Changed: the update question waits for the main menu. It no longer shows over the intro videos (where skipping the intro answered it with No).
+- Changed: the F10 menu has a new look in the title menu's style: black, white and the gold of the title menu's highlight. Pages and buttons are condensed capitals with a gold brush stroke behind the one that is chosen or pointed at (the lettering uses Windows' own Impact font).
 
 **2.04**
 - New: gyro aiming (Options > Controller, F10 > Controls). Turn a DualSense, DualShock 4, Switch Pro, Joy-Con, Steam Deck or any controller with a gyro to aim: always, or only while aiming with the left trigger. Sensitivity, vertical sensitivity, player / world / local space, invert, and automatic calibration.
