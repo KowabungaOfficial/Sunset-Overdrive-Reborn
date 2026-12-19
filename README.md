@@ -143,7 +143,8 @@ Features
 - **Ultrawide:** on 21:9 and 32:9 screens the game drew a 16:9 picture with black bars at the sides; now the
   picture fills the screen's width and shows more at the sides, with the same height as at 16:9 (Hor+).
 - **Anti-aliasing:** TAA by default: the game's own temporal anti-aliasing (SMAA T2x) with the mod's resolve, which
-  checks the last frame against this one (no ghost trails) and keeps the smoothing while you move. **TAA Sharpness**
+  checks the last frame against this one (no ghost trails) and stays on while the camera moves (the game's own
+  switches itself off then: the mod works out the camera's motion for every pixel). **TAA Sharpness**
   brings back the detail it softens. **FXAA** (the mod's own, at FXAA 3.11's highest quality, before the HUD is drawn)
   and the game's **SMAA** are the other choices.
 - **Post-processing the game never offered:** vignette, color grading, lens dirt, lens flare and enemy outlines on
@@ -152,7 +153,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.06 --> 2.07): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.07 --> 2.08): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -559,6 +560,11 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.08**
+- Fixed: with TAA, edges went jagged whenever the camera moved and smooth again when it stopped (they "blurred and unblurred"). The game switches its TAA off as soon as the camera moves at all and fades it back in over six frames when it stops, because its motion vectors only hold what moves by itself (people, cars), not the camera. With Improved TAA the mod now works out the camera's motion for every pixel, from the depth buffer and the camera's place in this frame and the last, so TAA stays on while you turn, run and fight.
+- Changed: Improved TAA keeps the game's motion vectors 256 times finer. The game stored them in half-pixel steps, which made edges wobble while things moved.
+- Changed: Improved TAA smooths characters too. The game kept no past frames on them, so the hero's outline stayed jagged; now they get most of the smoothing, without trails.
 
 **2.07**
 - New: the pause menu has a **MULTIPLAYER** tab after OPTIONS, with the game's own multiplayer page from the console version. Its icon is two people joined by a chain link, both with the game's Chaos Squad face and shaded like it. Its list is the mod's multiplayer actions: Teleport to a friend, Play Chaos Squad, Play Online: Host This World, Switch to Chaos Squad and Copy Invite Code (while you host), Back to Single Player.

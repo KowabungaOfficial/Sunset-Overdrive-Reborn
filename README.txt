@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 2.07
+Sunset Overdrive Reborn 2.08
 ============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -29,8 +29,8 @@ What it does
   - Vulkan through DXVK by default (DirectX 11 one click away on the Display page)
   - Field of view slider up to 120 and an ultrawide fix (Hor+)
   - Vignette, color grading, lens dirt, lens flare and enemy outlines on or off
-  - Anti-aliasing: TAA by default (the game's SMAA T2x with the mod's resolve: no ghost trails,
-    smooth while you move), FXAA (the mod's own) or SMAA, with a TAA Sharpness slider
+  - Anti-aliasing: TAA by default (the game's SMAA T2x with the mod's resolve: no ghost trails, and it
+    stays on while the camera moves), FXAA (the mod's own) or SMAA, with a TAA Sharpness slider
   - Motion blur off everywhere, and screen shake on or off
   - Gyro aiming with DualSense, DualShock 4, Switch Pro, Joy-Cons and other controllers with a gyro
     (Options > Controller)
@@ -75,7 +75,7 @@ Playing together (experimental)
   guest). A friend who falls more than 75 m behind the host is brought next to them ("Follow the host"
   in F10 > Multiplayer). The pause menu's MULTIPLAYER tab > Teleport to a Friend takes you to any
   player at once, and the pause menu's map shows every player live, with their names.
-  Everyone needs this mod (2.07) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (2.08) and the same Steam version of the game. No VPN needed.
   Your name: asked the first time you choose MULTIPLAYER (type one or keep your Steam name; with a
   controller there is an on-screen keyboard: D-pad, A types, X deletes, Y done; with the keyboard and
   mouse you just type). Change it on the Multiplayer screen (Your Name), in Options > Gameplay >
@@ -151,6 +151,13 @@ Files
 
 Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.
 Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not affiliated with them.
+
+New in 2.08
+  - TAA stays on while the camera moves. The game switched its TAA off whenever the camera moved and back on
+    when it stopped, so edges went jagged and smooth again; the mod now works out the camera's motion for
+    every pixel (Improved TAA).
+  - Improved TAA keeps the game's motion vectors 256 times finer (no wobbling edges on moving things), and
+    smooths characters too (the hero's outline stayed jagged).
 
 New in 2.07
   - The pause menu has a MULTIPLAYER tab after OPTIONS (the game's own multiplayer page from the console
