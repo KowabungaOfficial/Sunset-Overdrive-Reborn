@@ -53,9 +53,16 @@ static const wchar_t* SaveRel(const wchar_t* in) {
 static void PruneOld();
 typedef BOOL (WINAPI *MoveFileExW_t)(LPCWSTR, LPCWSTR, DWORD); static MoveFileExW_t o_MoveFileExW;
 static SRWLOCK s_oldLock = SRWLOCK_INIT;
+// While the mod itself moves or copies a save into OldSaves, Windows' own file functions call the hooked ones again on
+// this thread (a move to another drive is a copy, then a delete of the save: DeleteFileW). Those calls go straight to
+// Windows. Before 2.02 the inner delete came back here and waited for the lock this thread already held: the game's
+// save thread stopped for good, and with it the loading screen, which waits for the autosave (load step 17), for every
+// player whose game is on another drive than their saves (a second drive, or Linux / Steam Deck).
+static thread_local int t_keeping = 0;
 // Moves (or copies) a save into OldSaves, under the same sub-folder; a name already there gets " (2)", " (3)"...
 static bool KeepOld(const wchar_t* path, const wchar_t* rel, bool move) {
-    if (!*s_old || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return false;
+    if (t_keeping || !*s_old || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return false;
+    struct Guard { Guard() { t_keeping++; } ~Guard() { t_keeping--; } } guard;
     wchar_t dst[MAX_PATH]; _snwprintf(dst, MAX_PATH, L"%ls%ls", s_old, rel); dst[MAX_PATH - 1] = 0;
     for (wchar_t* c = dst; *c; c++) if (*c == L'/') *c = L'\\';
     AcquireSRWLockExclusive(&s_oldLock);
@@ -91,12 +98,48 @@ void SavesSetChaos(bool on) {
                : "Saves: the Chaos Squad match is over: saves go to your own save folder again");
 }
 
+#ifdef SOR_DEV
+// Developer: "savetrace <n>" logs the next n things the game does in its save folder (opens, deletes, moves, listings).
+static volatile LONG s_ftrace = 0;
+void DevSaveTrace(int n) { InterlockedExchange(&s_ftrace, n); Log("dev: logging the next %d file operations in the save folder", n); }
+static bool InRoot(const wchar_t* in) {
+    if (!in || !s_rootLen) return false;
+    if (in[0] == L'\\' && in[1] == L'\\' && (in[2] == L'?' || in[2] == L'.') && in[3] == L'\\') in += 4;
+    if (wcslen(in) < s_rootLen - 1) return false;
+    for (size_t i = 0; i + 1 < s_rootLen; i++) { wchar_t a = in[i] == L'/' ? L'\\' : in[i]; if (towlower(a) != towlower(s_root[i])) return false; }
+    return true;
+}
+static void FT(const char* op, const wchar_t* a, const wchar_t* b, long long r, void* ret) {
+    if (s_ftrace <= 0 || !(InRoot(a) || InRoot(b))) return;
+    InterlockedDecrement(&s_ftrace); char d[96]; DescribeAddress(ret, d, sizeof d);
+    Log("dev: saves %s \"%ls\"%s%ls%s -> %lld (from %s)", op, a ? a : L"", b ? " -> \"" : "", b ? b : L"", b ? "\"" : "", r, d);
+}
+#define FTRACE(op, a, b, r) FT(op, a, b, (long long)(r), __builtin_return_address(0))
+#else
+#define FTRACE(op, a, b, r) ((void)0)
+#endif
 typedef HANDLE (WINAPI *CreateFileW_t)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 typedef BOOL (WINAPI *DeleteFileW_t)(LPCWSTR);
 typedef BOOL (WINAPI *ReplaceFileW_t)(LPCWSTR, LPCWSTR, LPCWSTR, DWORD, LPVOID, LPVOID);
 static CreateFileW_t o_CreateFileW; static DeleteFileW_t o_DeleteFileW; static ReplaceFileW_t o_ReplaceFileW;
 
+// Two saves in the same second (a death and a checkpoint reload save twice, half a second apart) get the same file name
+// (the date and time to the second): the game writes the file, writes it again, then deletes "the save before", which is
+// that same file, and the world being played has no save in the folder until the next autosave (quit before it and the
+// game is gone from the save list). A delete of the save the game wrote in the last few seconds is not done.
+static SRWLOCK s_lastLock = SRWLOCK_INIT; static wchar_t s_lastWritten[MAX_PATH]; static ULONGLONG s_lastWrittenAt = 0;
+static void JustWritten(const wchar_t* rel) {
+    AcquireSRWLockExclusive(&s_lastLock); wcsncpy(s_lastWritten, rel, MAX_PATH - 1); s_lastWritten[MAX_PATH - 1] = 0;
+    for (wchar_t* c = s_lastWritten; *c; c++) if (*c == L'/') *c = L'\\';
+    s_lastWrittenAt = GetTickCount64(); ReleaseSRWLockExclusive(&s_lastLock);
+}
+static bool WrittenJustNow(const wchar_t* rel) {
+    wchar_t r[MAX_PATH]; wcsncpy(r, rel, MAX_PATH - 1); r[MAX_PATH - 1] = 0; for (wchar_t* c = r; *c; c++) if (*c == L'/') *c = L'\\';
+    AcquireSRWLockShared(&s_lastLock); bool same = s_lastWrittenAt && GetTickCount64() - s_lastWrittenAt < 10000 && !_wcsicmp(r, s_lastWritten); ReleaseSRWLockShared(&s_lastLock);
+    return same;
+}
 static HANDLE WINAPI Hook_CreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags, HANDLE tmpl) {
+    if (t_keeping) return o_CreateFileW(name, access, share, sa, disp, flags, tmpl);
     wchar_t g[MAX_PATH];
     if ((s_isGuest || s_chaos) && GuestPath(name, g)) {
         bool writes = (access & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE)) || disp == CREATE_ALWAYS || disp == CREATE_NEW || disp == TRUNCATE_EXISTING;
@@ -107,22 +150,31 @@ static HANDLE WINAPI Hook_CreateFileW(LPCWSTR name, DWORD access, DWORD share, L
         }
     }
     if ((disp == CREATE_ALWAYS || disp == TRUNCATE_EXISTING) && !s_isGuest && !s_chaos)
-        if (const wchar_t* rel = SaveRel(name)) KeepOld(name, rel, false);     // about to be written over
+        if (const wchar_t* rel = SaveRel(name)) { KeepOld(name, rel, false); JustWritten(rel); }     // about to be written over
 #ifdef SOR_DEV
-    { extern void IoOpened(LPCWSTR, DWORD, HANDLE, void*); HANDLE h = o_CreateFileW(name, access, share, sa, disp, flags, tmpl); DWORD e = GetLastError(); IoOpened(name, flags, h, __builtin_return_address(0)); SetLastError(e); return h; }
+    { extern void IoOpened(LPCWSTR, DWORD, HANDLE, void*); HANDLE h = o_CreateFileW(name, access, share, sa, disp, flags, tmpl); DWORD e = GetLastError(); IoOpened(name, flags, h, __builtin_return_address(0));
+      char op[48]; snprintf(op, sizeof op, "open(access %lx, disp %lu)", access, disp); FTRACE(op, name, nullptr, h == INVALID_HANDLE_VALUE ? -(long long)e : 1); SetLastError(e); return h; }
 #endif
     return o_CreateFileW(name, access, share, sa, disp, flags, tmpl);
 }
 static BOOL WINAPI Hook_DeleteFileW(LPCWSTR name) {
+    if (t_keeping) return o_DeleteFileW(name);
+    FTRACE("delete", name, nullptr, 0);
     wchar_t g[MAX_PATH];
     if ((s_isGuest || s_chaos) && GuestPath(name, g)) { Log("Saves: the game deleted a save while you were a guest or in a Chaos Squad match: only the copy in %ls was removed (%ls)", s_isGuest ? L"GuestSaves" : L"ChaosSquadSaves", g + wcslen(s_isGuest ? s_guest : s_chaosDir)); o_DeleteFileW(g); return TRUE; }
     if (const wchar_t* rel = SaveRel(name)) {
+        if (WrittenJustNow(rel) && GetFileAttributesW(name) != INVALID_FILE_ATTRIBUTES) {
+            static int told = 0; if (told++ < 8) Log("Saves: the game saved twice in one second and went to delete the save it had just written (%ls): it stays", rel);
+            return TRUE;
+        }
         if (KeepOld(name, rel, true)) return TRUE;
         if (GetFileAttributesW(name) != INVALID_FILE_ATTRIBUTES) { SetLastError(ERROR_ACCESS_DENIED); return FALSE; }   // never deleted
     }
     return o_DeleteFileW(name);
 }
 static BOOL WINAPI Hook_MoveFileExW(LPCWSTR from, LPCWSTR to, DWORD fl) {
+    if (t_keeping) return o_MoveFileExW(from, to, fl);
+    FTRACE("move", from, to, fl);
     wchar_t a[MAX_PATH], b[MAX_PATH];
     if ((s_isGuest || s_chaos) && (GuestPath(from, a) || GuestPath(to, b))) {
         const wchar_t* f = GuestPath(from, a) ? a : from; const wchar_t* t = to && GuestPath(to, b) ? b : to;
@@ -134,6 +186,8 @@ static BOOL WINAPI Hook_MoveFileExW(LPCWSTR from, LPCWSTR to, DWORD fl) {
     return o_MoveFileExW(from, to, fl);
 }
 static BOOL WINAPI Hook_ReplaceFileW(LPCWSTR repl, LPCWSTR with, LPCWSTR backup, DWORD fl, LPVOID e, LPVOID r) {
+    if (t_keeping) return o_ReplaceFileW(repl, with, backup, fl, e, r);
+    FTRACE("replace", repl, with, fl);
     wchar_t a[MAX_PATH], b[MAX_PATH], c[MAX_PATH];
     if ((s_isGuest || s_chaos) && (GuestPath(repl, a) || GuestPath(with, b))) {
         const wchar_t* x = GuestPath(repl, a) ? a : repl; const wchar_t* y = GuestPath(with, b) ? b : with; const wchar_t* z = backup && GuestPath(backup, c) ? c : backup;
@@ -170,6 +224,9 @@ static BOOL WINAPI Hook_FindNextFileW(HANDLE h, LPWIN32_FIND_DATAW fd) {
     BOOL r = o_FindNextFileW(h, fd);
     if (!r || !fd || !Watched(h)) return r;
     while (r && Hidden(fd)) { Skipped(fd->cFileName); r = o_FindNextFileW(h, fd); }
+#ifdef SOR_DEV
+    if (s_ftrace > 0) { InterlockedDecrement(&s_ftrace); Log("dev: saves listing gives \"%ls\"%s", r ? fd->cFileName : L"", r ? "" : " (the end)"); }
+#endif
     return r;
 }
 static HANDLE WINAPI Hook_FindFirstFileW(LPCWSTR pat, LPWIN32_FIND_DATAW fd) {
@@ -182,6 +239,7 @@ static HANDLE WINAPI Hook_FindFirstFileW(LPCWSTR pat, LPWIN32_FIND_DATAW fd) {
     static int shown = 0; if (shown++ < 4) Log("dev: the game lists its saves with \"%ls\"", pat);
 #endif
     Watch(h, true);
+    FTRACE("list first", pat, fd->cFileName, 0);
     if (!Hidden(fd)) return h;
     Skipped(fd->cFileName);
     if (Hook_FindNextFileW(h, fd)) return h;
@@ -192,6 +250,49 @@ typedef BOOL (WINAPI *FindClose_t)(HANDLE); static FindClose_t o_FindClose;
 static BOOL WINAPI Hook_FindClose(HANDLE h) { if (h && h != INVALID_HANDLE_VALUE && Watched(h)) Watch(h, false); return o_FindClose(h); }
 #ifdef SOR_DEV
 // Developer test: puts a Steam Cloud file (as Steam writes it) into the save folder, or takes it away again.
+// Developer test: OldSaves somewhere else (another drive, as for a player whose game is not on the drive of their saves).
+void DevOldSaves(const char* dir) {
+    if (dir && *dir) { MultiByteToWideChar(CP_UTF8, 0, dir, -1, s_old, MAX_PATH); size_t l = wcslen(s_old); if (l && s_old[l - 1] != L'\\' && l + 1 < MAX_PATH) wcscat(s_old, L"\\"); MakeDirs(s_old); }
+    Log("dev: OldSaves is now %ls", s_old);
+}
+// Developer test: the game writes a save twice in one second, then deletes it: it must stay. Uses a file of its own
+// (Saves\sor_dev_test.save, outside every player's folder, so the game never lists it), removed again at the end.
+void DevSaveTwiceTest() {
+    wchar_t f[MAX_PATH], g[MAX_PATH]; _snwprintf(f, MAX_PATH, L"%lssor_dev_test.save", s_root); _snwprintf(g, MAX_PATH, L"\\\\?\\%ls", f);
+    for (int i = 0; i < 2; i++) { HANDLE h = CreateFileW(f, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) { Log("dev: save twice test: could not write the test file (%lu)", GetLastError()); return; }
+        DWORD w; WriteFile(h, "test", 4, &w, nullptr); CloseHandle(h); }
+    BOOL r = DeleteFileW(g); bool there = GetFileAttributesW(f) != INVALID_FILE_ATTRIBUTES;
+    Log("dev: save twice test: delete said %d, the file %s", r, there ? "is still there (right)" : "is gone (wrong)");
+    if (there && o_DeleteFileW) o_DeleteFileW(f);
+    wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%lssor_dev_test*.save", s_old); WIN32_FIND_DATAW fd; HANDLE h = o_FindFirstFileW ? o_FindFirstFileW(pat, &fd) : INVALID_HANDLE_VALUE; int n = 0;
+    if (h != INVALID_HANDLE_VALUE) { do { wchar_t p[MAX_PATH]; _snwprintf(p, MAX_PATH, L"%ls%ls", s_old, fd.cFileName); if (o_DeleteFileW && o_DeleteFileW(p)) n++; } while (o_FindNextFileW(h, &fd)); FindClose(h); }
+    Log("dev: save twice test: test file and %d copy(ies) in OldSaves removed", n);
+}
+// Developer: puts every save from a test OldSaves folder (see DevOldSaves) back into the real OldSaves, then removes
+// the test folders (only empty ones: RemoveDirectoryW never removes a folder with something in it).
+void DevOldSavesBack(const char* from, const char* top) {
+    wchar_t mod[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, ModDir(), -1, mod, MAX_PATH);
+    _snwprintf(s_old, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\OldSaves\\", mod);
+    wchar_t src[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, from, -1, src, MAX_PATH); size_t l = wcslen(src); if (l && src[l - 1] != L'\\') wcscat(src, L"\\");
+    wchar_t dirs[16][MAX_PATH]; int nd = 0, moved = 0; wcscpy(dirs[nd++], src);
+    for (int i = 0; i < nd; i++) {
+        wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", dirs[i]); WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(pat, &fd); if (h == INVALID_HANDLE_VALUE) continue;
+        do { if (fd.cFileName[0] == L'.') continue; wchar_t p[MAX_PATH]; _snwprintf(p, MAX_PATH, L"%ls%ls", dirs[i], fd.cFileName);
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (nd < 16) _snwprintf(dirs[nd++], MAX_PATH, L"%ls\\", p); continue; }
+            if (KeepOld(p, p + wcslen(src), true)) moved++; else Log("dev: %ls not moved back", p);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    for (int i = nd - 1; i >= 0; i--) { wchar_t d[MAX_PATH]; wcscpy(d, dirs[i]); d[wcslen(d) - 1] = 0; RemoveDirectoryW(d); }
+    if (top) { wchar_t t[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, top, -1, t, MAX_PATH); RemoveDirectoryW(t); }
+    Log("dev: %d save(s) moved back to %ls; test folder %s", moved, s_old, GetFileAttributesW(src) == INVALID_FILE_ATTRIBUTES ? "removed" : "still there");
+}
+// Developer: a save in the save folder (its path below Saves\, e.g. 1638\Sunset_....save) moved into OldSaves.
+void DevKeepOld(const char* rel) {
+    wchar_t r[MAX_PATH], p[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, rel, -1, r, MAX_PATH); _snwprintf(p, MAX_PATH, L"%ls%ls", s_root, r);
+    Log("dev: %ls %s", r, SaveRel(p) && KeepOld(p, SaveRel(p), true) ? "moved to OldSaves" : "not moved");
+}
 void DevCloudFile(bool make) {
     wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", s_root); WIN32_FIND_DATAW fd; HANDLE h = o_FindFirstFileW ? o_FindFirstFileW(pat, &fd) : FindFirstFileW(pat, &fd);
     if (h == INVALID_HANDLE_VALUE) { Log("dev: no save folder"); return; }
