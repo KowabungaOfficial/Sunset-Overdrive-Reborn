@@ -227,6 +227,7 @@ static void RowSet(int row, int choice) {
     *v = nv;
     Log("Options menu: %s = %s", r.title, r.labels[choice]);
     const char* k = r.key;
+    if (!strcmp(k, "gametype")) { extern void MpGameTypeChosen(); MpGameTypeChosen(); }     // the player's own choice from now on
     if (!strcmp(k, "fov")) UpdateGameHooks();
     else if (!strcmp(k, "ultrawide")) { UpdateGameHooks(); DisplayApply(); ApplyResolution(); }      // the picture's box is worked out again
     else if (!strcmp(k, "vignette") || !strcmp(k, "lensdirt") || !strcmp(k, "lensflare") || !strcmp(k, "grading") ||
@@ -308,6 +309,7 @@ static const char* Answer(const char* key) {
         if (!strcmp(k, "DOWN")) { MpPageMove(1); return ""; }
         if (!strcmp(k, "DO")) return MpPageDo();
         if (!strncmp(k, "PICK_sorRow", 11)) return MpPagePick(atoi(k + 11));
+        if (!strncmp(k, "HOVER_sorRow", 12)) { extern const char* MpPageHover(int); return MpPageHover(atoi(k + 12)); }
         return "";
     }
     if (!strcmp(key, "SOR_MAP_BOOTHS")) { extern const char* MapBooths(); return MapBooths(); }   // the Chaos Squad photo booths (mapmarks.cpp)

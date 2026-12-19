@@ -460,7 +460,7 @@ static void PageMultiplayer() {
         Section("Host a game");
         static const char* types[] = { "Story co-op: up to 4 players", "Free roam: up to 8 players", "Chaos Squad: up to 8 players" };
         ImGui::SetNextItemWidth(560 * s_scale);
-        if (ImGui::Combo("##type", &cfg.gameType, types, 3)) s_dirty = true;
+        if (ImGui::Combo("##type", &cfg.gameType, types, 3)) { s_dirty = true; extern void MpGameTypeChosen(); MpGameTypeChosen(); }
         Note(cfg.gameType == 0 ? "You play your story with every cutscene; up to 3 friends tag along." :
              cfg.gameType == 1 ? "Up to 7 friends in your world for free roam. A story mission takes 4: with more players, you pick the 3 who come along." :
              "Host, then Continue or Load Game: your world becomes a Chaos Squad match, and your friends join it. The match never changes your story save.");

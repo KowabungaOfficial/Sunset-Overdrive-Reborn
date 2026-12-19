@@ -93,8 +93,9 @@ Features
 - **Settings in the game's own menus:** the Options menu (title screen and pause menu) gets the mod's rows in the
   game's own style:
   - Video: **Resolution** at the top, where the game's Display Resolution was (every resolution your monitor offers,
-    any shape, not only the game's 16:9 list), **Anti-Aliasing** (Off, FXAA, SMAA or TAA, TAA by default) with the
-    **TAA Sharpness** slider under it, **Render Scale** (50% to 200%) and **Window Mode** (the game's own, borderless or a window).
+    any shape, not only the game's 16:9 list), **Window Mode** under Display Mode (the game's own, borderless or a
+    window), **Anti-Aliasing** (Off, FXAA, SMAA or TAA, TAA by default) with the **TAA Sharpness** slider under it, and
+    **Render Scale** (50% to 200%).
   - Video (Advanced): **Frame Rate Limit** at the top, where the game's Frame Rate Throttle was, **Draw Distance** and
     **Level of Detail** (see below), field of view, vignette, lens dirt, lens flare, color grading, enemy outlines,
     ultrawide full picture, frame rate counter and Vulkan or DirectX 11.
@@ -570,8 +571,11 @@ Changelog
 - Changed: **Draw Distance** goes further: Very Far keeps the small things and the lights 2.5 times farther, Maximum 4 times.
 - Fixed: in a Chaos Squad match, a friend could stay on the loading screen for good when the match moved on to its next part of the city (their game waited for the city around the middle of the map instead of around the host).
 - Fixed: when the host's game ends (the host quits or loses the connection), the other players now go back to the title screen. Before, after "Connection to the server has been lost" their game stayed on a loading screen.
-- Fixed: quitting the game during a Chaos Squad match started from the pause menu's Multiplayer tab left the title screen's **Host a** choice on Chaos Squad. Your own choice is kept now.
+- Fixed: quitting the game during a Chaos Squad match started from the pause menu's Multiplayer tab left the title screen's **Host a** choice on Chaos Squad. Your own choice is kept now, also one you make in Options during that match.
 - Changed: the update question shows its key hints inside its box (they ran into the title menu under it), and a download GitHub does not have says so instead of asking you to check your internet connection.
+- Changed: Options > Video: **Window Mode** is right under Display Mode.
+- Changed: the pause menu's **Multiplayer** tab follows the mouse: pointing at a row makes it the chosen one (the brush stroke and the button picture move to it, as in the game's own menus), and the rows stay where they are. The words sit a little further from the button picture.
+- Fixed: the game's own settings (brightness, display mode, controls, sound) changed during a Chaos Squad match or as a guest went to the match's copy of the settings, and the game was back to the old ones after it. They are kept now.
 
 **2.06**
 - Changed: the F10 menu has a new look in the style of the game's title menu: black, white and the gold of the title menu's highlight, with a gold stripe under the header.

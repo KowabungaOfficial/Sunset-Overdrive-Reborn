@@ -45,6 +45,9 @@ static int s_tempType = -1;             // the kind of game that match hosts (th
 // The kind of game the player chose, for the settings file: while that match is on, the one from before it (unless the
 // player has changed the setting since).
 int MpChosenGameType() { return s_restoreType >= 0 && cfg.gameType == s_tempType ? s_restoreType : cfg.gameType; }
+// The player chose the kind of game (Options, the F10 menu or the title screen's host screen), also Chaos Squad during
+// that match: their choice is kept, nothing goes back after the match.
+void MpGameTypeChosen() { s_restoreType = -1; s_tempType = -1; }
 int SavesCount();
 static void Close();
 void TitleCommand(char c) {
@@ -309,6 +312,15 @@ const char* MpPageDo() {
     }
     return "";
 }
+// the mouse on a row: it becomes the chosen one ("s": the page plays the move sound)
+const char* MpPageHover(int i) {
+    if (i < 0 || i >= s_pgN || i == s_pgSel) return "";
+    s_pgSel = i; s_pgForce = true;
+#ifdef SOR_DEV
+    Log("dev: the mouse chose row %d", i);
+#endif
+    return "s";
+}
 // a click on a row: the first one chooses it, a click on the chosen one presses A
 const char* MpPagePick(int i) {
     if (i < 0 || i >= s_pgN) return "";
@@ -318,7 +330,7 @@ const char* MpPagePick(int i) {
 
 static void Change(int d) {
     if (s_scr != kHost) return;
-    if (s_sel == 0) cfg.gameType = (cfg.gameType + d + 3) % 3;
+    if (s_sel == 0) { cfg.gameType = (cfg.gameType + d + 3) % 3; MpGameTypeChosen(); }
     else if (s_sel == 1) cfg.netMode = (cfg.netMode + d + 3) % 3;
     else if (s_sel == 2 && cfg.netMode != 2) cfg.mpPublic = !cfg.mpPublic;
 }

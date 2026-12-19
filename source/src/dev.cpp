@@ -193,6 +193,9 @@ static void Run(char* line) {
         if (a2 && a3) { px = r.left + (int)(atof(a2) * (r.right - r.left)); py = r.top + (int)(atof(a3) * (r.bottom - r.top));
             RECT cr; GetClientRect(w, &cr); PostMessageA(w, WM_MOUSEMOVE, 0, MAKELPARAM((int)(atof(a2) * cr.right), (int)(atof(a3) * cr.bottom))); Sleep(150); }
         PostMessageA(w, WM_MOUSEWHEEL, MAKEWPARAM(0, (short)(atoi(a1) * WHEEL_DELTA)), MAKELPARAM(px, py)); Sleep(200); }
+    else if (IEquals(cmd, "hover") && a1 && a2) {   // moves the real mouse pointer to a fraction of the window (a posted move does not reach the game's menus)
+        HWND w = GameWindow(); RECT r; GetClientRect(w, &r); Front();
+        POINT p = { (LONG)(atof(a1) * r.right), (LONG)(atof(a2) * r.bottom) }; ClientToScreen(w, &p); SetCursorPos(p.x, p.y); Sleep(200); }
     else if (IEquals(cmd, "click") && a1 && a2) {   // click at a fraction of the window (0..1, 0..1)
         HWND w = GameWindow(); RECT r; GetClientRect(w, &r); Front();
         LPARAM l = MAKELPARAM((int)(atof(a1) * r.right), (int)(atof(a2) * r.bottom));
