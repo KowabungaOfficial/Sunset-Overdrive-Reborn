@@ -157,6 +157,9 @@ static ID3D11PixelShader* volatile s_taaPS = nullptr; static ID3D11PixelShader* 
 bool TaaActive() { return s_frameNo - s_taaFrame < 3; }
 static const char* kTaaHlsl =
 "#ifndef GAMMA\n#define GAMMA 1.25\n#endif\n"
+"#ifndef GSTILL\n#define GSTILL GAMMA\n#endif\n#ifndef GMOVE\n#define GMOVE GAMMA\n#endif\n#ifndef GSPEED\n#define GSPEED 2.0\n#endif\n"
+"#ifndef WSTILL\n#define WSTILL 0.88\n#endif\n#ifndef WMOVE\n#define WMOVE 0.75\n#endif\n#ifndef WSPEED\n#define WSPEED 16.0\n#endif\n"
+"#ifndef MASKK\n#define MASKK 1.0\n#endif\n#ifndef DILATE\n#define DILATE 0\n#endif\n#ifndef DEBUGVIEW\n#define DEBUGVIEW 0\n#endif\n"
 "SamplerState sP:register(s0); SamplerState sL:register(s2);\n"
 "Texture2D tCur:register(t5); Texture2D tPrev:register(t6); Texture2D tVel:register(t7); Texture2D tMask:register(t8);\n"
 "cbuffer PSMiscCB:register(b2){ float4 g_MiscA; float4 g_MiscB; float4 g_MiscC; float4 g_MiscD; };\n"
@@ -171,24 +174,66 @@ static const char* kTaaHlsl =
 "  float3 r=tPrev.SampleLevel(sL,float2(t12.x,t0.y),0).rgb*a + tPrev.SampleLevel(sL,float2(t0.x,t12.y),0).rgb*b + tPrev.SampleLevel(sL,t12,0).rgb*c\n"
 "         + tPrev.SampleLevel(sL,float2(t3.x,t12.y),0).rgb*d + tPrev.SampleLevel(sL,float2(t12.x,t3.y),0).rgb*e;\n"
 "  return max(r/(a+b+c+d+e), 0); }\n"
+"float2 Vel(float2 uv){ return tVel.SampleLevel(sP,uv,0).xy*127.5-63.5; }\n"
+"#ifdef CAMREPROJ\n"
+"#ifndef OBJMODE\n#define OBJMODE 0\n#endif\n"
+"cbuffer VPCur:register(b0){ float4 c_W2C[4]; float4 c_V2W[4]; float4 c_V2C[4]; float4 c_Skip[15]; float2 c_LDC; };\n"
+"cbuffer VPPrev:register(b3){ float4 q_W2C[4]; float4 q_V2W[4]; float4 q_V2C[4]; float4 q_Skip[15]; float2 q_LDC; };\n"
+"Texture2D<float> tDepth:register(t9);\n"
+"float2 CamPrevUV(float2 uv, float d){\n"
+"  float z=c_LDC.y/(c_LDC.x-d); float2 n=float2(uv.x*2.0-1.0, 1.0-uv.y*2.0);\n"
+"  float3 vp=float3(n.x/c_V2C[0].x*z, n.y/c_V2C[1].y*z, z);\n"
+"  float3 wp=vp.x*c_V2W[0].xyz+vp.y*c_V2W[1].xyz+vp.z*c_V2W[2].xyz+c_V2W[3].xyz;\n"
+"  float3 dd=wp-q_V2W[3].xyz; float3 pv=float3(dot(dd,q_V2W[0].xyz), dot(dd,q_V2W[1].xyz), dot(dd,q_V2W[2].xyz));\n"
+"  float2 pn=float2(q_V2C[0].x*pv.x, q_V2C[1].y*pv.y)/max(pv.z,1e-4);\n"
+"  return float2(pn.x*0.5+0.5, 0.5-pn.y*0.5); }\n"
+"#endif\n"
 "float3 main(I i):SV_Target{\n"
 "  uint W,H; tCur.GetDimensions(W,H); int2 p=int2(i.p.xy); int2 mx=int2(W-1,H-1);\n"
-"  float2 v=tVel.SampleLevel(sP,i.uv,0).xy*127.5-63.5;\n"
-"  float2 puv=i.uv-v*g_MiscA.xy;\n"
+"  float2 v=Vel(i.uv);\n"
+"#if DILATE\n"
+"  [unroll] for(int dy=-1;dy<=1;dy++) [unroll] for(int dx=-1;dx<=1;dx++){ float2 n=Vel(i.uv+float2(dx,dy)*g_MiscA.xy); if(dot(n,n)>dot(v,v)) v=n; }\n"
+"#endif\n"
+"#ifdef CAMREPROJ\n"
+"  { float2 vc=(i.uv-CamPrevUV(i.uv, tDepth.Load(int3(p,0))))*float2(W,H);\n"
+"#if OBJMODE==1\n"
+"    v=v+vc;\n"
+"#else\n"
+"    v=dot(v,v)>0.0004 ? v : vc;\n"
+"#endif\n"
+"  }\n"
+"#endif\n"
+"  float2 puv=i.uv-v*g_MiscA.xy; float speed=length(v);\n"
 "  float3 yc=toY(tCur.Load(int3(p,0)).rgb); float3 m1=yc, m2=yc*yc, lo=yc, hi=yc;\n"
 "  [unroll] for(int y=-1;y<=1;y++) [unroll] for(int x=-1;x<=1;x++){ if(x==0&&y==0) continue;\n"
 "    float3 s=toY(tCur.Load(int3(clamp(p+int2(x,y),int2(0,0),mx),0)).rgb); m1+=s; m2+=s*s; lo=min(lo,s); hi=max(hi,s); }\n"
-"  m1/=9.0; m2/=9.0; float3 sd=sqrt(max(m2-m1*m1,0)); float3 bl=max(lo,m1-sd*GAMMA), bh=min(hi,m1+sd*GAMMA);\n"
-"  float3 h=toY(Hist(puv,float2(W,H)));\n"
+"  float g=lerp(GSTILL,GMOVE,saturate(speed/GSPEED));\n"
+"  m1/=9.0; m2/=9.0; float3 sd=sqrt(max(m2-m1*m1,0)); float3 bl=max(lo,m1-sd*g), bh=min(hi,m1+sd*g);\n"
+"  float3 h0=toY(Hist(puv,float2(W,H))); float3 h=h0;\n"
 "  float3 ctr=0.5*(bh+bl), ext=0.5*(bh-bl)+1e-5, d=h-ctr; float3 u=abs(d/ext); float m=max(u.x,max(u.y,u.z)); if(m>1) h=ctr+d/m;\n"
+"  float mask=saturate(tMask.SampleLevel(sL,i.uv,0).x);\n"
 "#ifdef ACCUM\n"
-"  float w=lerp(0.88,0.75,saturate(length(v)/16.0))*(1.0-saturate(tMask.SampleLevel(sL,i.uv,0).x));\n"
+"  float w=lerp(WSTILL,WMOVE,saturate(speed/WSPEED))*(1.0-MASKK*mask);\n"
 "#else\n"
-"  float w=0.5*(1.0-max(saturate(length(v)/16.0), saturate(tMask.SampleLevel(sL,i.uv,0).x)));\n"
+"  float w=0.5*(1.0-max(saturate(speed/16.0), mask));\n"
 "#endif\n"
 "  if(any(puv<0.0) || any(puv>1.0)) w=0;\n"
 "  float wc=(1.0-w)/(1.0+max(yc.x,0)), wh=w/(1.0+max(h.x,0));\n"
-"  return toR((yc*wc+h*wh)/max(wc+wh,1e-5)); }\n";
+"  float3 o=toR((yc*wc+h*wh)/max(wc+wh,1e-5));\n"
+"#if DEBUGVIEW==1\n"
+"  o=lerp(toR(yc).ggg*0.6,float3(1,0,0),mask);\n"
+"#elif DEBUGVIEW==2\n"
+"  o=float3(frac(abs(v.x)*2.0+0.001)>0.01?1:0, saturate(speed/2.0), frac(abs(v.y)*2.0+0.001)>0.01?1:0)*0.8+toR(yc).ggg*0.2;\n"
+"#elif DEBUGVIEW==4\n"
+"  o=float3(saturate(0.5+v.x/8.0), saturate(0.5+v.y/8.0), 0.5);\n"
+"#elif DEBUGVIEW==5\n"
+"  o=float3(frac(abs(v.x)*8.0), saturate(speed/4.0), frac(abs(v.y)*8.0));\n"
+"#elif DEBUGVIEW==3\n"
+"  o=lerp(toR(yc).ggg*0.6,float3(1,1,0),saturate(length(h0-h)*8.0));\n"
+"#endif\n"
+"  return o; }\n";
+// The game marks its characters (t8, the mask) and its own resolve keeps no past frame there, so the hero's edges stayed
+// jagged; with motion vectors 256 times finer the mod keeps 80% of the usual past on them (MASKK 0.2).
 // The mod's TAA keeps its own picture of the past frames: after the resolve its output is copied to s_hist, and the next
 // frame's resolve reads that instead of the game's previous frame (the accumulating variant, ACCUM: 88% of the past
 // while still, less while moving, clipped to the current frame's colours a little tighter). Together with the camera's
@@ -197,25 +242,104 @@ static ID3D11PixelShader* volatile s_taaAccum = nullptr;
 static ID3D11Texture2D* s_hist; static ID3D11ShaderResourceView* s_histSrv; static UINT s_histW, s_histH; static DXGI_FORMAT s_histFmt;
 static volatile LONG s_histFrame = -100; static bool s_histValid = false, s_histBroken = false;
 static thread_local bool t_taa;
-static ID3D11PixelShader* CompileTaa(bool accum) {
+static ID3D11PixelShader* volatile s_taaAccumNC = nullptr;      // the same without the camera's motion (no depth buffer)
+static ID3D11PixelShader* CompileTaa(bool accum, bool cam = true) {
     ID3DBlob *b = nullptr, *e = nullptr; ID3D11PixelShader* ps = nullptr;
-    D3D_SHADER_MACRO m[] = { { "ACCUM", "1" }, { "GAMMA", "1.0" }, { nullptr, nullptr } };
+    D3D_SHADER_MACRO m[] = { { "ACCUM", "1" }, { "GAMMA", "1.0" }, { cam ? "CAMREPROJ" : "NOCAM", "1" }, { "MASKK", "0.2" }, { nullptr, nullptr } };
     if (SUCCEEDED(p_Compile(kTaaHlsl, strlen(kTaaHlsl), "taa", accum ? m : nullptr, nullptr, "main", "ps_5_0", 1 << 15 /* O3 */, 0, &b, &e)) && b)
         o_CreatePS(s_dev, b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps);
     if (!ps) Log("TAA: the mod's %s did not compile%s%s", accum ? "accumulating resolve" : "resolve", e ? ": " : "", e ? (const char*)e->GetBufferPointer() : "");
     if (b) b->Release(); if (e) e->Release();
     return ps;
 }
+#ifdef SOR_DEV
+static char s_taaDefs[512] = "";
+// dev "taadef NAME=VALUE,NAME=VALUE": the accumulating resolve again with these settings (shader macros); "taadef" alone: as built
+void DevTaaDefs(const char* defs) {
+    snprintf(s_taaDefs, sizeof s_taaDefs, "%s", defs ? defs : "");
+    static char buf[512]; snprintf(buf, sizeof buf, "%s", s_taaDefs);
+    D3D_SHADER_MACRO m[24] = {}; int n = 0; m[n++] = { "ACCUM", "1" }; m[n++] = { "GAMMA", "1.0" }; m[n++] = { "CAMREPROJ", "1" };
+    bool mk = strstr(s_taaDefs, "MASKK") != nullptr; if (!mk) m[n++] = { "MASKK", "0.2" };
+    for (char* t = strtok(buf, ", "); t && n < 22; t = strtok(nullptr, ", ")) { char* e = strchr(t, '='); if (!e) continue; *e = 0; m[n++] = { t, e + 1 }; }
+    m[n] = { nullptr, nullptr };
+    ID3DBlob *b = nullptr, *er = nullptr; ID3D11PixelShader* ps = nullptr;
+    if (p_Compile && SUCCEEDED(p_Compile(kTaaHlsl, strlen(kTaaHlsl), "taa", m, nullptr, "main", "ps_5_0", 1 << 15, 0, &b, &er)) && b) o_CreatePS(s_dev, b->GetBufferPointer(), b->GetBufferSize(), nullptr, &ps);
+    if (ps) { InterlockedExchangePointer((void* volatile*)&s_taaAccum, ps); Log("dev: TAA resolve now with \"%s\"", s_taaDefs); }
+    else Log("dev: TAA resolve did not compile: %s", er ? (const char*)er->GetBufferPointer() : "?");
+    if (b) b->Release(); if (er) er->Release();
+}
+static void DevTaaProbe(ID3D11DeviceContext* c) {     // once, at full size: the constant buffers and depth around the resolve
+    static bool said = false; if (said) return;
+    ID3D11ShaderResourceView* t5 = nullptr; c->PSGetShaderResources(5, 1, &t5); if (!t5) return;
+    ID3D11Resource* r5 = nullptr; t5->GetResource(&r5); t5->Release(); ID3D11Texture2D* tx = nullptr; D3D11_TEXTURE2D_DESC td = {};
+    if (r5) { if (SUCCEEDED(r5->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&tx)) && tx) { tx->GetDesc(&td); tx->Release(); } r5->Release(); }
+    if (td.Width < 640) return; said = true;
+    Log("dev: TAA probe on thread %lu (resolve %ux%u, %s context)", GetCurrentThreadId(), td.Width, td.Height, c == s_ctx ? "the immediate" : "a deferred");
+    for (int stage = 0; stage < 2; stage++) { ID3D11Buffer* b[6] = {}; if (stage) c->VSGetConstantBuffers(0, 6, b); else c->PSGetConstantBuffers(0, 6, b);
+        for (int k = 0; k < 6; k++) if (b[k]) { D3D11_BUFFER_DESC bd; b[k]->GetDesc(&bd); Log("dev:   %s b%d: %u bytes, usage %d", stage ? "VS" : "PS", k, bd.ByteWidth, (int)bd.Usage);
+            if (bd.ByteWidth == 736 && c == s_ctx) {   // the per-viewport constants: a copy of them to dev_cb0.bin
+                D3D11_BUFFER_DESC sd = bd; sd.Usage = D3D11_USAGE_STAGING; sd.BindFlags = 0; sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ; sd.MiscFlags = 0; ID3D11Buffer* st = nullptr;
+                if (SUCCEEDED(s_dev->CreateBuffer(&sd, nullptr, &st)) && st) { s_ctx->CopyResource(st, b[k]); D3D11_MAPPED_SUBRESOURCE m;
+                    if (SUCCEEDED(s_ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dev_cb0.bin", ModDir()); if (FILE* f = fopen(p, "wb")) { fwrite(m.pData, 1, 736, f); fclose(f); } s_ctx->Unmap(st, 0); Log("dev:   (written to dev_cb0.bin)"); }
+                    st->Release(); } }
+            b[k]->Release(); } }
+    ID3D11RenderTargetView* rtv = nullptr; ID3D11DepthStencilView* dsv = nullptr; c->OMGetRenderTargets(1, &rtv, &dsv);
+    if (dsv) { ID3D11Resource* r = nullptr; dsv->GetResource(&r); ID3D11Texture2D* t = nullptr; D3D11_TEXTURE2D_DESC dd = {};
+        if (r && SUCCEEDED(r->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&t)) && t) { t->GetDesc(&dd); t->Release(); } if (r) r->Release();
+        Log("dev:   depth bound: %ux%u format %d", dd.Width, dd.Height, (int)dd.Format); dsv->Release(); } else Log("dev:   no depth bound");
+    if (rtv) rtv->Release();
+}
+static void DevTaaInputs(ID3D11DeviceContext* c) {
+    DevTaaProbe(c);
+    static bool said = false; if (said) return; said = true;
+    ID3D11ShaderResourceView* v[4] = {}; c->PSGetShaderResources(5, 4, v);
+    for (int k = 0; k < 4; k++) { if (!v[k]) { Log("dev: TAA input t%d: none", k + 5); continue; }
+        D3D11_SHADER_RESOURCE_VIEW_DESC sd; v[k]->GetDesc(&sd); ID3D11Resource* r = nullptr; v[k]->GetResource(&r); ID3D11Texture2D* t = nullptr; D3D11_TEXTURE2D_DESC td = {};
+        if (r && SUCCEEDED(r->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&t)) && t) { t->GetDesc(&td); t->Release(); }
+        if (r) r->Release(); v[k]->Release();
+        Log("dev: TAA input t%d: %ux%u, texture format %d, view format %d", k + 5, td.Width, td.Height, (int)td.Format, (int)sd.Format); }
+}
+#endif
 static void MakeBetterTaa() {
     if (s_taaBetter || !p_Compile || !o_CreatePS || !s_dev) return;
     if ((s_taaBetter = CompileTaa(false))) Log("TAA: the mod's resolve is ready (history clipped to the current frame, Catmull-Rom, up to 16 pixels of motion)");
     if (s_taaBetter && (s_taaAccum = CompileTaa(true))) Log("TAA: the mod's own past frames are ready (eight samples a pixel)");
+    if (s_taaAccum) s_taaAccumNC = CompileTaa(true, false);
 }
 bool TaaAccumOn() { return cfg.antiAliasing >= 3 && cfg.betterTaa && s_taaBetter && s_taaAccum && !s_histBroken && TaaActive(); }
+// The camera's own motion. The game's motion vectors hold only what moves by itself (people, cars): its TAA fades out
+// whenever the camera moves (gfx.cpp) and back in when it stops, the edges going jagged and smooth again. The mod's
+// resolve works the camera's motion out per pixel: the depth buffer gives each pixel's place, the game's per-view
+// constants (b0: camera to world, projection, depth constants) where the camera is now, and a copy of the same constants
+// from the frame before (made on the GPU right after each resolve, so both belong to the frames drawn) where it was.
+static ID3D11Buffer* s_prevCB; static ID3D11Resource* s_depthRes; static ID3D11ShaderResourceView* s_depthSrv;
+static volatile LONG s_camOk = 0; static bool s_camBroken = false;
+bool TaaKeepOnWhileMoving() { return cfg.antiAliasing >= 3 && cfg.betterTaa && s_taaAccum && !s_histBroken && s_camOk; }
+static ID3D11ShaderResourceView* DepthSrv(ID3D11DepthStencilView* dsv) {
+    if (!dsv || s_camBroken) return nullptr;
+    ID3D11Resource* r = nullptr; dsv->GetResource(&r); if (!r) return nullptr;
+    if (r == s_depthRes && s_depthSrv) { r->Release(); return s_depthSrv; }
+    ID3D11Texture2D* t = nullptr; D3D11_TEXTURE2D_DESC d = {}; if (SUCCEEDED(r->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&t)) && t) { t->GetDesc(&d); t->Release(); }
+    DXGI_FORMAT f = d.Format == DXGI_FORMAT_R32G8X24_TYPELESS ? DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS : d.Format == DXGI_FORMAT_R32_TYPELESS ? DXGI_FORMAT_R32_FLOAT :
+                    d.Format == DXGI_FORMAT_R24G8_TYPELESS ? DXGI_FORMAT_R24_UNORM_X8_TYPELESS : DXGI_FORMAT_UNKNOWN;
+    ID3D11ShaderResourceView* v = nullptr;
+    if (f != DXGI_FORMAT_UNKNOWN && (d.BindFlags & D3D11_BIND_SHADER_RESOURCE) && d.SampleDesc.Count == 1) {
+        D3D11_SHADER_RESOURCE_VIEW_DESC sd = {}; sd.Format = f; sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sd.Texture2D.MipLevels = 1;
+        if (FAILED(s_dev->CreateShaderResourceView(r, &sd, &v))) v = nullptr;
+    }
+    if (!v) { Log("TAA: the depth buffer (%ux%u format %d) cannot be read, the camera's motion is not followed", d.Width, d.Height, (int)d.Format); s_camBroken = true; r->Release(); return nullptr; }
+    if (s_depthSrv) s_depthSrv->Release(); s_depthSrv = v; s_depthRes = r; r->Release();   // the view keeps the texture
+    static int said = 0; if (said++ < 3) Log("TAA: the camera's motion is worked out from the depth buffer (%ux%u)", d.Width, d.Height);
+    return v;
+}
 // Around the resolve's draw: the past frames in for the game's previous frame (once there are some), the output copied out.
-struct TaaState { ID3D11ShaderResourceView* old6; ID3D11Texture2D* rt; bool swapped; };
+struct TaaState { ID3D11ShaderResourceView* old6; ID3D11Texture2D* rt; bool swapped; ID3D11Buffer* b0; ID3D11RenderTargetView* rtv; ID3D11DepthStencilView* dsv;
+                  bool cam; ID3D11ShaderResourceView* old9; ID3D11Buffer* old3; };
 static void TaaBefore(ID3D11DeviceContext* c, TaaState& s) {
     s = {};
+#ifdef SOR_DEV
+    DevTaaInputs(c);
+#endif
     if (!s_taaAccum || s_histBroken) return;
     ID3D11RenderTargetView* rtv = nullptr; c->OMGetRenderTargets(1, &rtv, nullptr); if (!rtv) return;
     D3D11_RENDER_TARGET_VIEW_DESC rd; rtv->GetDesc(&rd);
@@ -234,12 +358,39 @@ static void TaaBefore(ID3D11DeviceContext* c, TaaState& s) {
         Log("TAA: past frames kept at %ux%u (format %d)", d.Width, d.Height, (int)d.Format);
     }
     s.rt = tex;
-    if (s_histValid && s_frameNo - s_histFrame <= 2) {           // a frame skipped (a menu, a load): start again from this one
-        c->PSGetShaderResources(6, 1, &s.old6); c->PSSetShaderResources(6, 1, &s_histSrv); o_PSSetShader(c, s_taaAccum, nullptr, 0); s.swapped = true;
+    // the game's per-view constants (b0) and its depth buffer, for the camera's motion
+    if (!s_camBroken) {
+        c->PSGetConstantBuffers(0, 1, &s.b0);
+        D3D11_BUFFER_DESC bd = {}; if (s.b0) s.b0->GetDesc(&bd);
+        if (!s.b0 || bd.ByteWidth != 736) { if (s.b0) { s.b0->Release(); s.b0 = nullptr; } }
+        else if (!s_prevCB) { D3D11_BUFFER_DESC nd = {}; nd.ByteWidth = 736; nd.Usage = D3D11_USAGE_DEFAULT; nd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+            if (FAILED(s_dev->CreateBuffer(&nd, nullptr, &s_prevCB))) { s_prevCB = nullptr; s_camBroken = true; Log("TAA: no room for the camera's last place"); } }
+    }
+    bool accum = s_histValid && s_frameNo - s_histFrame <= 2;    // a frame skipped (a menu, a load): start again from this one
+    if (accum && s.b0 && s_prevCB) {
+        c->OMGetRenderTargets(1, &s.rtv, &s.dsv);
+        if (ID3D11ShaderResourceView* dv = DepthSrv(s.dsv)) {
+            c->OMSetRenderTargets(1, &s.rtv, nullptr);                // read the depth buffer, not draw into it
+            c->PSGetShaderResources(9, 1, &s.old9); c->PSSetShaderResources(9, 1, &dv);
+            c->PSGetConstantBuffers(3, 1, &s.old3); c->PSSetConstantBuffers(3, 1, &s_prevCB);
+            s.cam = true;
+        } else { if (s.rtv) { s.rtv->Release(); s.rtv = nullptr; } if (s.dsv) { s.dsv->Release(); s.dsv = nullptr; } accum = false; }
+    } else if (accum && !s_camBroken) accum = false;                  // no camera motion this time: the two-frame resolve
+    ID3D11PixelShader* ps = s.cam ? s_taaAccum : s_taaAccumNC;
+    if (accum && ps) {
+        c->PSGetShaderResources(6, 1, &s.old6); c->PSSetShaderResources(6, 1, &s_histSrv); o_PSSetShader(c, ps, nullptr, 0); s.swapped = true;
     }
 }
 static void TaaAfter(ID3D11DeviceContext* c, TaaState& s) {
     if (s.swapped) { c->PSSetShaderResources(6, 1, &s.old6); if (s.old6) s.old6->Release(); o_PSSetShader(c, s_taaBetter, nullptr, 0); }
+    if (s.cam) {
+        c->PSSetShaderResources(9, 1, &s.old9); if (s.old9) s.old9->Release();
+        c->PSSetConstantBuffers(3, 1, &s.old3); if (s.old3) s.old3->Release();
+        c->OMSetRenderTargets(1, &s.rtv, s.dsv);
+        if (!s_camOk) { InterlockedExchange(&s_camOk, 1); Log("TAA: on while the camera moves (the camera's motion followed per pixel)"); }
+    }
+    if (s.rtv) s.rtv->Release(); if (s.dsv) s.dsv->Release();
+    if (s.b0) { c->CopyResource(s_prevCB, s.b0); s.b0->Release(); }    // where the camera is now, for the next frame
     if (s.rt) { c->CopyResource(s_hist, s.rt); s.rt->Release(); s_histValid = true; s_histFrame = s_frameNo; }
 }
 static HRESULT STDMETHODCALLTYPE Hook_CreatePS(ID3D11Device* d, const void* code, SIZE_T n, ID3D11ClassLinkage* l, ID3D11PixelShader** out) {
@@ -489,8 +640,51 @@ void PromptsAfterCreate(ID3D11Texture2D*, const D3D11_TEXTURE2D_DESC*, const D3D
 void PromptsFrame(ID3D11DeviceContext*);
 typedef HRESULT (STDMETHODCALLTYPE *CreateTex2D_t)(ID3D11Device*, const D3D11_TEXTURE2D_DESC*, const D3D11_SUBRESOURCE_DATA*, ID3D11Texture2D**);
 static CreateTex2D_t o_CreateTex2D;
+// Motion vectors. The game keeps them in an R8G8 render target (two bytes, -63.5 to 64 pixels): half-pixel steps. Its own
+// TAA uses the past frame only half and drops it from 4 pixels of motion, so it never mattered; the mod's TAA keeps far
+// more of the past, and a history put back up to a quarter pixel off each frame made edges go soft and sharp again
+// while the camera moves. With Improved TAA the game's R8G8 render targets are made R16G16 instead (the same values,
+// 256 times finer; the game's shaders read and write them the same way), and their views follow.
+static volatile LONG s_rgPromoted = 0;
+static bool PromoteRg(const D3D11_TEXTURE2D_DESC* desc, D3D11_TEXTURE2D_DESC* nd) {
+    if (!desc || !cfg.betterTaa || cfg.antiAliasing < 3 || !(desc->BindFlags & D3D11_BIND_RENDER_TARGET) || desc->Width < 64 || desc->Height < 64) return false;
+    if (desc->Format != DXGI_FORMAT_R8G8_UNORM && desc->Format != DXGI_FORMAT_R8G8_TYPELESS) return false;
+    *nd = *desc; nd->Format = desc->Format == DXGI_FORMAT_R8G8_UNORM ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R16G16_TYPELESS; return true;
+}
+static DXGI_FORMAT RgView(ID3D11Resource* r, DXGI_FORMAT f) {   // a view asked as R8G8 of a texture made R16G16
+    if (f != DXGI_FORMAT_R8G8_UNORM && f != DXGI_FORMAT_R8G8_TYPELESS && f != DXGI_FORMAT_R8G8_SNORM && f != DXGI_FORMAT_R8G8_UINT) return f;
+    ID3D11Texture2D* t = nullptr; if (!r || FAILED(r->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&t)) || !t) return f;
+    D3D11_TEXTURE2D_DESC d; t->GetDesc(&d); t->Release();
+    if (d.Format != DXGI_FORMAT_R16G16_UNORM && d.Format != DXGI_FORMAT_R16G16_TYPELESS) return f;
+    DXGI_FORMAT n = f == DXGI_FORMAT_R8G8_SNORM ? DXGI_FORMAT_R16G16_SNORM : f == DXGI_FORMAT_R8G8_UINT ? DXGI_FORMAT_R16G16_UINT : DXGI_FORMAT_R16G16_UNORM;
+#ifdef SOR_DEV
+    { static volatile LONG k = 0; if (InterlockedIncrement(&k) <= 12) Log("dev: a view of a motion-vector texture (%ux%u): format %d made %d", d.Width, d.Height, (int)f, (int)n); }
+#endif
+    return n;
+}
+typedef HRESULT (STDMETHODCALLTYPE *CreateSRV_t)(ID3D11Device*, ID3D11Resource*, const D3D11_SHADER_RESOURCE_VIEW_DESC*, ID3D11ShaderResourceView**);
+typedef HRESULT (STDMETHODCALLTYPE *CreateUAV_t)(ID3D11Device*, ID3D11Resource*, const D3D11_UNORDERED_ACCESS_VIEW_DESC*, ID3D11UnorderedAccessView**);
+typedef HRESULT (STDMETHODCALLTYPE *CreateRTV_t)(ID3D11Device*, ID3D11Resource*, const D3D11_RENDER_TARGET_VIEW_DESC*, ID3D11RenderTargetView**);
+static CreateSRV_t o_CreateSRV; static CreateUAV_t o_CreateUAV; static CreateRTV_t o_CreateRTV;
+static HRESULT STDMETHODCALLTYPE Hook_CreateSRV(ID3D11Device* d, ID3D11Resource* r, const D3D11_SHADER_RESOURCE_VIEW_DESC* v, ID3D11ShaderResourceView** o) {
+    if (s_rgPromoted && v) { DXGI_FORMAT f = RgView(r, v->Format); if (f != v->Format) { D3D11_SHADER_RESOURCE_VIEW_DESC n = *v; n.Format = f; return o_CreateSRV(d, r, &n, o); } }
+    return o_CreateSRV(d, r, v, o);
+}
+static HRESULT STDMETHODCALLTYPE Hook_CreateUAV(ID3D11Device* d, ID3D11Resource* r, const D3D11_UNORDERED_ACCESS_VIEW_DESC* v, ID3D11UnorderedAccessView** o) {
+    if (s_rgPromoted && v) { DXGI_FORMAT f = RgView(r, v->Format); if (f != v->Format) { D3D11_UNORDERED_ACCESS_VIEW_DESC n = *v; n.Format = f; return o_CreateUAV(d, r, &n, o); } }
+    return o_CreateUAV(d, r, v, o);
+}
+static HRESULT STDMETHODCALLTYPE Hook_CreateRTV(ID3D11Device* d, ID3D11Resource* r, const D3D11_RENDER_TARGET_VIEW_DESC* v, ID3D11RenderTargetView** o) {
+    if (s_rgPromoted && v) { DXGI_FORMAT f = RgView(r, v->Format); if (f != v->Format) { D3D11_RENDER_TARGET_VIEW_DESC n = *v; n.Format = f; return o_CreateRTV(d, r, &n, o); } }
+    return o_CreateRTV(d, r, v, o);
+}
 static HRESULT STDMETHODCALLTYPE Hook_CreateTex2D(ID3D11Device* d, const D3D11_TEXTURE2D_DESC* desc, const D3D11_SUBRESOURCE_DATA* init, ID3D11Texture2D** out) {
     D3D11_TEXTURE2D_DESC nd; int art;
+    if (out && !init && PromoteRg(desc, &nd)) {
+        HRESULT h = o_CreateTex2D(d, &nd, init, out);
+        if (SUCCEEDED(h)) { if (InterlockedIncrement(&s_rgPromoted) <= 4) Log("TAA: motion vectors kept finer (%ux%u, R16G16 for the game's R8G8)", desc->Width, desc->Height); return h; }
+        Log("TAA: the finer motion vectors could not be made (%08lx), the game's stay", (unsigned long)h);
+    }
 #ifdef SOR_DEV   // developer: the depth and shadow textures the game makes (their sizes)
     if (desc && desc->Width >= 256 && ((desc->BindFlags & D3D11_BIND_DEPTH_STENCIL) || desc->ArraySize > 1)) { static volatile LONG n = 0;
         if (InterlockedIncrement(&n) <= 60) Log("dev: texture %ux%u x%u, format %d, mips %u, bind %x", desc->Width, desc->Height, desc->ArraySize, (int)desc->Format, desc->MipLevels, desc->BindFlags); }
@@ -503,6 +697,9 @@ static void HookDevice(ID3D11Device* d, ID3D11DeviceContext* c) {
     if (HMODULE m = LoadLibraryA("d3dcompiler_47.dll")) { p_Reflect = (decltype(p_Reflect))GetProcAddress(m, "D3DReflect"); p_Compile = (decltype(p_Compile))GetProcAddress(m, "D3DCompile"); }
     if (!p_Reflect) Log("d3dcompiler_47.dll is missing: the extra post-processing switches are unavailable");
     Hook(VT(d, 5), (void*)Hook_CreateTex2D, (void**)&o_CreateTex2D, "CreateTexture2D");
+    Hook(VT(d, 7), (void*)Hook_CreateSRV, (void**)&o_CreateSRV, "CreateShaderResourceView");
+    Hook(VT(d, 8), (void*)Hook_CreateUAV, (void**)&o_CreateUAV, "CreateUnorderedAccessView");
+    Hook(VT(d, 9), (void*)Hook_CreateRTV, (void**)&o_CreateRTV, "CreateRenderTargetView");
     Hook(VT(d, 15), (void*)Hook_CreatePS, (void**)&o_CreatePS, "CreatePixelShader");
     Hook(VT(d, 18), (void*)Hook_CreateCS, (void**)&o_CreateCS, "CreateComputeShader");
     Hook(VT(d, 27), (void*)Hook_CreateDeferred, (void**)&o_CreateDeferred, "CreateDeferredContext");

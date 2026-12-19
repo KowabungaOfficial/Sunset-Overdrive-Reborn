@@ -34,6 +34,15 @@ typedef void (*Jitter_t)(uint8_t* view, float* x, float* y);
 static Jitter_t o_Jitter;
 static void Hook_Jitter(uint8_t* view, float* x, float* y) {
     o_Jitter(view, x, y);
+#ifdef SOR_DEV
+    if (view && *(float*)(view + 0x388) >= 640.0f) { extern uint8_t* volatile g_devMainView; g_devMainView = view; static bool t = false; if (!t) { t = true; Log("dev: the jitter runs on thread %lu", GetCurrentThreadId()); } }
+    if (view && x && y && *(float*)(view + 0x388) >= 640.0f) {     // the main view: when does the game turn its TAA off?
+        static int last = -1, said = 0; int on = (*x != 0.0f || *y != 0.0f) ? 1 : 0;
+        if (on != last && said < 60) { said++; last = on;
+            Log("dev: TAA jitter %s (view %.0fx%.0f, flags +364 %08x, scale %.3f, aa %d, +1160 %p)", on ? "on" : "off", *(float*)(view + 0x388), *(float*)(view + 0x38c),
+                *(uint32_t*)(view + 0x364), *(float*)(view + 0x1210), *(int*)(B() + 0x42aed00), *(void**)(view + 0x1160)); }
+    }
+#endif
     if (!x || !y || (*x == 0.0f && *y == 0.0f) || !TaaAccumOn()) return;      // TAA off, or the game's own resolve
     float s = *(float*)(view + 0x1210), w = *(float*)(view + 0x388), h = *(float*)(view + 0x38c);
     if (!(s > 0.0f) || !(w > 0.0f) || !(h > 0.0f)) return;
@@ -44,6 +53,28 @@ static void Hook_Jitter(uint8_t* view, float* x, float* y) {
 #endif
 }
 
+#ifdef SOR_DEV
+uint8_t* volatile g_devMainView = nullptr;
+// dev "viewdump <name>": the main view's first 0x2000 bytes to dev_view_<name>.bin (to find its camera matrices)
+void DevViewDump(const char* name) {
+    uint8_t* v = g_devMainView; if (!v || !Readable(v, 0x2000)) { Log("dev: no main view"); return; }
+    static uint8_t buf[0x2000]; memcpy(buf, v, sizeof buf);
+    char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dev_view_%s.bin", ModDir(), name ? name : "x");
+    if (FILE* f = fopen(p, "wb")) { fwrite(buf, 1, sizeof buf, f); fclose(f); Log("dev: view %p written to %s", (void*)v, p); }
+}
+#endif
+// ------------------------------------------------------------ TAA while the camera moves
+// 0x18887e0 (view, seconds): the game's TAA strength (view +0x1210, the jitter's scale too) goes to 0 within 6 frames
+// whenever the camera moves at all (position +0x30 against last frame's +0x530 faster than 0.01 a second, or its
+// forward +0x20 against +0x520 faster than 0.005) and back up when it stops: its motion vectors have no camera motion.
+// With the mod's TAA following the camera (d3d.cpp), it stays at full strength.
+bool TaaKeepOnWhileMoving();
+typedef void (*TaaStrength_t)(uint8_t* view, float dt);
+static TaaStrength_t o_TaaStrength;
+static void Hook_TaaStrength(uint8_t* view, float dt) {
+    o_TaaStrength(view, dt);
+    if (view && TaaKeepOnWhileMoving()) { *(float*)(view + 0x1214) = 1.0f; *(float*)(view + 0x1210) = 1.0f; }
+}
 // ------------------------------------------------------------ shadow maps (light pool)
 typedef bool (*ShadowPool_t)(uint8_t* mgr, int count, int size);
 static ShadowPool_t o_ShadowPool;
@@ -90,6 +121,10 @@ void InstallGfx() {
     if (Matches(0x1886ec0, "833d9d7ca20202") && Matches(0x1886f13, "4c8d0de65bef01") &&
         MH_CreateHook(B() + 0x1886ec0, (void*)Hook_Jitter, (void**)&o_Jitter) == MH_OK && MH_EnableHook(B() + 0x1886ec0) == MH_OK) Log("TAA: camera jitter ready (eight samples with the mod's TAA)");
     else Log("TAA: camera jitter code not as expected, the game's two samples stay");
+    // 0x18887e0: the TAA strength (push rbx; sub rsp, 30h ... mov dword [rbx+1214h], 1.0)
+    if (Matches(0x18887e0, "40534883ec300f57c0488bd90f2fc876") && Matches(0x188883c, "c783141200000000803f") &&
+        MH_CreateHook(B() + 0x18887e0, (void*)Hook_TaaStrength, (void**)&o_TaaStrength) == MH_OK && MH_EnableHook(B() + 0x18887e0) == MH_OK) Log("TAA: can stay on while the camera moves");
+    else Log("TAA: the game's TAA strength code is not as expected, TAA fades while the camera moves");
     if (Matches(0x192c480, "48895c2408") && Matches(0x192c4c7, "4c8d054adcfc00") &&
         MH_CreateHook(B() + 0x192c480, (void*)Hook_ShadowPool, (void**)&o_ShadowPool) == MH_OK) MH_EnableHook(B() + 0x192c480);
 #ifdef SOR_DEV

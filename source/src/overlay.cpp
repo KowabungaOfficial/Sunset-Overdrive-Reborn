@@ -362,7 +362,7 @@ static void PageGraphics() {
     if (Choice("Anti-aliasing", &cfg.antiAliasing, aas, 4, "TAA (the default) is the game's temporal anti-aliasing with the mod's resolve: the smoothest edges, no shimmer on wires, railings and leaves. "
                 "SMAA: sharp, some shimmer in motion. FXAA: the mod's own, at its highest quality, the lightest on the GPU. This replaces the game's own Anti-Aliasing option.")) D3DSettingsChanged();
     if (cfg.antiAliasing == 3) {
-        Toggle("Improved TAA", &cfg.betterTaa, "The mod's TAA: the camera visits eight places inside each pixel instead of two, and the mod keeps its own picture of the past frames, so every pixel holds eight samples (smoother edges, steadier wires and leaves). The past frames are checked against the current one (no ghost trails) and kept while you move. Off: the game's own two-frame resolve.");
+        Toggle("Improved TAA", &cfg.betterTaa, "The mod's TAA: the camera visits eight places inside each pixel instead of two, and the mod keeps its own picture of the past frames, so every pixel holds eight samples (smoother edges, steadier wires and leaves). The past frames are checked against the current one (no ghost trails), and it stays on while the camera moves (the game's own TAA switches itself off then, so edges went jagged and smooth again). Off: the game's own two-frame resolve.");
         SliderI("TAA sharpness", &cfg.taaSharpen, 0, 100, cfg.taaSharpen ? "%d" : "Off", "Brings back the detail TAA softens. 30 to 60 suits most screens.");
         { extern bool TaaActive(); if (D3DReady()) { if (TaaActive()) ImGui::TextColored(kGood, "   TAA is on now"); else ImGui::TextColored(kDim, "   TAA starts when the game draws the world"); } }
     }

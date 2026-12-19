@@ -293,6 +293,11 @@ static void Run(char* line) {
         if (a1 && IEquals(a1, "stop")) SplitStop();
         else { int n = a1 ? atoi(a1) : 2; bool ok = SplitStart(n < 2 ? 2 : n > 8 ? 8 : n, a2 ? atoi(a2) : 0, a3 && atoi(a3)); Log("dev: split screen start -> %s", ok ? "started" : "failed"); }
         Sleep(300); Log("dev: split screen copies running: %d", SplitRunning()); }
+    else if (IEquals(cmd, "viewdump")) { extern void DevViewDump(const char*); DevViewDump(a1); }
+    else if (IEquals(cmd, "taadef")) { extern void DevTaaDefs(const char*); DevTaaDefs(a1 ? a1 : ""); Sleep(200); }
+    else if (IEquals(cmd, "stickhold") && a1 && a2 && a3) { DevPadConnect(); int x = (int)(atof(a2) * 32767), y = (int)(atof(a3) * 32767); bool L = toupper(*a1) == 'L';
+        DevPad(0, L ? x : 0, L ? y : 0, L ? 0 : x, L ? 0 : y, 0, 0); }      // the stick stays there (stickoff lets go)
+    else if (IEquals(cmd, "stickoff")) { DevPad(0, 0, 0, 0, 0, 0, 0); Sleep(100); }
     else if (IEquals(cmd, "unloadtest")) { extern void DevUnloadTest(int); int m = a1 ? atoi(a1) : 1; CloseHandle(CreateThread(nullptr, 0, [](void* p) -> DWORD { DevUnloadTest((int)(intptr_t)p); return 0; }, (void*)(intptr_t)m, 0, nullptr)); }
     else if (IEquals(cmd, "unloadstats")) { extern void UnloadGuardStats(); UnloadGuardStats(); }
     else if (IEquals(cmd, "mem")) { MEMORYSTATUSEX m = { sizeof m }; GlobalMemoryStatusEx(&m); PROCESS_MEMORY_COUNTERS pc = { sizeof pc }; GetProcessMemoryInfo(GetCurrentProcess(), &pc, sizeof pc);
