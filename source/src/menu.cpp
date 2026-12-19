@@ -128,7 +128,10 @@ static int* RowSetting(const char* key, bool* numeric) {
     struct K { const char* key; int* v; bool num; };
     static const K kKeys[] = {
         { "fov", &cfg.fov, true }, 
-        { "fpscap", &cfg.fpsCap, true }, { "sharpen", &cfg.sharpen, true }, { "vignette", &cfg.vignette, false },
+        { "fpscap", &cfg.fpsCap, true }, { "aa", &cfg.antiAliasing, false }, { "vignette", &cfg.vignette, false },
+        { "shake", &cfg.screenShake, false }, { "updates", &cfg.updateNotices, false },
+        { "gyro", &cfg.gyroMode, false }, { "gyrosens", &cfg.gyroSens, true }, { "gyrovert", &cfg.gyroVertical, true }, { "gyrospace", &cfg.gyroSpace, false },
+        { "gyroinvx", &cfg.gyroInvertX, false }, { "gyroinvy", &cfg.gyroInvertY, false },
         { "lensdirt", &cfg.lensDirt, false }, { "lensflare", &cfg.lensFlare, false }, { "grading", &cfg.colorGrading, false },
         { "outlines", &cfg.outlines, false }, { "ultrawide", &cfg.ultrawide, false }, { "hudedges", &cfg.hudEdges, false }, { "taasharp", &cfg.taaSharpen, true }, { "hudcracks", &cfg.hudCracks, false }, { "showfps", &cfg.showFps, false },
         { "vulkan", &cfg.vulkan, false }, { "drawdist", &cfg.drawDistance, false }, { "detail", &cfg.lodDetail, false }, { "prompts", &cfg.buttonPrompts, false }, { "input", &cfg.inputMode, false },
@@ -150,7 +153,8 @@ static void MenuClosed() {
     DisplayApply(); ApplyResolution();
 }
 
-// The Resolution row: the monitor's resolutions, after "Use Display Resolution" (the game's own row above it).
+// The Resolution row (in the place of the game's Display Resolution): Automatic (the window's size, or the screen's own
+// resolution in exclusive fullscreen), then the monitor's resolutions.
 // The Monitor row: "the one the game opens on", then each monitor. The Your Name row: the name, the default name, and
 // CHANGE NAME, which opens the name editor (the mod's menu, with an on-screen keyboard for controllers).
 static int s_modes[48][2]; static int s_modeN = 0;
@@ -174,7 +178,7 @@ static const char* ListLabel(int row, int n) {
         Upper(b); return b;
     }
     if (strcmp(k_menuRows[row].key, "resolution")) return "";
-    if (n == 0) { s_modeN = ResolutionList(s_modes, 48); return "USE DISPLAY RESOLUTION"; }
+    if (n == 0) { s_modeN = ResolutionList(s_modes, 48); return "AUTOMATIC"; }
     if (n > s_modeN) return "";
     int w = s_modes[n - 1][0], h = s_modes[n - 1][1];
     snprintf(b, sizeof b, "%d X %d%s", w, h, n == 1 ? " (NATIVE)" : ""); return b;
@@ -182,7 +186,7 @@ static const char* ListLabel(int row, int n) {
 static int RowGet(int row) {
     const MenuRow& r = k_menuRows[row];
     if (!strcmp(r.key, "monitor")) return cfg.monitor >= 0 && cfg.monitor <= s_monN ? cfg.monitor : 0;
-    if (!strcmp(r.key, "name")) return 0;
+    if (!strcmp(r.key, "name") || !strcmp(r.key, "gyrocal")) return 0;
     if (!strcmp(r.key, "resolution")) {
         if (!cfg.resWidth) return 0;
         for (int i = 0; i < s_modeN; i++) if (s_modes[i][0] == cfg.resWidth && s_modes[i][1] == cfg.resHeight) return i + 1;
@@ -208,6 +212,7 @@ static void RowSet(int row, int choice) {
         else if (choice == 2) { extern void OverlayShowPage(int); OverlayShowPage(6); }
         return;
     }
+    if (!strcmp(r.key, "gyrocal")) { if (choice == 1) { extern void GyroCalibrate(); GyroCalibrate(); } return; }
     if (!strcmp(r.key, "resolution")) {
         int w = 0, h = 0; if (choice > 0 && choice <= s_modeN) { w = s_modes[choice - 1][0]; h = s_modes[choice - 1][1]; }
         if (w == cfg.resWidth && h == cfg.resHeight) return;
@@ -224,7 +229,7 @@ static void RowSet(int row, int choice) {
     if (!strcmp(k, "fov")) UpdateGameHooks();
     else if (!strcmp(k, "ultrawide")) { UpdateGameHooks(); DisplayApply(); ApplyResolution(); }      // the picture's box is worked out again
     else if (!strcmp(k, "vignette") || !strcmp(k, "lensdirt") || !strcmp(k, "lensflare") || !strcmp(k, "grading") ||
-             !strcmp(k, "outlines") || !strcmp(k, "sharpen")) D3DSettingsChanged();
+             !strcmp(k, "outlines") || !strcmp(k, "aa")) D3DSettingsChanged();
     else if (!strcmp(k, "priority")) SetPriorityClass(GetCurrentProcess(), cfg.highPriority ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
     else if (!strcmp(k, "nomblur") || !strcmp(k, "morepads")) OverlayNotify("This one takes effect from the next start  -  F10 to restart now");
     else if (!strcmp(k, "mutebg")) { if (!cfg.muteInBackground) MuteProcess(false); }
@@ -295,7 +300,13 @@ static const char* Answer(const char* key) {
     }
     return nullptr;
 }
+#ifdef SOR_DEV
+volatile LONG g_devLookupLog = 0;      // dev: log the next n text lookups (menulog <n>)
+#endif
 static const char* Hook_Lookup(void* table, const char* key) {
+#ifdef SOR_DEV
+    if (g_devLookupLog > 0 && key) { LONG n = InterlockedDecrement(&g_devLookupLog); if (n >= 0) Log("dev: lookup %s", key); }
+#endif
     if (key && key[0] == 'S' && key[1] == 'O' && key[2] == 'R' && key[3] == '_') { const char* a = Answer(key); if (a) return a; }
     if (key && key[0] == 'V' && !strcmp(key, "VIDEO_OPT_SMAA_T2X")) return "TAA (SMAA T2X)";     // the game's temporal anti-aliasing
     return o_Lookup(table, key);

@@ -27,13 +27,15 @@ import abcdump
 def pct(a, b, s): return ['Off'] + ['%d%%' % v for v in range(a, b + 1, s)]
 FOV = ['Game Default (69)'] + [str(v) for v in range(60, 121, 5)]
 FPS = ['Off', '30', '40', '45', '50', '60', '72', '75', '90', '100', '120', '144', '165', '180', '240']
-ROWS_VIDEO = [
+# A row's fifth field, when there is one, places it: 'replace': (index variable, the game's title) puts it in the place of
+# the game's own row (that row is no longer added, and the game no longer fills it in SetOptionsInfo); 'after': (index
+# variable, the variable of the row after it) puts it just below a row of the game's (the rows below move down one);
+# 'slider': the game's slider (11 notches) instead of an arrow selector. Other rows go after the page's own rows.
+ROWS_VIDEO = [      # Advanced Video page
+    ('fpscap',     'Frame Rate Limit',         FPS, {'replace': ('VIDEO_ADVANCED_FRAMERATE_THROTTLE_INDEX', 'SETTINGS_FRAMERATE_THROTTLE')}),
     ('fov',        'Field of View',            FOV),
     ('drawdist',   'Draw Distance',            ['Game Default', 'Far', 'Very Far', 'Maximum']),
     ('detail',     'Level of Detail',          ['Game Default', 'High', 'Very High', 'Maximum']),
-    ('fpscap',     'Frame Rate Limit',         FPS),
-    ('sharpen',    'Sharpening',               ['Off'] + [str(v) for v in range(10, 101, 10)]),
-    ('taasharp',   'TAA Sharpness',            ['Same as Sharpening'] + [str(v) for v in range(10, 101, 10)]),
     ('vignette',   'Vignette',                 ['Off', 'On']),
     ('lensdirt',   'Lens Dirt',                ['Off', 'On']),
     ('lensflare',  'Lens Flare',               ['Off', 'On']),
@@ -50,12 +52,14 @@ ROWS_GAMEPLAY = [
     ('prompts',    'Button Prompts',           ['Automatic', 'Xbox', 'PlayStation', 'Nintendo']),
     ('input',      'Input Device',             ['Both at Once', 'Last Used', 'Controller Only', 'Keyboard and Mouse Only']),
     ('deadzone',   'Extra Stick Deadzone',     pct(5, 40, 5)),
+    ('shake',      'Screen Shake',             ['Off', 'On']),
     ('runbg',      'Keep Running in Background', ['Off', 'On']),
     ('mutebg',     'Mute in Background',       ['Off', 'On']),
     ('skipintro',  'Skip Intro Videos',        ['Off', 'On']),
     ('cursor',     'Keep Mouse in Window',     ['Off', 'On']),
     ('morepads',   'All Controllers (Restart)', ['Xbox Only', 'Every Controller']),
     ('priority',   'High Priority (Less Stutter)', ['Off', 'On']),
+    ('updates',    'Update Notices',           ['Off', 'On']),
     ('follow',     'Co-op: Follow the Host',   ['Off', 'On']),
     ('name',       'Your Name',                None),
     ('netmode',    'Multiplayer: How Players Connect', ['Internet', 'P2P', 'Your Own Network Only']),
@@ -63,17 +67,36 @@ ROWS_GAMEPLAY = [
     ('gametype',   'Multiplayer: Host a', ['Story Co-op (up to 4)', 'Free Roam (up to 8)', 'Chaos Squad (up to 8)']),
     ('splitown',   "Split Screen: Players' Own Saves", ['Off', 'On']),
 ]
-# Video page (after Brightness). A row whose values are None asks the mod for its list when the menu opens
+ROWS_CONTROLLER = [  # Controller page, after the game's rows
+    ('gyro',       'Gyro Aiming',              ['Off', 'Always On', 'While Aiming (Left Trigger)']),
+    ('gyrosens',   'Gyro Sensitivity',         ['%d%%' % v for v in (50, 75, 100, 125, 150, 175, 200, 250, 300, 350, 400, 500, 600, 800)]),
+    ('gyrovert',   'Gyro Vertical Sensitivity', ['%d%%' % v for v in range(50, 151, 10)]),
+    ('gyrospace',  'Gyro: Turn With',          ['Player Space', 'World Space', 'Local Yaw', 'Local Roll', 'Local Yaw and Roll']),
+    ('gyroinvx',   'Gyro: Invert Left / Right', ['Off', 'On']),
+    ('gyroinvy',   'Gyro: Invert Up / Down',   ['Off', 'On']),
+    ('gyrocal',    'Gyro Calibration',         ['Automatic', 'Calibrate Now']),
+]
+# Video page. A row whose values are None asks the mod for its list when the menu opens
 # (SOR_LIST_<id>_<n>, one label at a time, "" after the last): the monitors, the resolutions of the monitor in use, and
 # (Gameplay) the player's name: the name, the default name, and CHANGE NAME (opens the name editor).
 ROWS_DISPLAY = [
+    ('resolution', 'Resolution',               None, {'replace': ('VIDEO_DISPLAY_RESOLUTION_INDEX', 'SETTINGS_DISPLAY_RESOLUTION')}),
+    ('aa',         'Anti-Aliasing',            ['Off', 'FXAA', 'SMAA', 'TAA'], {'replace': ('VIDEO_ANTI_ALIASING_INDEX', 'SETTINGS_ANTI_ALIASING')}),
+    ('taasharp',   'TAA Sharpness',            ['Off'] + [str(v) for v in range(10, 101, 10)], {'after': ('VIDEO_ANTI_ALIASING_INDEX', 'VIDEO_VSYNC_INDEX'), 'slider': True}),
     ('monitor',    'Monitor',                  None),
-    ('resolution', 'Resolution',               None),
     ('renderscale', 'Render Scale',            ['50%', '67%', '75%', '85%', '100%', '125%', '150%', '200%']),
     ('windowmode', 'Window Mode',              ['Use Display Mode', 'Borderless Fullscreen', 'Window']),
 ]
-ROWS = [('video',) + r for r in ROWS_VIDEO] + [('gameplay',) + r for r in ROWS_GAMEPLAY] + [('display',) + r for r in ROWS_DISPLAY]
-ROWS = [(g, k, t.upper(), [v.upper() for v in vals] if vals else None) for g, k, t, vals in ROWS]   # the game's own rows are in capitals
+_NO = set(os.environ.get('MENUPATCH_NO', '').split(','))     # testing: leave parts out (slider, controller, dpad, replace, after, optskip)
+def _row(g, r):
+    o = dict(r[3]) if len(r) > 3 else {}
+    if 'slider' in _NO: o.pop('slider', None)
+    if 'replace' in _NO or ('replace' in o and ('replace_' + r[0]) in _NO): o.pop('replace', None)
+    if 'after' in _NO: o.pop('after', None)
+    return (g, r[0], r[1].upper(), [v.upper() for v in r[2]] if r[2] else None, o)
+def _row_unused(g, r): return (g, r[0], r[1].upper(), [v.upper() for v in r[2]] if r[2] else None, r[3] if len(r) > 3 else {})
+ROWS = [_row('video', r) for r in ROWS_VIDEO] + [_row('gameplay', r) for r in ROWS_GAMEPLAY] + [_row('display', r) for r in ROWS_DISPLAY] + \
+       ([_row('controller', r) for r in ROWS_CONTROLLER] if 'controller' not in _NO else [])       # the game's own rows are in capitals
 ROW_ID0 = 100
 
 # ------------------------------------------------------------------ reading
@@ -182,8 +205,12 @@ def instrs(a, code):
     return out
 
 class Asm:
-    """A tiny assembler: ops by name, labels for branches."""
-    def __init__(s): s.parts = []; s.labels = {}; s.fix = []
+    """A tiny assembler: ops by name, labels for branches. jump_orig(x) jumps to offset x of the method's original code
+    (patch_body works out the distance once it knows where everything lands)."""
+    def __init__(s): s.parts = []; s.labels = {}; s.fix = []; s.orig = []
+    def jump_orig(s, target):
+        s.orig.append((len(s.bytes()) + 1, target)); s.parts.append(bytes([0x10, 0, 0, 0]))
+    def built(s): return (s.build(), list(s.orig))
     def op(s, name, *args):
         code = next(c for c, (n, _) in abcdump.O.items() if n == name)
         kinds = abcdump.O[code][1]; b = bytearray([code])
@@ -575,57 +602,103 @@ class Patch:
         ctor = s.P.inst[ci]['iinit']
         m_thr = s.method_of(ci, 'SetFramerateThrottle')
         m_opt = s.method_of(ci, 'SetOptionsInfo')
+        m_vol = s.method_of(ci, 'SetMusicVolume')
+        m_dpad = s.method_of(ci, 'DPad'); m_a = s.method_of(ci, 'ButtonA')
         H = {}
         for op_, nm in [('getproperty', 'videoAdvancedPropertyList'), ('getproperty', 'Widgets'),
                         ('getlex', 'OptionsArrowSelectionWidget'), ('getlex', 'ExternalInterface'),
                         ('callproperty', 'GetCurrentSelectionIndex'), ('callpropvoid', 'call'),
                         ('coerce', 'OptionsArrowSelectionWidget')]:
             H[nm if op_ != 'coerce' else 'coerce'] = s.harvest(m_thr, op_, nm)
+        H['SliderWidget'] = s.harvest(m_vol, 'getlex', 'SliderWidget'); H['coerceSlider'] = s.harvest(m_vol, 'coerce', 'SliderWidget')
+        H['GetProgress'] = s.harvest(m_vol, 'callproperty', 'GetProgress')
+        H['Math'] = s.harvest_any('getlex', 'Math'); H['round'] = s.harvest_any('callproperty', 'round')
         thr = instrs(a, s.code(m_thr))
         H['rt'] = next(ops[0] for at, c, ops, ln in thr if c == 0x66 and a.mn(ops[0]) == '[runtime]')
         for op_, nm in [('getproperty', 'optionsData'), ('getproperty', 'categoryData'),
                         ('getproperty', 'propertiesData'), ('getproperty', 'gameplayPropertyList'),
                         ('callpropvoid', 'AddProperty'), ('setproperty', 'valuesData')]:
-            try:
-                H[nm] = s.harvest([ctor, s.method_of(ci, 'AddProperty'), m_opt], op_, nm)
-            except SystemExit:
-                raise
+            H[nm] = s.harvest([ctor, s.method_of(ci, 'AddProperty'), m_opt], op_, nm)
         H['length'] = s.harvest(m_opt, 'getproperty', 'length')
         H['push'] = s.harvest_any('callpropvoid', 'push')
         H['videoPropertyList'] = s.harvest([s.method_of(ci, 'SetVsync'), ctor], 'getproperty', 'videoPropertyList')
+        H['catControllerPropertyList'] = s.harvest(s.method_of(ci, 'SetInvertY'), 'getproperty', 'catControllerPropertyList')
         H['valueIndex'] = s.harvest(m_opt, 'setproperty', 'valueIndex')
-        cur = s.harvest(s.method_of(ci, 'AddProperty'), 'getproperty', 'currentDataCategoryIndex')
-        H['currentDataCategoryIndex'] = cur
+        H['currentDataCategoryIndex'] = s.harvest(s.method_of(ci, 'AddProperty'), 'getproperty', 'currentDataCategoryIndex')
+        for nm in ('VIDEO_DISPLAY_RESOLUTION_INDEX', 'VIDEO_ANTI_ALIASING_INDEX', 'VIDEO_VSYNC_INDEX', 'VIDEO_ADVANCED_FRAMERATE_THROTTLE_INDEX'):
+            H[nm] = s.harvest(ctor, 'getproperty', nm)
+        for op_, nm in [('getproperty', '_categoryLists'), ('getproperty', '_categoryListsCurrentIndex'), ('getproperty', 'propertyList'),
+                        ('callproperty', 'GetSelectedData'), ('getproperty', 'widgetClass'), ('callpropvoid', 'ChangeSelectedWidget'),
+                        ('callpropvoid', 'RefreshButtonHints'), ('getproperty', 'INPUT_MODE_TABLETS')]:
+            H[nm] = s.harvest([m_dpad, m_a], op_, nm)
         s.H = H
         tb = s.P.bodies[m_thr]
         s.cb_scope = (tb['isd'], tb['msd'])
 
         groups = {'video': ('videoAdvancedPropertyList', 'sorBaseVideo'),
                   'gameplay': ('gameplayPropertyList', 'sorBaseGameplay'),
-                  'display': ('videoPropertyList', 'sorBaseDisplay')}
+                  'display': ('videoPropertyList', 'sorBaseDisplay'),
+                  'controller': ('catControllerPropertyList', 'sorBaseController')}
         s.ctor_locals = s.P.bodies[ctor]['locals']     # three new registers for the list loop
-        inserts = {}
-        for g in ('video', 'gameplay', 'display'):
-            rows = [(ROW_ID0 + i, r) for i, r in enumerate(ROWS) if r[0] == g]
-            inserts[g] = s.ctor_code(g, groups[g], rows)
-        # where: before AddCategory('Controls_') for Gameplay, before AddCategory('MainMenu_') for video
         code = s.code(ctor); ins = instrs(a, code)
+        def sids(tag): return [i for i, st in enumerate(a.strs) if st == tag]
+        def at_string(tag, start=0):
+            sid = sids(tag); return next(j for j in range(start, len(ins)) if ins[j][1] == 0x2c and ins[j][2][0] in sid)
         def before_category(tag):
-            sid = [i for i, st in enumerate(a.strs) if st == tag]
-            k = next(j for j, (at, c, ops, ln) in enumerate(ins) if c == 0x2c and ops[0] in sid)
+            k = at_string(tag)
             assert ins[k - 1][1] == 0xd0, 'expected getlocal0 before the category name'
             return ins[k - 1][0]
+        def call_after(k, name):
+            return next(j for j in range(k, len(ins)) if ins[j][1] == 0x4f and a.mn(ins[j][2][0]) == name)
         def after_row(tag):        # just after the AddProperty call of the row titled <tag>
-            sid = [i for i, st in enumerate(a.strs) if st == tag]
-            k = next(j for j, (at, c, ops, ln) in enumerate(ins) if c == 0x2c and ops[0] in sid)
-            k = next(j for j in range(k, len(ins)) if ins[j][1] == 0x4f and ops_name(ins[j]) == 'AddProperty')
-            return ins[k][0] + ins[k][3]
-        def ops_name(i): return a.mn(i[2][0])
-        # the Gameplay rows go before the Controller page starts; the video rows after Fog, the last Advanced Video row
-        points = sorted([(before_category('Controls_'), inserts['gameplay']),
-                         (after_row('SETTINGS_BRIGHTNESS'), inserts['display']),
-                         (after_row('SETTINGS_FOG'), inserts['video'])])
+            j = call_after(at_string(tag), 'AddProperty'); return ins[j][0] + ins[j][3]
+        def row_span(tag):
+            """The statement(s) adding the game's row titled <tag>: from just after the call before it (the previous row or
+            the category) to just after its last AddProperty (Display Resolution is added in an if/else, once per branch)."""
+            k = at_string(tag)
+            prev = max(j for j in range(k) if ins[j][1] == 0x4f)
+            last = call_after(k, 'AddProperty')
+            while True:
+                try: k2 = at_string(tag, last + 1)
+                except StopIteration: break
+                if k2 - last > 12: break
+                last = call_after(k2, 'AddProperty')
+            return ins[prev + 1][0], ins[last][0] + ins[last][3]
+        points = []
+        for g in ('video', 'gameplay', 'display', 'controller'):
+            rows = [(ROW_ID0 + i, r) for i, r in enumerate(ROWS) if r[0] == g]
+            if not rows: continue
+            pt = {'gameplay': before_category('Controls_'), 'controller': before_category('MouseKeyboard_'),
+                  'display': after_row('SETTINGS_BRIGHTNESS'), 'video': after_row('SETTINGS_FOG')}[g]
+            points.append((pt, s.ctor_code(g, groups[g], rows)))
+        # the game's rows that the mod's take the place of: no longer added
+        replaced = [r[4]['replace'] for r in ROWS if 'replace' in r[4]]
+        for var, tag in replaced:
+            p0, p1 = row_span(tag); A = Asm(); A.jump_orig(p1); points.append((p0,) + A.built())
+        # a row placed below one of the game's: the rows below it move down one (the index variable of the next one)
+        for r in ROWS:
+            if 'after' in r[4]:
+                var, nxt = r[4]['after']; A = Asm()
+                A.op('getlocal0'); A.op('getlocal0'); A.op('getproperty', H[var]); A.op('pushbyte', 2); A.op('add'); A.op('setproperty', H[nxt])
+                points.append((before_category('Video_'), A.build()))
+        points = merge_points(points)
         s.patch_body(ctor, points, extra_stack=max(len(r[3] or []) for r in ROWS) + 8, extra_locals=3)
+        # SetOptionsInfo: the game's data for the replaced rows is skipped (it would overwrite the mod's rows)
+        oc = s.code(m_opt); oi = instrs(a, oc)
+        sw = [x for x in oi if x[1] == 0x1b]; assert len(sw) == 1, 'SetOptionsInfo: expected one switch'
+        at, c, ops, ln = sw[0]; cases = sorted(set(at + o for o in [ops[0]] + ops[2:]))
+        opoints = []
+        for var, tag in replaced:
+            ref = next(x[0] for x in oi if x[1] == 0x66 and a.mn(x[2][0]) == var)
+            start = max(t for t in cases if t <= ref); nxt = min([t for t in cases if t > start] + [at])
+            brk = [x for x in oi if start <= x[0] < nxt and x[1] == 0x10 and x[0] + x[3] + x[2][0] >= nxt]   # the case's break
+            assert brk, 'SetOptionsInfo: no break for %s' % var
+            # (the case is reached by a backward branch from the switch: AVM2 wants a label there, so the skip goes after it)
+            lab = next((x for x in oi if x[0] == start and x[1] == 0x09), None)
+            if lab: start += lab[3]
+            A = Asm(); A.jump_orig(brk[-1][0] + brk[-1][3] + brk[-1][2][0]); opoints.append((start,) + A.built())
+        if opoints and 'optskip' not in _NO: s.patch_body(m_opt, merge_points(opoints), extra_stack=0)
+        if 'dpad' not in _NO: s.dpad(m_dpad)
         # CleanUp(), when the menu has closed: ExternalInterface.call('localize', 'SOR_CLOSED'). Changes that resize the
         # picture (resolution, render scale, window mode) are made then, not while the menu is open.
         mc = s.method_of(ci, 'CleanUp'); cins = instrs(a, s.code(mc))
@@ -633,6 +706,28 @@ class Patch:
         A = Asm(); A.op('getlex', H['ExternalInterface']); A.op('pushstring', s.string('localize'))
         A.op('pushstring', s.string('SOR_CLOSED')); A.op('callpropvoid', H['call'], 2)
         s.patch_body(mc, [(ps[0] + ps[3], A.build())], extra_stack=3)
+
+    # ---- D-pad left / right on a row changes its value straight away (the game wants A first, then left / right):
+    # in DPad(x, y), when the rows have the focus (INPUT_MODE_TABLETS):
+    #   if (x != 0 && y == 0) { var d = _categoryLists[i].propertyList.GetSelectedData();
+    #       if (d != null && d.widgetClass != null) { _categoryLists[i].ChangeSelectedWidget(x, 0); RefreshButtonHints(); return; } }
+    def dpad(s, m):
+        a = s.a; H = s.H; ins = instrs(a, s.code(m)); loc = s.P.bodies[m]['locals']
+        k = next(j for j in range(1, len(ins)) if ins[j][1] == 0x14 and ins[j - 1][1] == 0x66 and a.mn(ins[j - 1][2][0]) == 'INPUT_MODE_TABLETS')
+        pt = ins[k][0] + ins[k][3]
+        A = Asm()
+        A.op('getscopeobject', 1); A.op('getslot', 1); A.op('pushbyte', 0); A.op('ifeq', 'skip')
+        A.op('getscopeobject', 1); A.op('getslot', 2); A.op('pushbyte', 0); A.op('ifne', 'skip')
+        def lst():
+            A.op('getlocal0'); A.op('getproperty', H['_categoryLists']); A.op('getlocal0'); A.op('getproperty', H['_categoryListsCurrentIndex']); A.op('getproperty', H['rt'])
+        lst(); A.op('getproperty', H['propertyList']); A.op('callproperty', H['GetSelectedData'], 0); A.op('setlocal', loc)
+        A.op('getlocal', loc); A.op('pushnull'); A.op('ifeq', 'skip')
+        A.op('getlocal', loc); A.op('getproperty', H['widgetClass']); A.op('pushnull'); A.op('ifeq', 'skip')
+        lst(); A.op('getscopeobject', 1); A.op('getslot', 1); A.op('pushbyte', 0); A.op('callpropvoid', H['ChangeSelectedWidget'], 2)
+        A.op('getlocal0'); A.op('callpropvoid', H['RefreshButtonHints'], 0)
+        A.op('returnvoid')
+        A.label('skip')
+        s.patch_body(m, [(pt, A.build())], extra_stack=4, extra_locals=1)
 
     # ---- code for one group of rows, run in the constructor
     def ctor_code(s, g, grp, rows):
@@ -642,43 +737,51 @@ class Patch:
         A.op('getlocal0'); A.op('getproperty', H['optionsData'])
         s.row_list(A); A.op('getproperty', H['length'])
         A.op('setproperty', base)
-        for k, (rid, (_, key, title, values)) in enumerate(rows):
-            cb = s.callback(listvar, basevar, k, rid)
-            # AddProperty(title, base + k, this.SorRowN, OptionsArrowSelectionWidget)
+        k = 0
+        for rid, (_, key, title, values, opt) in rows:
+            # where the row goes: the replaced row's index, just below a row of the game's, or after the page's rows
+            if 'replace' in opt:   push = lambda A, v=opt['replace'][0]: (A.op('getlocal0'), A.op('getproperty', H[v]))
+            elif 'after' in opt:   push = lambda A, v=opt['after'][0]: (A.op('getlocal0'), A.op('getproperty', H[v]), A.op('pushbyte', 1), A.op('add'))
+            else:                  push = lambda A, kk=k: s.row_index(A, base, kk); k += 1
+            slider = opt.get('slider', False)
+            cb = s.callback(listvar, push, rid, slider)
+            # AddProperty(title, index, this.SorRowN, OptionsArrowSelectionWidget / SliderWidget)
             A.op('getlocal0'); A.op('pushstring', s.string(title))
-            s.row_index(A, base, k)
+            push(A)
             A.op('getlocal0'); A.op('getproperty', cb)
-            A.op('getlex', H['OptionsArrowSelectionWidget'])
+            A.op('getlex', H['SliderWidget'] if slider else H['OptionsArrowSelectionWidget'])
             A.op('callpropvoid', H['AddProperty'], 4)
-            # propertiesData[base + k].valuesData = [{label: ...}, ...]   (the widgets show .label)
-            s.row_list(A); s.row_index(A, base, k); A.op('getproperty', H['rt'])
-            if values is not None:
-                for label in values:
-                    A.op('pushstring', s.string('label')); A.op('pushstring', s.string(label)); A.op('newobject', 1)
-                A.op('newarray', len(values))
-            else:
-                # var a = []; for (var n = 0; n < 64; n++) { var t:String = call('localize', 'SOR_LIST_<id>_' + n); if (t == '') break; a.push({label: t}) }
-                Ra, Rn, Rs = s.ctor_locals, s.ctor_locals + 1, s.ctor_locals + 2
-                loop, done = 'loop%d' % rid, 'done%d' % rid
-                A.op('newarray', 0); A.op('setlocal', Ra)
-                A.op('pushbyte', 0); A.op('setlocal', Rn)
-                A.label(loop); A.op('label')
-                A.op('getlocal', Rn); A.op('pushbyte', 64); A.op('ifge', done)
-                A.op('getlex', H['ExternalInterface']); A.op('pushstring', s.string('localize'))
-                A.op('pushstring', s.string('SOR_LIST_%d_' % rid)); A.op('getlocal', Rn); A.op('add')
-                A.op('callproperty', H['call'], 2); A.op('coerce_s'); A.op('setlocal', Rs)
-                A.op('getlocal', Rs); A.op('pushstring', s.string('')); A.op('ifstricteq', done)
-                A.op('getlocal', Ra); A.op('pushstring', s.string('label')); A.op('getlocal', Rs); A.op('newobject', 1)
-                A.op('callpropvoid', H['push'], 1)
-                A.op('inclocal_i', Rn); A.op('jump', loop)
-                A.label(done); A.op('getlocal', Ra)
-            A.op('setproperty', H['valuesData'])
-            # propertiesData[base + k].valueIndex = int(ExternalInterface.call('localize', 'SOR_GET_<id>'))
-            s.row_list(A); s.row_index(A, base, k); A.op('getproperty', H['rt'])
+            if not slider:
+                # propertiesData[index].valuesData = [{label: ...}, ...]   (the widgets show .label)
+                s.row_list(A); push(A); A.op('getproperty', H['rt'])
+                if values is not None:
+                    for label in values:
+                        A.op('pushstring', s.string('label')); A.op('pushstring', s.string(label)); A.op('newobject', 1)
+                    A.op('newarray', len(values))
+                else:
+                    # var a = []; for (var n = 0; n < 64; n++) { var t:String = call('localize', 'SOR_LIST_<id>_' + n); if (t == '') break; a.push({label: t}) }
+                    Ra, Rn, Rs = s.ctor_locals, s.ctor_locals + 1, s.ctor_locals + 2
+                    loop, done = 'loop%d' % rid, 'done%d' % rid
+                    A.op('newarray', 0); A.op('setlocal', Ra)
+                    A.op('pushbyte', 0); A.op('setlocal', Rn)
+                    A.label(loop); A.op('label')
+                    A.op('getlocal', Rn); A.op('pushbyte', 64); A.op('ifge', done)
+                    A.op('getlex', H['ExternalInterface']); A.op('pushstring', s.string('localize'))
+                    A.op('pushstring', s.string('SOR_LIST_%d_' % rid)); A.op('getlocal', Rn); A.op('add')
+                    A.op('callproperty', H['call'], 2); A.op('coerce_s'); A.op('setlocal', Rs)
+                    A.op('getlocal', Rs); A.op('pushstring', s.string('')); A.op('ifstricteq', done)
+                    A.op('getlocal', Ra); A.op('pushstring', s.string('label')); A.op('getlocal', Rs); A.op('newobject', 1)
+                    A.op('callpropvoid', H['push'], 1)
+                    A.op('inclocal_i', Rn); A.op('jump', loop)
+                    A.label(done); A.op('getlocal', Ra)
+                A.op('setproperty', H['valuesData'])
+            # propertiesData[index].valueIndex = int(ExternalInterface.call('localize', 'SOR_GET_<id>'))   (a slider: / 10, its notch)
+            s.row_list(A); push(A); A.op('getproperty', H['rt'])
             A.op('getlex', H['ExternalInterface']); A.op('pushstring', s.string('localize'))
             A.op('pushstring', s.string('SOR_GET_%d' % rid))
             A.op('callproperty', H['call'], 2)
             A.op('convert_i')
+            if slider: A.op('convert_d'); A.op('pushbyte', 10); A.op('divide')
             A.op('setproperty', H['valueIndex'])
         return A.build()
 
@@ -694,18 +797,21 @@ class Patch:
         A.op('pushbyte', k); A.op('add')
 
     # ---- one change callback: a new method on OptionsMenu
-    def callback(s, listvar, basevar, k, rid):
-        H = s.H; A = Asm(); base = s.qname(basevar)
+    def callback(s, listvar, push, rid, slider=False):
+        H = s.H; A = Asm()
         A.op('getlocal0'); A.op('pushscope')
-        # var w = this.<list>.Widgets[base + k] as OptionsArrowSelectionWidget
+        # var w = this.<list>.Widgets[index] as OptionsArrowSelectionWidget (SliderWidget)
         A.op('getlocal0'); A.op('getproperty', H[listvar])
         A.op('getproperty', H['Widgets'])
-        s.row_index(A, base, k); A.op('getproperty', H['rt'])
-        A.op('getlex', H['OptionsArrowSelectionWidget']); A.op('astypelate')
-        A.op('coerce', H['coerce']); A.op('setlocal1')
+        push(A); A.op('getproperty', H['rt'])
+        A.op('getlex', H['SliderWidget'] if slider else H['OptionsArrowSelectionWidget']); A.op('astypelate')
+        A.op('coerce', H['coerceSlider'] if slider else H['coerce']); A.op('setlocal1')
         A.op('getlocal1'); A.op('pushnull'); A.op('ifstricteq', 'end')
-        # var v:int = w.GetCurrentSelectionIndex()
-        A.op('getlocal1'); A.op('callproperty', H['GetCurrentSelectionIndex'], 0); A.op('convert_i'); A.op('setlocal2')
+        if slider:      # var v:int = Math.round(w.GetProgress() * 10)
+            A.op('getlex', H['Math']); A.op('getlocal1'); A.op('callproperty', H['GetProgress'], 0); A.op('pushbyte', 10); A.op('multiply')
+            A.op('callproperty', H['round'], 1); A.op('convert_i'); A.op('setlocal2')
+        else:           # var v:int = w.GetCurrentSelectionIndex()
+            A.op('getlocal1'); A.op('callproperty', H['GetCurrentSelectionIndex'], 0); A.op('convert_i'); A.op('setlocal2')
         # ExternalInterface.call('localize', 'SOR_SET_<id>_' + v)
         A.op('getlex', H['ExternalInterface']); A.op('pushstring', s.string('localize'))
         A.op('pushstring', s.string('SOR_SET_%d_' % rid)); A.op('getlocal2'); A.op('add')
@@ -723,15 +829,18 @@ class Patch:
 
     # ---- insert code into a method body, fixing branches that cross the insertion
     def patch_body(s, m, points, extra_stack, extra_locals=0):
-        """Insert code at the given offsets. Only the inserted code and the branch
-        operands that change are written: the rest of the method stays as it is."""
+        """Insert code at the given offsets: (offset, code) or (offset, code, [(where in code, original target)]) for
+        code that jumps back into the method. Only the inserted code and the branch operands that change are written:
+        the rest of the method stays as it is."""
+        points = [(p[0], p[1], p[2] if len(p) > 2 else []) for p in points]
+        assert len(set(p for p, c, f in points)) == len(points), 'two insertions at one offset'
         b = s.P.bodies[m]; code = s.code(m); ins = instrs(s.a, code)
         if b['ex']:
             raise SystemExit('method has exception handlers')
         def moved(x):          # a branch to x: code inserted at x runs first
-            return x + sum(len(c) for p, c in points if p < x)
+            return x + sum(len(c) for p, c, f in points if p < x)
         def new_at(x):         # an instruction at x moves after code inserted at x
-            return x + sum(len(c) for p, c in points if p <= x)
+            return x + sum(len(c) for p, c, f in points if p <= x)
         co = b['code_off']
         for at, c, ops, ln in ins:
             if 0x0c <= c <= 0x1a:
@@ -745,9 +854,12 @@ class Patch:
                     if d != off: s.edits.append((co + pos, 3, s24b(d)))
                     pos += 3
                     if j == 0: pos += len(u30b(ops[1]))
-        for p, c in points:
-            s.edits.append((co + p, 0, c))
-        new_len = b['code_len'] + sum(len(c) for p, c in points)
+        for p, c, fix in points:
+            c = bytearray(c); start = moved(p)
+            for where, tgt in fix:
+                c[where:where + 3] = s24b(moved(tgt) - (start + where + 3))
+            s.edits.append((co + p, 0, bytes(c)))
+        new_len = b['code_len'] + sum(len(c) for p, c, f in points)
         s.edits.append((b['hdr'], b['code_off'] - b['hdr'],
                         u30b(b['max_stack'] + extra_stack) + u30b(b['locals'] + extra_locals) + u30b(b['isd'])
                         + u30b(b['msd']) + u30b(new_len)))
@@ -779,6 +891,16 @@ class Patch:
         F.sort(key=lambda e: e[0])
         s.file_edits = F
         return F
+
+def merge_points(points):
+    """Insertions at the same offset become one (in the order given), with their jump fixes moved along."""
+    out = {}
+    for p in points:
+        off, code, fix = p[0], p[1], (p[2] if len(p) > 2 else [])
+        if off in out:
+            c0, f0 = out[off]; out[off] = (c0 + code, f0 + [(w + len(c0), t) for w, t in fix])
+        else: out[off] = (code, list(fix))
+    return sorted((o, c, f) for o, (c, f) in out.items())
 
 def apply(data, edits):
     out = bytearray(); cur = 0
@@ -833,10 +955,10 @@ def main():
             open(os.environ['MENUPATCH_KEEP'] + '/%s_options.gfx' % name, 'wb').write(new)
     lines.append('static const MenuPatch k_menuPatches[] = {'); lines += patches; lines.append('};')
     lines.append('constexpr int kMenuRowId0 = %d;' % ROW_ID0)
-    for i, (g, key, title, values) in enumerate(ROWS):
+    for i, (g, key, title, values, opt) in enumerate(ROWS):
         if values: lines.append('static const char* const k_row%d[] = { %s };' % (i, ', '.join('"%s"' % v for v in values)))
     lines.append('static const MenuRow k_menuRows[] = {')
-    for i, (g, key, title, values) in enumerate(ROWS):
+    for i, (g, key, title, values, opt) in enumerate(ROWS):
         lines.append('    { "%s", "%s", "%s", %d, %s },' % (g, key, title, len(values) if values else 0, 'k_row%d' % i if values else 'nullptr'))
     lines.append('};')
     lines.append('constexpr int kMenuRows = %d;' % len(ROWS))

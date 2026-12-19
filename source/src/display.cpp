@@ -289,10 +289,13 @@ bool WindowedBufferSize(UINT reqW, UINT reqH, UINT* w, UINT* h) {
     *w = (UINT)Scaled(bw); *h = (UINT)Scaled(bh);
     return *w != reqW || *h != reqH;
 }
+int ResolutionList(int (*out)[2], int max);
 static void Hook_SetRes(void* d, bool full, int w, int h) {
     s_display = d; s_full = full; s_gameW = w; s_gameH = h;
     int nw = w, nh = h; UINT pw, ph;
-    if (!cfg.windowMode) { if (cfg.resWidth >= 640 && cfg.resHeight >= 360) { nw = cfg.resWidth; nh = cfg.resHeight; } }   // exclusive fullscreen: a real screen mode
+    if (!cfg.windowMode) {        // exclusive fullscreen: a real screen mode (Automatic: the screen's largest, its native one)
+        if (cfg.resWidth >= 640 && cfg.resHeight >= 360) { nw = cfg.resWidth; nh = cfg.resHeight; }
+        else { int m[48][2]; if (ResolutionList(m, 48) > 0) { nw = m[0][0]; nh = m[0][1]; } } }
     else if (WindowedBufferSize((UINT)w, (UINT)h, &pw, &ph)) { nw = (int)pw; nh = (int)ph; }   // in a window: the picture's size, so menus are laid out for it
     if (nw != w || nh != h) Log("Resolution: the game asked for %dx%d, the mod's choice is %dx%d", w, h, nw, nh);
     o_SetRes(d, full, nw, nh);

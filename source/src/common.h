@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "2.03"
+#define SOR_VERSION "2.04"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
@@ -31,13 +31,15 @@ struct Settings {
     int   fixSaveList = 1;       // only .save files in the game's save list (no "corrupted save" from steam_autocloud.vdf)
     int   fixDofGreen = 1;       // clean up depth of field's output (the green glow and green flicker)
     int   ultrawide = 1;         // wider than 16:9: keep the 16:9 vertical view and widen the sides (Hor+)
-    int   taaSharpen = 40;       // sharpening while the game's TAA (SMAA T2x) is on (0: the plain Sharpening setting)
+    int   taaSharpen = 40;       // TAA Sharpness: contrast-adaptive sharpening while TAA is on (0 off); nothing sharpens otherwise
+    int   antiAliasing = 3;      // 0 off, 1 FXAA (the mod's), 2 SMAA, 3 TAA (the game's SMAA T2x) - options.cpp
+    int   betterTaa = 1;         // TAA with the mod's resolve (history clipped, Catmull-Rom; d3d.cpp) instead of the game's
+    int   screenShake = 1;       // camera shake (explosions, landings, hits...): 0 none
     int   hudEdges = 1;          // wider than 16:9: the HUD's side elements at the screen's sides (not the middle 16:9)
     int   hudCracks = 1;         // the HUD's cracked-glass art (health bar, minimap, style meter corners)
     // Graphics (the game's own menu still has motion blur, depth of field, film grain, bloom, SSAO, AA, anisotropy)
     int   vignette = 1, lensDirt = 1, lensFlare = 1, colorGrading = 1, outlines = 1, filmGrain = 1;
     int   noMotionBlur = 0;      // engine launch option: motion blur off everywhere, cutscenes included
-    int   sharpen = 0;           // 0..100, contrast-adaptive sharpening on the final image
     // Quality of life
     int   skipIntro = 1, muteInBackground = 1, runInBackground = 0, highPriority = 1, screenshotKey = VK_F12;
     // Controls
@@ -47,6 +49,15 @@ struct Settings {
     int   lodDetail = 0;         // 0 the game's own .. 3 the most detail (textures at a distance)
     int   buttonPrompts = 0;     // 0 automatic (the controller in use), 1 Xbox, 2 PlayStation, 3 Nintendo
     int   deadzone = 0;          // extra stick deadzone in percent (0 = the game's own)
+    // Gyro aiming (gyro.cpp)
+    int   gyroMode = 0;          // 0 off, 1 always, 2 while aiming (left trigger held)
+    int   gyroSens = 200;        // real world sensitivity in hundredths: 100 turns the camera by the angle the controller turned
+    int   gyroVertical = 100;    // vertical sensitivity, percent of the horizontal
+    int   gyroSpace = 0;         // 0 player space, 1 world space, 2 local yaw, 3 local roll, 4 local yaw and roll
+    int   gyroInvertX = 0, gyroInvertY = 0;
+    int   gyroTighten = 0;       // degrees per second below which turns fade out (0 off)
+    int   gyroSmooth = 0;        // degrees per second below which turns are smoothed (0 off)
+    int   gyroZoomScale = 1;     // aiming in (a narrower view) lowers the sensitivity in proportion
     int   menuKey = VK_F10;
     // Multiplayer (Chaos Squad over the engine's LAN network layer)
     int   mpMode = 0;            // 0 off, 1 host, 2 join
@@ -65,6 +76,7 @@ struct Settings {
     // Advanced
     char  extraArgs[512] = "";   // extra engine launch options, every launch
     int   verbose = 0;
+    int   updateNotices = 1;     // ask when a newer release is on GitHub (update.cpp); 0 after "never show again"
 };
 extern Settings cfg;
 

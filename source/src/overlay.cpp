@@ -27,6 +27,9 @@ void OverlayToggle() { InterlockedExchange(&s_toggle, 1); }
 void OverlayShowPage(int p) { s_page = p; if (!OverlayOpen()) OverlayToggle(); }
 
 // ------------------------------------------------------------ input from the window thread
+#include <windowsx.h>
+static unsigned s_frameW = 0, s_frameH = 0;      // the picture the overlay drew on last
+void OverlaySize(unsigned* w, unsigned* h) { *w = s_frameW; *h = s_frameH; }
 struct Ev { UINT m; WPARAM w; LPARAM l; };
 static Ev s_q[256]; static volatile LONG s_qn = 0; static SRWLOCK s_qLock = SRWLOCK_INIT;
 static void Push(UINT m, WPARAM w, LPARAM l) { AcquireSRWLockExclusive(&s_qLock); if (s_qn < 256) s_q[s_qn++] = { m, w, l }; ReleaseSRWLockExclusive(&s_qLock); }
@@ -43,6 +46,16 @@ LRESULT OverlayWndProc(HWND h, UINT m, WPARAM w, LPARAM l, bool* eaten) {
     extern bool StoryPickOpen(); extern void StoryPickKey(UINT);
     if (StoryPickOpen() && !OverlayOpen()) {          // the story mission picker: arrows, SPACE ticks, ENTER starts, ESC cancels
         if (down && !(l & 0x40000000)) StoryPickKey((UINT)w);
+        if (down || up || m == WM_CHAR || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST && m != WM_LBUTTONUP && m != WM_RBUTTONUP)) { *eaten = !up; return 0; }
+        return 0;
+    }
+    extern bool UpdatePromptOpen(); extern void UpdatePromptKey(UINT); extern void UpdatePromptMouse(float, float, bool);
+    if (UpdatePromptOpen() && !OverlayOpen()) {      // the update question: arrows, ENTER, ESC, or the mouse
+        if (down && !(l & 0x40000000)) UpdatePromptKey((UINT)w);
+        if (m == WM_LBUTTONDOWN) { RECT cr; GetClientRect(h, &cr); extern void OverlaySize(unsigned*, unsigned*); unsigned bw = 0, bh = 0; OverlaySize(&bw, &bh);
+            float sx = cr.right > 0 && bw ? bw / (float)cr.right : 1, sy = cr.bottom > 0 && bh ? bh / (float)cr.bottom : 1;
+            UpdatePromptMouse(GET_X_LPARAM(l) * sx, GET_Y_LPARAM(l) * sy, true); }
+        if (m == WM_SETCURSOR && LOWORD(l) == HTCLIENT) { SetCursor(nullptr); *eaten = true; return TRUE; }
         if (down || up || m == WM_CHAR || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST && m != WM_LBUTTONUP && m != WM_RBUTTONUP)) { *eaten = !up; return 0; }
         return 0;
     }
@@ -215,23 +228,26 @@ static void PageGraphics() {
     auto found = [&](int i) { return i < n && st[i].shaders > 0; };
     auto status = [&](int i) { if (!D3DReady()) return; if (found(i)) ImGui::TextColored(kGood, "   found in this game"); else ImGui::TextColored(kDim, "   not seen yet (it appears once the game draws it)"); };
     Section("Post-processing");
-    Note("Motion blur, depth of field, film grain, bloom, SSAO, anti-aliasing and texture filtering are in the game's own Options > Video > Advanced. These are the ones it never offered:");
+    Note("Motion blur, depth of field, film grain, bloom and SSAO are in the game's own Options > Video > Advanced. These are the ones it never offered:");
     if (Toggle("Vignette", &cfg.vignette, "The darkened corners of the screen.")) D3DSettingsChanged(); status(0);
     if (Toggle("Color grading", &cfg.colorGrading, "The game's color filter per area and time of day. Off shows the scene's plain colors.")) D3DSettingsChanged(); status(0);
     if (Toggle("Lens dirt", &cfg.lensDirt, "The smudges that light up on the 'lens' around bright lights.")) D3DSettingsChanged(); status(1);
     if (Toggle("Lens flare", &cfg.lensFlare, "Streaks and ghosts from the sun and bright lights.")) D3DSettingsChanged(); status(2);
     if (Toggle("Enemy outlines", &cfg.outlines, "The colored outline drawn around enemies and objectives.")) D3DSettingsChanged(); status(3);
-    SliderI("Sharpening", &cfg.sharpen, 0, 100, cfg.sharpen ? "%d" : "Off", "Contrast-adaptive sharpening on the final image: brings back detail the game's anti-aliasing softens. 30 to 50 suits most screens.");
-    Section("TAA (temporal anti-aliasing)");
-    Note("The game's own TAA is Options > Video > Advanced > Anti-Aliasing > TAA (SMAA T2X): the smoothest edges, with no shimmer on wires and railings, "
-         "but a softer picture. TAA Sharpness is the sharpening used while TAA is on (Sharpening above is used with the other choices).");
-    SliderI("TAA sharpness", &cfg.taaSharpen, 0, 100, cfg.taaSharpen ? "%d" : "Same as Sharpening", "40 to 60 brings back most of the detail TAA softens.");
-    { extern bool TaaActive(); if (D3DReady()) { if (TaaActive()) ImGui::TextColored(kGood, "   TAA is on now"); else ImGui::TextColored(kDim, "   TAA is off now (choose TAA (SMAA T2X) in the game's Anti-Aliasing option)"); } }
+    Section("Anti-aliasing");
+    static const char* aas[] = { "Off", "FXAA", "SMAA", "TAA" };
+    if (Choice("Anti-aliasing", &cfg.antiAliasing, aas, 4, "TAA (the default) is the game's temporal anti-aliasing with the mod's resolve: the smoothest edges, no shimmer on wires, railings and leaves. "
+                "SMAA: sharp, some shimmer in motion. FXAA: the mod's own, at its highest quality, the lightest on the GPU. This replaces the game's own Anti-Aliasing option.")) D3DSettingsChanged();
+    if (cfg.antiAliasing == 3) {
+        Toggle("Improved TAA", &cfg.betterTaa, "The mod's TAA resolve: keeps the anti-aliasing while you move and checks the last frame against this one (no ghost trails). Off: the game's own resolve.");
+        SliderI("TAA sharpness", &cfg.taaSharpen, 0, 100, cfg.taaSharpen ? "%d" : "Off", "Brings back the detail TAA softens. 30 to 60 suits most screens.");
+        { extern bool TaaActive(); if (D3DReady()) { if (TaaActive()) ImGui::TextColored(kGood, "   TAA is on now"); else ImGui::TextColored(kDim, "   TAA starts when the game draws the world"); } }
+    }
     Toggle("Motion blur off everywhere", &cfg.noMotionBlur, "The game's own Motion Blur option leaves it on in some scenes; this is the engine's launch option that turns it off for everything.", true);
     Section("Presets");
-    if (ImGui::Button("Clean image")) { cfg.vignette = cfg.lensDirt = cfg.lensFlare = 0; cfg.colorGrading = 1; cfg.sharpen = 35; cfg.taaSharpen = 50; s_dirty = true; D3DSettingsChanged(); }
-    ImGui::SameLine(); if (ImGui::Button("Original look")) { cfg.vignette = cfg.lensDirt = cfg.lensFlare = cfg.colorGrading = cfg.outlines = 1; cfg.sharpen = 0; s_dirty = true; D3DSettingsChanged(); }
-    Note("Clean image: no vignette, lens dirt or lens flare, light sharpening. Pair it with Film Grain off in the game's own menu.");
+    if (ImGui::Button("Clean image")) { cfg.vignette = cfg.lensDirt = cfg.lensFlare = 0; cfg.colorGrading = 1; cfg.taaSharpen = 50; s_dirty = true; D3DSettingsChanged(); }
+    ImGui::SameLine(); if (ImGui::Button("Original look")) { cfg.vignette = cfg.lensDirt = cfg.lensFlare = cfg.colorGrading = cfg.outlines = 1; cfg.taaSharpen = 0; s_dirty = true; D3DSettingsChanged(); }
+    Note("Clean image: no vignette, lens dirt or lens flare, TAA sharpness 50. Pair it with Film Grain off in the game's own menu.");
 }
 static void PageControls() {
     Section("Controllers");
@@ -243,6 +259,23 @@ static void PageControls() {
     Section("Keyboard, mouse and controller together");
     static const char* modes[] = { "Both at once", "Last used wins", "Controller only", "Keyboard + mouse only" };
     Choice("Input", &cfg.inputMode, modes, 4, "Last used wins fixes the weapon wheel, camera and button prompts fighting when both are connected: whichever you touch last is in charge, and small mouse bumps don't count. Controller only takes over once you press something on a connected controller; with no controller, the keyboard and mouse keep working.");
+    Section("Gyro aiming");
+    { extern bool GyroPresent(); extern const char* GyroControllerName(); extern void GyroCalibrate();
+      if (GyroPresent()) ImGui::TextColored(kTeal, "   Gyro: %s", GyroControllerName()); else ImGui::TextColored(kDim, "   No controller with a gyro seen yet (DualSense, DualShock 4, Switch Pro, Joy-Cons, Steam Deck...)");
+      static const char* gm[] = { "Off", "Always on", "While aiming (left trigger)" };
+      Choice("Gyro aiming", &cfg.gyroMode, gm, 3, "Turn the controller to aim, as precise as a mouse. The sticks still work as usual.");
+      if (cfg.gyroMode) {
+        SliderI("Sensitivity", &cfg.gyroSens, 25, 800, "%d%%", "100% turns the camera as far as the controller turned. 200% to 300% suits most people.");
+        SliderI("Vertical sensitivity", &cfg.gyroVertical, 25, 200, "%d%% of horizontal", nullptr);
+        static const char* sp[] = { "Player space", "World space", "Local yaw", "Local roll", "Local yaw + roll" };
+        Choice("Turn with", &cfg.gyroSpace, sp, 5, "Player space (recommended) works however you hold the controller: turn it or tilt it sideways. Local yaw is turning only, local roll is tilting only.");
+        Toggle("Invert left / right", &cfg.gyroInvertX, nullptr); Toggle("Invert up / down", &cfg.gyroInvertY, nullptr);
+        SliderI("Tightening", &cfg.gyroTighten, 0, 30, cfg.gyroTighten ? "%d deg/s" : "Off", "Very small, slow movements fade out: hides hand tremble. 5 or lower.");
+        SliderI("Smoothing", &cfg.gyroSmooth, 0, 30, cfg.gyroSmooth ? "%d deg/s" : "Off", "Smooths slow movements only; fast turns stay sharp.");
+        Toggle("Lower sensitivity when zoomed in", &cfg.gyroZoomScale, "Aiming down a narrower view turns in proportion, so targets stay as easy to follow.");
+        if (ImGui::Button("Calibrate the gyro")) GyroCalibrate();
+        Note("Calibration is automatic while the controller rests; use the button if the camera drifts.");
+      } }
     Section("Keys");
     ImGui::Text("Mod menu: F10, or Back + Start on a controller");
     ImGui::Text("Screenshot: F12  (saved as PNG in the game's Screenshots folder)");
@@ -252,6 +285,10 @@ static void PageGeneral() {
     Section("Start-up");
     Toggle("Skip intro videos", &cfg.skipIntro, "Straight to the title screen. Story cutscenes are not affected.", true);
     Toggle("Full speed", &cfg.highPriority, "Above-normal priority, and Windows 11 is told never to put the game on power-saving cores. Helps with the stutter some people get while moving through the city.", true);
+    Section("Gameplay");
+    Toggle("Screen shake", &cfg.screenShake, "The camera shaking from explosions, landings, hits and heavy weapons. Off keeps the camera steady.");
+    Section("Updates");
+    Toggle("Tell me about new versions", &cfg.updateNotices, "At start, the mod checks GitHub for a newer Sunset Overdrive Reborn and asks whether to update.");
     Section("Background");
     Toggle("Mute when in the background", &cfg.muteInBackground, "Silence when you switch to another window; sound comes back when you return.");
     Toggle("Keep running in the background", &cfg.runInBackground, "The game does not pause when you switch to another window. Useful when hosting for friends.");
@@ -641,8 +678,49 @@ static void StoryPicker(float w, float h) {
     text(s_head, 30 * u, cx, h * .86f, kO, "D-pad or arrows: move     A or SPACE: tick     START or ENTER: start     B or ESC: cancel", .5f);
 }
 
+// A newer release on GitHub (update.cpp): YES / NO / NEVER SHOW AGAIN, then the download's progress.
+struct UpdateView { const char* title; char line[96]; const char* note; const char* btn[3]; int nbtn, sel, progress; };
+void UpdatePromptView(UpdateView*); void UpdatePromptButtons(const float (*)[4], int); void UpdatePromptMouse(float, float, bool);
+static void UpdateBox(float w, float h) {
+    UpdateView v; UpdatePromptView(&v);
+    ImDrawList* dl = ImGui::GetForegroundDrawList(); float u = h / 1080.f; if (u < .5f) u = .5f;
+    const ImU32 kT = IM_COL32(245, 242, 250, 255), kD = IM_COL32(170, 160, 190, 255), kP = IM_COL32(255, 46, 135, 255), kO = IM_COL32(255, 176, 0, 255);
+    auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) {
+        ImVec2 sz = f->CalcTextSizeA(size, FLT_MAX, 0, t); dl->AddText(f, size, ImVec2(x - sz.x * align, y), c, t); };
+    float cx = w * .5f, bw = 1000 * u, bh = 420 * u, x0 = cx - bw / 2, y0 = h * .5f - bh / 2;
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(0, 0, 0, 150));
+    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), IM_COL32(14, 8, 24, 245), 10 * u);
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), kP, 10 * u, 0, 3 * u);
+    text(s_head, 36 * u, cx, y0 + 34 * u, kT, v.title, .5f);
+    text(s_big, 72 * u, cx, y0 + 88 * u, kO, v.line, .5f);
+    if (v.note) { ImVec2 sz = s_body->CalcTextSizeA(26 * u, FLT_MAX, bw - 80 * u, v.note); dl->AddText(s_body, 26 * u, ImVec2(cx - sz.x / 2, y0 + 200 * u), kD, v.note, nullptr, bw - 80 * u); }
+    if (v.progress >= 0) {
+        float px0 = x0 + 80 * u, px1 = x0 + bw - 80 * u, py = y0 + 290 * u;
+        dl->AddRectFilled(ImVec2(px0, py), ImVec2(px1, py + 26 * u), IM_COL32(60, 40, 80, 255), 6 * u);
+        dl->AddRectFilled(ImVec2(px0, py), ImVec2(px0 + (px1 - px0) * v.progress / 100.f, py + 26 * u), kP, 6 * u);
+        char pc[16]; snprintf(pc, sizeof pc, "%d%%", v.progress); text(s_head, 26 * u, cx, py + 36 * u, kT, pc, .5f);
+    }
+    float r[3][4] = {}; float gap = 30 * u, by = y0 + bh - 100 * u, tot = 0, bwid[3];
+    for (int i = 0; i < v.nbtn; i++) { bwid[i] = s_head->CalcTextSizeA(30 * u, FLT_MAX, 0, v.btn[i]).x + 70 * u; tot += bwid[i] + (i ? gap : 0); }
+    float bx = cx - tot / 2;
+    for (int i = 0; i < v.nbtn; i++) {
+        bool sel = i == v.sel; r[i][0] = bx; r[i][1] = by; r[i][2] = bx + bwid[i]; r[i][3] = by + 64 * u;
+        dl->AddRectFilled(ImVec2(r[i][0], r[i][1]), ImVec2(r[i][2], r[i][3]), sel ? kP : IM_COL32(50, 34, 70, 255), 8 * u);
+        text(s_head, 30 * u, (r[i][0] + r[i][2]) / 2, by + 15 * u, kT, v.btn[i], .5f);
+        bx += bwid[i] + gap;
+    }
+    UpdatePromptButtons(r, v.nbtn);
+    if (v.nbtn) text(s_body, 22 * u, cx, y0 + bh + 18 * u, kD, v.nbtn > 1 ? "D-pad / arrows: choose     A / Enter: OK     B / Esc: not now" : "A / Enter: OK", .5f);
+    // the mouse: hover picks, a click chooses (the game may hide its own pointer: ImGui draws one)
+    POINT pt; HWND gw = GameWindow(); if (gw && GetCursorPos(&pt) && ScreenToClient(gw, &pt)) {
+        RECT cr; GetClientRect(gw, &cr); float mx = cr.right > 0 ? pt.x * w / (float)cr.right : (float)pt.x, my = cr.bottom > 0 ? pt.y * h / (float)cr.bottom : (float)pt.y;
+        static POINT lastPt = { -1, -1 }; if (pt.x != lastPt.x || pt.y != lastPt.y) { lastPt = pt; UpdatePromptMouse(mx, my, false); }
+        ImGui::GetIO().AddMousePosEvent(mx, my); }
+}
+
 void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     if (!s_init) return;
+    s_frameW = w; s_frameH = h;
     if (InterlockedExchange(&s_toggle, 0)) InterlockedExchange(&s_open, !s_open);
     bool open = s_open != 0;
     if (open != s_wasOpen) { s_wasOpen = open;
@@ -659,17 +737,19 @@ void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     extern bool SplitJoinOpen(); bool join = SplitJoinOpen() && !open;
     extern bool StoryPickOpen(); bool pick = StoryPickOpen() && !open && !join;
     extern bool SplitReadyBoard(int*, int*, int*); int rt, rm, rme; bool board = SplitReadyBoard(&rt, &rm, &rme);
-    if (!open && !cfg.showFps && !toast && !join && !board && !pick) return;
+    extern bool UpdatePromptOpen(); bool upd = UpdatePromptOpen() && !open && !join && !pick;
+    if (!open && !cfg.showFps && !toast && !join && !board && !pick && !upd) return;
     ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)w, (float)h);
     static LARGE_INTEGER f, last; if (!f.QuadPart) QueryPerformanceFrequency(&f); LARGE_INTEGER now; QueryPerformanceCounter(&now);
     io.DeltaTime = last.QuadPart ? (float)((now.QuadPart - last.QuadPart) / (double)f.QuadPart) : 1 / 60.f; if (io.DeltaTime <= 0 || io.DeltaTime > 1) io.DeltaTime = 1 / 60.f; last = now;
     s_scale = h / 1080.0f; if (s_scale < 0.75f) s_scale = 0.75f; io.FontGlobalScale = s_scale * 0.62f;
     if (open) FeedInput(w, h); else { io.AddMousePosEvent(-FLT_MAX, -FLT_MAX); }
-    io.MouseDrawCursor = open;
+    io.MouseDrawCursor = open || upd;
     ImGui_ImplDX11_NewFrame(); ImGui::NewFrame();
     if (open) Menu(w, h);
     if (join) JoinScreen((float)w, (float)h);
     if (pick) StoryPicker((float)w, (float)h);
+    if (upd) UpdateBox((float)w, (float)h);
     if (board && !open) ReadyBoard(w, h);
     s_menuShown = open;
     if (cfg.showFps) FpsCounter(w);
