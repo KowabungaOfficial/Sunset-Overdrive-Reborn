@@ -44,7 +44,7 @@ static select_t o_select; static listen_t o_listen; static closesocket_t o_close
 
 // ------------------------------------------------------------ state (the link thread and the game's threads share it)
 static CRITICAL_SECTION s_cs;
-struct Member { uint32_t v; char name[40]; char base[40] = {}; /* host: the name as the player chose it; name: as shown (numbered when two match) */ std::vector<uint16_t> listen; int conn; /* host: index in s_conns, -1 = this PC */ uint64_t steam = 0; float pos[3] = {}; ULONGLONG posAt = 0; };
+struct Member { uint32_t v; char name[40]; char base[40] = {}; /* host: the name as the player chose it; name: as shown (numbered when two match) */ std::vector<uint16_t> listen; int conn; /* host: index in s_conns, -1 = this PC */ uint64_t steam = 0; float pos[3] = {}; ULONGLONG posAt = 0; float yaw = 0; bool hasYaw = false; };
 struct Conn { SOCKET s = INVALID_SOCKET; std::string in, out; uint32_t v = 0; bool hello = false; ULONGLONG lastIn = 0, lastPing = 0, kickAt = 0; };
 struct Stream { SOCKET s; uint32_t peer; bool opener; bool connecting; std::string out; };
 struct Packet { uint32_t v; uint16_t port; std::string data; };
@@ -222,7 +222,7 @@ static void Handle(int ci, int type, const char* p, size_t n) {
     case tPos: {                                      // a player's hero is here (for the names over heroes)
         if (n < 16) return; uint32_t v = Get32(p);
         if (s_role == 1 && v != c.v) return;
-        if (Member* m = FindMember(v)) { memcpy(m->pos, p + 4, 12); m->posAt = GetTickCount64(); }
+        if (Member* m = FindMember(v)) { memcpy(m->pos, p + 4, 12); m->posAt = GetTickCount64(); if (n >= 20) { memcpy(&m->yaw, p + 16, 4); m->hasYaw = true; } }
         if (s_role == 1) Broadcast(Frame(tPos, std::string(p, n)), ci);
         break; }
     case tShare: {                                    // something one player did that every player gets (1: a collectable)
@@ -402,11 +402,11 @@ bool LinkHostInWorld() { return s_hostInWorld != 0; }
 // The kind of game: the host's own setting, or what the host told this player (0 story co-op, 1 free roam, 2 Chaos Squad).
 int LinkHostGameType() { return s_role == 1 ? cfg.gameType : (int)s_hostType; }
 // This PC's hero's position, every half second while playing (OnlineTick).
-void LinkSendPos(const float* xyz) {
+void LinkSendPos(const float* xyz, float yaw) {
     if (!s_role) return;
     EnterCriticalSection(&s_cs);
-    std::string b; Put32(b, s_me); b.append((const char*)xyz, 12);
-    if (Member* m = FindMember(s_me)) { memcpy(m->pos, xyz, 12); m->posAt = GetTickCount64(); }
+    std::string b; Put32(b, s_me); b.append((const char*)xyz, 12); b.append((const char*)&yaw, 4);      // (2.05: the heading too; older versions read the first 12)
+    if (Member* m = FindMember(s_me)) { memcpy(m->pos, xyz, 12); m->posAt = GetTickCount64(); m->yaw = yaw; m->hasYaw = true; }
     if (s_role == 1) Broadcast(Frame(tPos, b), -1); else Queue(0, Frame(tPos, b));
     LeaveCriticalSection(&s_cs);
 }
@@ -447,6 +447,24 @@ void LinkLogMembers() {
 }
 #endif
 // The name of the other player whose hero is nearest this place (within maxDist metres, told in the last 3 seconds).
+// The pause menu's map (SOR_MAP_ALLIES): every other player's name, position and heading (where their game told it in
+// the last 10 seconds), records split by \x1e, fields by \x1f. self: this PC's player too (developer tests).
+int LinkMapPlayers(char* out, int cap, bool self) {
+    int k = 0, n = 0; ULONGLONG now = GetTickCount64(); out[0] = 0;
+    EnterCriticalSection(&s_cs);
+    for (auto& m : s_members) {
+        if ((m.v == s_me && !self) || !m.posAt || now - m.posAt > 10000) continue;
+        int w = snprintf(out + k, cap - k, "%s%s\x1f%.1f\x1f%.1f\x1f%.1f\x1f%.1f", n ? "\x1e" : "", m.name, m.pos[0], m.pos[1], m.pos[2], m.hasYaw ? m.yaw : 0.f);
+        if (w < 0 || k + w >= cap) break; k += w; n++;
+    }
+    LeaveCriticalSection(&s_cs); return n;
+}
+// Where the named player's hero is, as their game last told (in the last 10 seconds).
+bool LinkPosOf(const char* name, float* xyz) {
+    bool ok = false; ULONGLONG now = GetTickCount64(); EnterCriticalSection(&s_cs);
+    for (auto& m : s_members) if (m.v != s_me && m.posAt && now - m.posAt < 10000 && !strncmp(m.name, name, 40)) { memcpy(xyz, m.pos, 12); ok = true; break; }
+    LeaveCriticalSection(&s_cs); return ok;
+}
 const char* LinkNameNear(const float* xyz, float maxDist) {
     static char out[40]; const char* r = nullptr; float best = maxDist * maxDist; ULONGLONG now = GetTickCount64();
     EnterCriticalSection(&s_cs);

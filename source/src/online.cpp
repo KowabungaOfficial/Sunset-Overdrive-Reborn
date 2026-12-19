@@ -186,7 +186,7 @@ void OnlineTick() {
     bool linkHost = LinkRole() == 1; int players = linkHost ? LinkPlayers() : 0;
     extern void LinkSetInWorld(bool); if (linkHost) LinkSetInWorld(InWorld());
     {   static ULONGLONG nextPos = 0; ULONGLONG now = GetTickCount64();       // where this PC's hero is, for the names over heroes
-        if (LinkRole() && InWorld() && now >= nextPos) { nextPos = now + 250; float p[3]; extern bool CoopMyHeroPos(float*); extern void LinkSendPos(const float*); if (CoopMyHeroPos(p)) LinkSendPos(p); } }
+        if (LinkRole() && InWorld() && now >= nextPos) { nextPos = now + 250; float p[3], yaw = 0; extern bool CoopMyHeroPos(float*); extern bool CoopMyHeroYaw(float*); extern void LinkSendPos(const float*, float); if (CoopMyHeroPos(p)) { CoopMyHeroYaw(&yaw); LinkSendPos(p, yaw); } } }
     extern void SplitTick(bool); SplitTick(online && st >= 1);
     extern void WorldListTick(bool, int, bool, int, const char*); WorldListTick(linkHost, players, InWorld(), linkHost ? LinkPort() : 0, cfg.mpPublic ? "" : s_code);
     if (linkHost && cfg.netMode <= 1) {          // keep the world list entry up to date
@@ -292,6 +292,12 @@ static void LeaveJob(void*) {
     ((void (*)())At<void*>(kTeardown))();
     bool ok = ((bool (*)())At<void*>(kHostLocal))();
     Log("Multiplayer: left the game (offline session %s)", ok ? "back" : "not restored");
+}
+// After the game left a session its own way (the pause menu's EXIT TO MAIN MENU): the mod's side of it goes too.
+void OnlineDisconnect() {
+    if (!s_ok) return;
+    s_hosting = false;
+    if (LinkRole() || *s_code) { LinkStop(); P2pUnhost(); P2pCloseTunnels(); *s_code = 0; *s_how = 0; Status("Left the game"); Log("Multiplayer: left the game (the game's own exit)"); }
 }
 void OnlineLeave() {
     if (!s_ok) return;

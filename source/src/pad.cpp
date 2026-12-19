@@ -211,6 +211,7 @@ static void VirtualJoystickJob() {
 extern int g_padOnly; extern char g_padKey[200];
 bool SplitJoinOpen(); void SplitJoinPad(const char* key, const char* name, int kind, WORD pressed);
 bool StoryPickOpen(); void StoryPickPad(WORD pressed); bool UpdatePromptOpen(); void UpdatePromptPad(WORD pressed); bool OverlayOpen();
+bool MpOpen(); void MpPad(WORD pressed);
 static int OnlySlot() {
     if (*g_padKey) { for (int i = 0; i < kMax; i++) if (s_slot[i].js && !strcmp(s_slot[i].key, g_padKey)) return i; return -3; }   // this player's controller
     if (g_padOnly == -1) return -1; if (g_padOnly < 0) return -3;
@@ -262,12 +263,15 @@ static DWORD WINAPI PadThread(void*) {
         DWORD now = GetTickCount(); XPad all; memset(&all, 0, sizeof all); bool any = false;
         int only = OnlySlot();
         bool joining = SplitJoinOpen(), picking = !joining && StoryPickOpen(), updating = !joining && !picking && UpdatePromptOpen() && !OverlayOpen();
+        bool mp = !joining && !picking && !updating && MpOpen() && !OverlayOpen();
         for (int i = 0; i < kMax; i++) {
             Slot& s = s_slot[i]; if (!s.js) continue;
             if (picking) { XPad p; Read(s, p); WORD pressed = p.b & ~s.pad.b; s.pad = p;      // the story mission picker: every controller, to it only
                 if (pressed && (!s.steamVirtual || !RealPadPresent())) StoryPickPad(pressed); any = true; continue; }
             if (updating) { XPad p; Read(s, p); WORD pressed = p.b & ~s.pad.b; s.pad = p;     // the update question: every controller, to it only
                 if (pressed && (!s.steamVirtual || !RealPadPresent())) UpdatePromptPad(pressed); any = true; continue; }
+            if (mp) { XPad p; Read(s, p); WORD pressed = p.b & ~s.pad.b; s.pad = p;               // the Multiplayer screen: every controller, to it only
+                if (pressed && (!s.steamVirtual || !RealPadPresent())) { InputSawPad(); MpPad(pressed); } any = true; continue; }
             if (joining) { XPad p; Read(s, p); WORD pressed = p.b & ~s.pad.b; s.pad = p;          // split screen's join screen: every controller, to it only
                 if (pressed && (!s.steamVirtual || !RealPadPresent())) SplitJoinPad(s.key, s.name, s.kind, pressed); any = true; continue; }   // still connected, nothing pressed
             if (only != -1 && i != only) continue;
@@ -356,8 +360,15 @@ static DWORD WINAPI GameGetState(DWORD i, XState* s) {
     } else { e = ERROR_DEVICE_NOT_CONNECTED; if (i == 0 && s) { EnterCriticalSection(&s_cs); if (s_any) { s->packet = s_mergedPacket; s->pad = s_merged; e = ERROR_SUCCESS; } LeaveCriticalSection(&s_cs); } }
     if (VirtualPad(i, s, e)) e = ERROR_SUCCESS;
     if (e != ERROR_SUCCESS || !s) return e;
-    bool prompt = UpdatePromptOpen() && !OverlayOpen();      // the update question takes the game's own controller reads too (Xbox pads without SDL)
-    if (prompt && i == 0) { static WORD prevB = 0; WORD pressed = s->pad.b & ~prevB; prevB = s->pad.b; if (pressed) UpdatePromptPad(pressed); }
+    bool upd = UpdatePromptOpen() && !OverlayOpen(), mps = !upd && MpOpen() && !OverlayOpen();
+    bool prompt = upd || mps;      // the update question and the Multiplayer screen take the game's own controller reads too (Xbox pads without SDL)
+    static WORD prevB = 0; static bool wasPrompt = false;
+    if (prompt && i == 0) { if (!wasPrompt) prevB = s->pad.b;          // a button held when it opened (A on MULTIPLAYER) is not a press
+        WORD pressed = s->pad.b & ~prevB; prevB = s->pad.b; if (pressed) { if (upd) UpdatePromptPad(pressed); else MpPad(pressed); } }
+    // a button that closed the update question or the Multiplayer screen (A on CLOSE, B) stays away from the game
+    // until it is let go: it would otherwise press the menu item under it (MULTIPLAYER again)
+    static WORD swallow = 0;
+    if (i == 0) { if (wasPrompt && !prompt) swallow = s->pad.b; swallow &= s->pad.b; if (!prompt) s->pad.b &= ~swallow; wasPrompt = prompt; }
     if (i == 0 && !prompt) { Chord(s->pad); OverlayPadInput(s->pad.b, s->pad.lx, s->pad.ly, s->pad.lt, s->pad.rt); }
     Deadzone(s->pad.lx, s->pad.ly); Deadzone(s->pad.rx, s->pad.ry);
     bool block = OverlayOpen() || KbmBlocksPad() || prompt;

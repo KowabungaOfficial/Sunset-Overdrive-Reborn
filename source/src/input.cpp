@@ -20,8 +20,10 @@ static bool ControllerOnly() {
     if (!s_padUsedForMode || !PadConnected()) return false;
     return true;
 }
-void InputSawKbm() { if (cfg.inputMode == 1 && g_owner != kOwnerKbm) InterlockedExchange(&g_owner, kOwnerKbm); }
-void InputSawPad() { if (cfg.inputMode == 2 && !s_padUsedForMode) InterlockedExchange(&s_padUsedForMode, 1);
+static volatile LONG s_lastPad = 1;        // the last input came from a controller (the mod's on-screen keyboard shows)
+bool InputLastWasPad() { return s_lastPad != 0; }
+void InputSawKbm() { s_lastPad = 0; if (cfg.inputMode == 1 && g_owner != kOwnerKbm) InterlockedExchange(&g_owner, kOwnerKbm); }
+void InputSawPad() { s_lastPad = 1; if (cfg.inputMode == 2 && !s_padUsedForMode) InterlockedExchange(&s_padUsedForMode, 1);
     if (cfg.inputMode == 1 && g_owner != kOwnerPad) InterlockedExchange(&g_owner, kOwnerPad); }
 bool PadBlocksKbm() { return ControllerOnly() || (cfg.inputMode == 1 && g_owner == kOwnerPad); }
 bool KbmBlocksPad() { return cfg.inputMode == 3 || (cfg.inputMode == 1 && g_owner == kOwnerKbm); }
@@ -29,6 +31,8 @@ bool KbmBlocksPad() { return cfg.inputMode == 3 || (cfg.inputMode == 1 && g_owne
 // Window messages: return false to keep one from the game. (Window thread.)
 bool InputFilterMessage(UINT m, WPARAM w, LPARAM l) {
     if (OverlayOpen()) return false;
+    if (cfg.inputMode == 0 && (((m == WM_KEYDOWN || m == WM_SYSKEYDOWN) && w != VK_MENU && w != VK_CONTROL && w != VK_SHIFT && w != VK_LWIN && w != VK_RWIN && w != VK_SNAPSHOT) ||
+        m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN)) s_lastPad = 0;      // (the other modes note it below)
     if ((int)(s_pressUntil - GetTickCount()) > 0 && (m == WM_KEYDOWN || m == WM_KEYUP)) return true;   // the mod's own key press
     if (cfg.inputMode == 0) return true;
     bool key = m == WM_KEYDOWN || m == WM_SYSKEYDOWN, click = m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || m == WM_MBUTTONDOWN || m == WM_XBUTTONDOWN || m == WM_MOUSEWHEEL || m == WM_MOUSEHWHEEL;

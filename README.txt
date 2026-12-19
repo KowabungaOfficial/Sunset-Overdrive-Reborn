@@ -38,6 +38,10 @@ What it does
   - Asks at start when a newer version is out (Yes / No / Never Show Again; Options > Gameplay >
     Update Notices)
   - Every setting of the F10 menu is also in the game's Options (Monitor, Your Name, multiplayer, split screen)
+  - MULTIPLAYER on the title screen: a full-screen menu for the controller (mouse and keyboard too) to host,
+    join (a list that refreshes by itself), join with a code and set your name
+  - Pause menu > Options > MULTIPLAYER: Teleport to a Friend, Start Chaos Squad, Back to Single Player
+  - The pause menu's map shows the other players live, with their names
   - Borderless fullscreen or a window that fits the resolution, on the monitor you pick
   - A frame rate cap of your choice and a frame rate counter
   - PlayStation, Switch and most other controllers, shown to the game as an Xbox pad
@@ -54,7 +58,7 @@ What it does
     freezes, it restarts with DirectX 11 by itself; the second time in a day Vulkan is turned off
 
 Playing together (experimental)
-  Game type (chosen by the host on the Multiplayer page):
+  Game (chosen by the host on the Host a Game screen):
     Story co-op (default)   up to 4 players (you and 3 friends): free roam and the host's story
     Free roam               up to 8 players: free roam; a story mission takes 4 (see below)
     Chaos Squad             up to 8 players: a Chaos Squad match (see below)
@@ -66,34 +70,40 @@ Playing together (experimental)
   The host keeps every cutscene and their own progress; friends tag along. While you are a guest,
   the game's saves go to SunsetOverdriveReborn\GuestSaves, so a friend's world never overwrites your
   story (1.9 also stops the game deleting an old save from your real save folder while you are a
-  guest). A friend who falls more than 75 m behind the host is brought next to them ("Follow the host",
-  and "Go to the host" on the Multiplayer page).
+  guest). A friend who falls more than 75 m behind the host is brought next to them ("Follow the host"
+  in F10 > Multiplayer). Pause menu > Options > MULTIPLAYER > Teleport to a Friend takes you to any
+  player at once, and the pause menu's map shows every player live, with their names.
   Everyone needs this mod (2.0) and the same Steam version of the game. No VPN needed.
-  Your name: asked the first time the game starts (type one or keep your Steam name; a controller
-  uses the on-screen keyboard). Change it in Options > Gameplay > Your Name, on the Multiplayer
-  page or in F10. It shows in the world list, to the other players and over your hero in their
+  Your name: asked the first time you choose MULTIPLAYER (type one or keep your Steam name; with a
+  controller there is an on-screen keyboard: D-pad, A types, X deletes, Y done; with the keyboard and
+  mouse you just type). Change it on the Multiplayer screen (Your Name), in Options > Gameplay >
+  Your Name or in F10. It shows in the world list, to the other players and over your hero in their
   game. It is kept in SunsetOverdriveReborn.ini only, never in a save. Two players with the same
   name are shown as "Tommy (1)" and "Tommy (2)".
   Collectables are shared: whatever one player collects (Fizzie balloons, security cameras, smelly
   shoes, toilet paper, Overcharge hologram signs and the rest) every player in the game gets too,
   with the count and the rewards.
 
-  How players connect (MULTIPLAYER on the title screen, or F10 > Multiplayer):
+  How players connect (Players Connect on the Host a Game screen, or F10 > Multiplayer):
     Internet          the host's game is the server (a listen server); the router is asked to open
                       TCP port 39750 (UPnP), and if it won't, friends get in through P2P anyway
     P2P               through both routers, or through a relay behind strict firewalls
     Your own network  players on the same network only (a VPN such as Tailscale still works)
 
-  Host:  MULTIPLAYER, "Host a game", then Continue Game or Load Game as usual. The page shows an
-         invite code (Copy button); "Show my game on the world list" lets anyone find it.
-  Join:  MULTIPLAYER, then Join next to a game in the list, or type the host's invite code or
-         address (192.168.1.20 or 203.0.113.7:39750) and press Join.
+  Host:  MULTIPLAYER > Host a Game: pick the game, how players connect and the world list (left and
+         right), then Host and Continue Game, Host and Load Game or Host and Start a New Game; the
+         title screen goes on by itself. The invite code is in the pause menu > Options > MULTIPLAYER.
+  Join:  MULTIPLAYER > Join a Game, then A (or ENTER, or a click) on a game in the list (it refreshes
+         by itself), or Join with an Invite Code: the host's code or address (192.168.1.20 or
+         203.0.113.7:39750).
+  Leave: pause menu > Options > MULTIPLAYER > Back to Single Player: you leave the game and your own
+         save continues.
 
   It is early: the network code was made for Chaos Squad, not the story, and things can go out of
   sync or crash.
 
 Chaos Squad (new in 1.9)
-  Host with Game Type "Chaos Squad", then Continue Game or Load Game with a save out in the city
+  Host with Game "Chaos Squad", then Host and Continue Game or Host and Load Game with a save out in the city
   (the match's areas follow how far the save is in the story). Your world becomes a Chaos Squad
   match: you are taken to the match's area and the HUD shows the mission to start. Stand on its
   marker and press Y: after a countdown the mission starts for every player. At the end the game
@@ -101,6 +111,8 @@ Chaos Squad (new in 1.9)
   (or with SPLIT SCREEN while the Game Type is Chaos Squad) and appear next to the host.
   While a match is on, the game's saves go to SunsetOverdriveReborn\ChaosSquadSaves: your story
   save never changes. Back on the title screen the match is over.
+  From single player: pause menu > Options > MULTIPLAYER > Start Chaos Squad hosts a match in your
+  world by itself; Back to Single Player ends it.
   The score screen shows your own name, and with one friend theirs too (with 3 players or more
   the others still show the game's leftover name).
 
@@ -110,14 +122,16 @@ Split screen (2 to 4 players on one PC)
   On the title screen choose SPLIT SCREEN. On the join screen each player presses A on their
   controller, or ENTER for the keyboard and mouse (one player, any number); B or ESC leaves.
   Each player names themselves there (on-screen keyboard: D-pad, A types, X deletes, Y done).
-  START or SPACE starts. The other players' games wait on their title screen for your choice:
+  Player 1 picks CONTINUE or NEW GAME on the join screen (left and right); START or SPACE begins, and
+  once every player's game is ready, player 1's game goes on by itself. The other players follow:
     Continue or Load Game: they load their own game (their own hero, weapons and ammo) and join
       you by themselves once you are playing.
     New Game: every player picks an empty slot in their own game and makes their own character;
       the ready board at the top ("PLAYER 1 READY  PLAYER 2 NOT READY") keeps everyone on the last
       step until all are done, then A starts, and the other players join you.
   2 players: one above the other; 3: two on top and one across the bottom; 4: quarters.
-  Cutscenes play on player 1's whole screen. Names for players 2 to 4: F10 > Multiplayer.
+  Cutscenes play on player 1's whole screen. Names: Y (TAB on the keyboard) on the join screen, or
+  F10 > Multiplayer.
   To change a player's look later (body type, gender too), use the Wardrobe in their own game.
   Each copy uses its own memory and graphics power (about 4 GB of memory each).
 

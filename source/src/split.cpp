@@ -128,7 +128,13 @@ static volatile LONG s_join = 0;                               // the join scree
 static char s_joinNote[160];
 static SRWLOCK s_seatLock = SRWLOCK_INIT;
 static volatile LONG s_startReq = 0;
+// Player 1 picks how the game starts (left / right on player 1's controller, or the arrows): continue (each player's
+// own game) or a new game (every player makes a character). No saves yet: a new game only.
+static volatile LONG s_p1New = 0; static int s_saves = -1;
+int SavesCount();
 bool SplitJoinOpen() { return s_join != 0; }
+int SplitStartChoice(int* saves) { *saves = s_saves; return s_saves == 0 ? 1 : (int)s_p1New; }
+static void ChoiceMove() { if (s_saves != 0) InterlockedExchange(&s_p1New, !s_p1New); }
 const char* PlayerDisplayName(); const char* PlayerDisplayNameDefault();
 const char* SplitNameOf(int p) {
     static char b[9][32]; if (p < 1 || p > 8) return "";
@@ -199,6 +205,7 @@ void SplitJoinShow() {
     if (SplitGuest()) return;
     if (s_players) { OverlayNotify("Split screen is on: End split screen is on F10's Multiplayer page"); return; }
     AcquireSRWLockExclusive(&s_seatLock); s_nSeats = 0; *s_joinNote = 0; ReleaseSRWLockExclusive(&s_seatLock);
+    s_saves = SavesCount(); InterlockedExchange(&s_p1New, 0);
     if (!CanStartHere()) snprintf(s_joinNote, sizeof s_joinNote, "Split screen starts from the title screen: quit to the title screen first.");
     InterlockedExchange(&s_join, 1); Log("Split screen: join screen open");
 }
@@ -209,6 +216,7 @@ void SplitJoinPad(const char* key, const char* name, int kind, WORD pressed) {
     AcquireSRWLockExclusive(&s_seatLock);
     int at = SeatOf(2, key);
     if (at && s_seat[at].editing) OskPress(at, pressed);                                     // typing a name
+    else if ((pressed & 0xc) && at == 1) ChoiceMove();                                      // player 1, left / right: continue or new game
     else if (pressed & 0x1000) { if (!at) Join(2, key, name); }                             // A: join
     else if (pressed & 0x8000) { if (at) { s_seat[at].editing = true; s_seat[at].row = s_seat[at].col = 0; } }   // Y: change the name
     else if (pressed & 0x2000) { if (at) Leave(at); else if (!s_nSeats) CloseJoin(); }      // B: leave (or back, with nobody in)
@@ -224,6 +232,7 @@ bool SplitJoinKey(UINT vk) {
         size_t l = strlen(s_seat[at].name);
         if (vk == VK_RETURN) SeatDone(at); else if (vk == VK_BACK && l) s_seat[at].name[l - 1] = 0;
     }
+    else if ((vk == VK_LEFT || vk == VK_RIGHT) && at == 1) ChoiceMove();
     else if (vk == VK_RETURN) { if (!at) Join(1, "", "Keyboard and mouse"); }
     else if (vk == VK_TAB) { if (at) s_seat[at].editing = true; }
     else if (vk == VK_ESCAPE) { if (at) Leave(at); else CloseJoin(); }
@@ -398,7 +407,9 @@ static volatile ULONGLONG s_lastPoll = 0;      // the title screen last asked fo
 static volatile LONG s_titleChoice = 0;        // another player's copy: player 1 chose 'c' (continue) or 'n' (new game)
 void SplitTick(bool inSession) {
     if (!SplitGuest()) {
-        if (InterlockedExchange(&s_startReq, 0) && s_join) { if (StartSeats()) CloseJoin(); }
+        if (InterlockedExchange(&s_startReq, 0) && s_join) { if (StartSeats()) { CloseJoin();
+            // once every player's copy is connected, player 1's title screen goes on by itself (the others follow it)
+            extern void MpAfterSplit(char, int); int sv; MpAfterSplit(SplitStartChoice(&sv) ? 'N' : 'C', s_players); } }
         if (s_players) {
             static ULONGLONG outSince = 0;          // a cutscene that never let go (the world was unloaded): not after 5 s out of the world
             if (InWorld()) outSince = 0; else if (!outSince) outSince = GetTickCount64(); else if (s_cine && GetTickCount64() - outSince > 5000) InterlockedExchange(&s_cine, 0);
