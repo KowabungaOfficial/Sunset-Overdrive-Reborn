@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "2.06"
+#define SOR_VERSION "2.07"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
