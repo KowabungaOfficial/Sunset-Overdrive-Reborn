@@ -576,6 +576,7 @@ Changelog
 - Changed: Options > Video: **Window Mode** is right under Display Mode.
 - Changed: the pause menu's **Multiplayer** tab follows the mouse: pointing at a row makes it the chosen one (the brush stroke and the button picture move to it, as in the game's own menus), and the rows stay where they are. The words sit a little further from the button picture.
 - Fixed: the game's own settings (brightness, display mode, controls, sound) changed during a Chaos Squad match or as a guest went to the match's copy of the settings, and the game was back to the old ones after it. They are kept now.
+- Fixed: the game could close by itself in the middle of play, with no message (reported in a Chaos Squad match, issue #30). A library inside the game (a part of Windows, a driver or an overlay) was unloaded while one of its threads was still waiting, and when that thread woke up its code was gone. The mod now keeps such a library loaded, and if one goes anyway, only its leftover thread stops, not the game. The log names the library (the `Libraries:` lines).
 
 **2.06**
 - Changed: the F10 menu has a new look in the style of the game's title menu: black, white and the gold of the title menu's highlight, with a gold stripe under the header.

@@ -293,6 +293,8 @@ static void Run(char* line) {
         if (a1 && IEquals(a1, "stop")) SplitStop();
         else { int n = a1 ? atoi(a1) : 2; bool ok = SplitStart(n < 2 ? 2 : n > 8 ? 8 : n, a2 ? atoi(a2) : 0, a3 && atoi(a3)); Log("dev: split screen start -> %s", ok ? "started" : "failed"); }
         Sleep(300); Log("dev: split screen copies running: %d", SplitRunning()); }
+    else if (IEquals(cmd, "unloadtest")) { extern void DevUnloadTest(int); int m = a1 ? atoi(a1) : 1; CloseHandle(CreateThread(nullptr, 0, [](void* p) -> DWORD { DevUnloadTest((int)(intptr_t)p); return 0; }, (void*)(intptr_t)m, 0, nullptr)); }
+    else if (IEquals(cmd, "unloadstats")) { extern void UnloadGuardStats(); UnloadGuardStats(); }
     else if (IEquals(cmd, "mem")) { MEMORYSTATUSEX m = { sizeof m }; GlobalMemoryStatusEx(&m); PROCESS_MEMORY_COUNTERS pc = { sizeof pc }; GetProcessMemoryInfo(GetCurrentProcess(), &pc, sizeof pc);
         PROCESS_MEMORY_COUNTERS_EX px = { sizeof px }; GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&px, sizeof px);
         Log("dev: memory: %llu MB of %llu MB free (%lu%% used), commit %llu MB free of %llu MB; this copy %llu MB in RAM, %llu MB committed", m.ullAvailPhys >> 20, m.ullTotalPhys >> 20, m.dwMemoryLoad, m.ullAvailPageFile >> 20, m.ullTotalPageFile >> 20, (unsigned long long)(pc.WorkingSetSize >> 20), (unsigned long long)(px.PrivateUsage >> 20)); }

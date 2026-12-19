@@ -186,10 +186,13 @@ static const char* ModuleOf(void* a, uintptr_t* off) {
 }
 void DescribeAddress(void* a, char* out, size_t n) { uintptr_t off; const char* m = ModuleOf(a, &off); snprintf(out, n, "%s+0x%llx", m, (unsigned long long)off);
 }
+bool DescribeUnloaded(void* a, char* out, size_t n);
 static void LogException(EXCEPTION_POINTERS* e, const char* kind) {
     uintptr_t off; const char* mod = ModuleOf(e->ExceptionRecord->ExceptionAddress, &off);
-    Log("%s: exception %08lx at %s+0x%llx (thread %lu)%s", kind, e->ExceptionRecord->ExceptionCode, mod, (unsigned long long)off, GetCurrentThreadId(),
-        e->ExceptionRecord->ExceptionCode == 0xC0000005 ? (e->ExceptionRecord->ExceptionInformation[0] ? " writing" : " reading") : "");
+    ULONG_PTR how = e->ExceptionRecord->ExceptionInformation[0];
+    char gone[128] = ""; if (!strcmp(mod, "?") && DescribeUnloaded(e->ExceptionRecord->ExceptionAddress, gone + 2, sizeof gone - 3)) { gone[0] = ' '; gone[1] = '('; strcat(gone, ")"); }
+    Log("%s: exception %08lx at %s+0x%llx%s (thread %lu)%s", kind, e->ExceptionRecord->ExceptionCode, mod, (unsigned long long)off, gone, GetCurrentThreadId(),
+        e->ExceptionRecord->ExceptionCode == 0xC0000005 ? (how == 8 ? " running code" : how ? " writing" : " reading") : "");
     if (e->ExceptionRecord->ExceptionCode == 0xC0000005) Log("   address %p", (void*)e->ExceptionRecord->ExceptionInformation[1]);
     CONTEXT* r = e->ContextRecord;
     Log("   rax %llx rbx %llx rcx %llx rdx %llx rsi %llx rdi %llx rbp %llx rsp %llx", r->Rax, r->Rbx, r->Rcx, r->Rdx, r->Rsi, r->Rdi, r->Rbp, r->Rsp);
@@ -212,8 +215,14 @@ static void LogException(EXCEPTION_POINTERS* e, const char* kind) {
             MEMORY_BASIC_INFORMATION cm; if (VirtualQuery((void*)v, &cm, sizeof cm) && (cm.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE))) {
                 uintptr_t o2; const char* n2 = ModuleOf((void*)v, &o2); Log("   stack: %s+0x%llx", n2, (unsigned long long)o2); shown++; } } }
 }
+bool UnloadedCodeRescue(EXCEPTION_POINTERS* e);
 static LONG CALLBACK FirstChance(EXCEPTION_POINTERS* e) {
     DWORD c = e->ExceptionRecord->ExceptionCode; static volatile LONG n = 0;
+    if (c == 0xC0000005 && e->ExceptionRecord->NumberParameters >= 2 && e->ExceptionRecord->ExceptionInformation[1] == (ULONG_PTR)e->ExceptionRecord->ExceptionAddress) {
+        if (InterlockedIncrement(&n) <= 6) LogException(e, "First-chance");
+        UnloadedCodeRescue(e);       // a thread of a library that was unloaded: only that thread ends (unload.cpp)
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
     if ((c == 0xC0000005 || c == 0xC000001D || c == 0xC0000096 || c == 0xC00000FD || c == 0xC0000409 || c == 0xC0000374) && InterlockedIncrement(&n) <= 6) LogException(e, "First-chance");
     return EXCEPTION_CONTINUE_SEARCH;
 }
@@ -272,6 +281,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD why, LPVOID) {
     LoadSettings(); SaveSettings();   // a new file, or keys added by newer versions
     PrepareCommandLine();
     AddVectoredExceptionHandler(0, FirstChance);
+    { extern void InstallUnloadGuard(); InstallUnloadGuard(); }
     SetUnhandledExceptionFilter(Crash); HookExport("kernelbase.dll", "SetUnhandledExceptionFilter", (void*)Hook_SUEF, (void**)&o_SUEF);
     SystemTweaks();
     InstallDisplay();
