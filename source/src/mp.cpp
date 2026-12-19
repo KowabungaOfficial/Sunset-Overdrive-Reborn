@@ -54,6 +54,11 @@ static void Pending(char what, char cmd, int type) { s_pendingType = type; s_hos
 // title screen continues or starts the new game chosen there.
 static volatile LONG s_splitCmd = 0; static int s_splitN = 0; static ULONGLONG s_splitAt = 0;
 void MpAfterSplit(char cmd, int players) { s_splitN = players; s_splitAt = GetTickCount64(); InterlockedExchange(&s_splitCmd, cmd); Log("Split screen: %s once every player is in", cmd == 'N' ? "a new game" : "continuing"); }
+// The main menu itself is on screen: the title screen said so in the last half second (not while its legal and
+// autosave notice is up, nor on its save slot lists).
+static volatile ULONGLONG s_menuAt = 0;
+void MpTitleMenuShown() { s_menuAt = GetTickCount64(); }
+bool TitleScreenShown() { ULONGLONG t = s_menuAt; return t && GetTickCount64() - t < 500; }
 // Each frame the title screen is shown (from menu.cpp: player 1's copy and any single game).
 const char* MpTitlePoll() {
     ULONGLONG now = GetTickCount64();

@@ -278,6 +278,7 @@ static const char* Answer(const char* key) {
         else snprintf(b, 160, "%s", t);
         return b;
     }
+    if (!strcmp(key, "SOR_TITLE_MENU")) { extern void MpTitleMenuShown(); MpTitleMenuShown(); return ""; }
     if (!strcmp(key, "SOR_TITLE_POLL")) { extern const char* SplitTitlePoll(); extern const char* MpTitlePoll(); const char* r = SplitTitlePoll(); return *r ? r : MpTitlePoll(); }
     if (!strncmp(key, "SOR_TITLE_CHOSE|", 16)) { extern void SplitTitleChose(char); extern void TitleCommandDone(); TitleCommandDone(); SplitTitleChose(key[16]); return ""; }
     if (!strcmp(key, "SOR_CREATOR_DONE")) { extern const char* SplitCreatorDone(); return SplitCreatorDone(); }

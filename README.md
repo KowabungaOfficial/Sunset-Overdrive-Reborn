@@ -148,7 +148,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once at start (2.04 --> 2.05): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.04 --> 2.05): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -561,6 +561,7 @@ Changelog
 - New: the pause menu's **map** shows the other players live, with their names and the way they face.
 - New: split screen's join screen works like other games' lobbies: player 1 picks CONTINUE or NEW GAME, START begins, and once every player's game is ready everyone goes on by themselves.
 - Changed: a Chaos Squad match started from the pause menu leaves your host setting as it was afterwards.
+- Changed: the update question waits for the main menu. It no longer shows over the intro videos (where skipping the intro answered it with No).
 
 **2.04**
 - New: gyro aiming (Options > Controller, F10 > Controls). Turn a DualSense, DualShock 4, Switch Pro, Joy-Con, Steam Deck or any controller with a gyro to aim: always, or only while aiming with the left trigger. Sensitivity, vertical sensitivity, player / world / local space, invert, and automatic calibration.
