@@ -60,11 +60,18 @@ static BOOL WINAPI Hook_ReadFile(HANDLE h, LPVOID b, DWORD n, LPDWORD got, LPOVE
     if (r || e != ERROR_IO_PENDING) InterlockedAdd64(&s_syncUs, (LONG64)(Us() - t));     // done before returning: the time was spent here
     SetLastError(e); return r;
 }
+// Dev: "slowio <ms>" makes every read of the game's archive take that much longer, to load like a hard drive does.
+static volatile LONG s_slowMs = 0;
+void IoSlow(int ms) { InterlockedExchange(&s_slowMs, ms < 0 ? 0 : ms); Log("dev: archive reads now take %d ms longer (a hard drive is about 10 to 15)", ms); }
+// (Every overlapped read the game makes counts: the data files are opened in a way the archive list does not see, and
+// the game's other files are read without an OVERLAPPED.)
 static BOOL WINAPI Hook_ReadFileEx(HANDLE h, LPVOID b, DWORD n, LPOVERLAPPED ov, LPOVERLAPPED_COMPLETION_ROUTINE cr) {
+    if (s_slowMs && FromGame(__builtin_return_address(0))) Sleep(s_slowMs);
     if (s_trace && FromGame(__builtin_return_address(0))) { Count(n); InterlockedIncrement64(&s_asyncReads); }
     return o_ReadFileEx(h, b, n, ov, cr);
 }
 static BOOL WINAPI Hook_GetOverlappedResult(HANDLE h, LPOVERLAPPED ov, LPDWORD got, BOOL wait) {
+    if (s_slowMs && wait && FromGame(__builtin_return_address(0))) Sleep(s_slowMs);
     if (!s_trace || !wait || !FromGame(__builtin_return_address(0))) return o_GetOverlappedResult(h, ov, got, wait);
     uint64_t t = Us(); BOOL r = o_GetOverlappedResult(h, ov, got, wait); InterlockedAdd64(&s_waitUs, (LONG64)(Us() - t)); return r;
 }

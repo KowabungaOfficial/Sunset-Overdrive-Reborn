@@ -463,6 +463,11 @@ Not there yet
 - **TAA:** the game's own temporal anti-aliasing (SMAA 2x) went back to SMAA when applied on the test PC; TAA Sharpness
   is ready for when it is on.
 - **Flicker on Windows 7 below 1080p** is not reproduced on Windows 11 (see the table above).
+- **Endless loading screen (reported):** a player on Windows (Vulkan, an AMD Radeon RX 7800 XT, a hard drive, Steam
+  with Steam Cloud) sees the loading screen stay after New Game or a load. It is not reproduced on the test PC with the
+  same settings (Vulkan, Level of detail and Draw distance at their highest, the ultrawide HUD, a drive slowed down to
+  hard drive speed, a new game through the character creator). If it happens to you, attach `SunsetOverdriveReborn.log`
+  to the report: from 2.01 it has a "Stuck report" with where the game waits.
 
 
 Building from source
@@ -501,6 +506,10 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.01**
+- Fixed: on Linux and the Steam Deck (Proton), the depth of field fix's small shader did not compile ("Unable to unroll loop" in the log), so the green glow fix was off there. It is written without loops now.
+- New: when a load has not finished 90 seconds after it began, or the picture has stood still for 20 seconds with the game in front, the log gets one "Stuck report" saying where the game is waiting, so an endless loading screen can be traced. It changes nothing in the game.
 
 **2.0**
 - New: play together (experimental). The game's unused network code is back: one player hosts, friends join their world. Connect over the internet with no VPN (Internet, a listen server; P2P, through both routers or a relay) or on your own network, with a world list and invite codes. MULTIPLAYER is on the title screen (Continue, New Game and Load Game are single player).

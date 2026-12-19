@@ -193,16 +193,18 @@ static void STDMETHODCALLTYPE Hook_CSSetShader(ID3D11DeviceContext* c, ID3D11Com
 }
 static ID3D11ComputeShader* s_cleanCS; static ID3D11ComputeShader* s_poisonCS; static bool s_cleanBroken = false;
 static ID3D11Texture2D* s_dofCopy; static D3D11_TEXTURE2D_DESC s_dofCopyDesc;
+// The eight neighbours are written out one by one, with no loop and no branch inside: Wine's shader compiler (Proton,
+// Steam Deck) cannot unroll a loop that has an "if" in it (E5032), and a bad neighbour is masked out bit by bit
+// (anything times zero would still be "not a number").
 static const char kCleanHlsl[] =
     "Texture2D<float4> src : register(t0); RWTexture2D<float4> dst : register(u0);\n"
     "bool Bad(float4 v) { return any((asuint(v) & 0x7f800000) == 0x7f800000); }\n"
+    "#define ADD(dx, dy) { float4 q = src[clamp(c + int2(dx, dy), int2(0, 0), hi)]; uint m = Bad(q) ? 0u : 0xffffffffu; s += asfloat(asuint(q) & m); n += (float)(m & 1u); }\n"
     "[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID) {\n"
     "  uint w, h; src.GetDimensions(w, h); if (id.x >= w || id.y >= h) return;\n"
     "  float4 v = src[id.xy]; if (!Bad(v)) return;\n"
-    "  float4 s = 0; float n = 0;\n"
-    "  [unroll] for (int y = -1; y <= 1; y++) [unroll] for (int x = -1; x <= 1; x++) {\n"
-    "    int2 p = clamp(int2(id.xy) + int2(x, y), int2(0, 0), int2(w - 1, h - 1)); float4 q = src[p];\n"
-    "    if (!Bad(q)) { s += q; n += 1; } }\n"
+    "  int2 c = int2(id.xy), hi = int2(w - 1, h - 1); float4 s = float4(0, 0, 0, 0); float n = 0;\n"
+    "  ADD(-1, -1) ADD(0, -1) ADD(1, -1) ADD(-1, 0) ADD(1, 0) ADD(-1, 1) ADD(0, 1) ADD(1, 1)\n"
     "  dst[id.xy] = n > 0 ? s / n : float4(0, 0, 0, 0); }\n";
 static const char kPoisonHlsl[] =       // developer test: a square of values that are not numbers
     "RWTexture2D<float4> dst : register(u0);\n"
@@ -576,6 +578,7 @@ static void ReleaseTargets() {
     if (s_copySRV) { s_copySRV->Release(); s_copySRV = nullptr; } if (s_copy) { s_copy->Release(); s_copy = nullptr; }
 }
 static volatile ULONGLONG s_lastPresentAt = 0;    // when the game last showed a frame (the Vulkan watch below)
+unsigned long long LastPresentAt() { return s_lastPresentAt; }
 static volatile LONG s_fakeFreeze = 0;            // dev test: frames stop counting, as if the game froze
 static void OnPresent(IDXGISwapChain* sw) {
     if (!s_fakeFreeze) s_lastPresentAt = GetTickCount64();

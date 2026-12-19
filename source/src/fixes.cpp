@@ -13,6 +13,7 @@
 // The game's two mouse wheel pictures are also the wrong way round (the Options menu patch swaps them).
 #include "common.h"
 #include "MinHook.h"
+#include <tlhelp32.h>
 
 static uint8_t* Base() { return (uint8_t*)g_exe; }
 static bool Matches(uint32_t rva, const char* hex) {
@@ -217,9 +218,88 @@ static void InstallAnimSetFix() {
     FlushInstructionCache(GetCurrentProcess(), b + site, 7);
     Log("Multiplayer crash fix (animations): active");
 }
+// ------------------------------------------------------------ a load that never ends: a report in the log
+// Some players see the loading screen stay for good. To show where the game waits, the log gets one report when a world
+// load (the load system's step at 0x3adef80 + 0x1833c) began 90 seconds ago and the game has not started playing since, or when the game window is in front and no frame has been shown for 20 seconds. The report
+// gives the load step, how long ago the last frame was, and for each of the game's threads where it is and the return
+// addresses on its stack (module + offset). Nothing in the game is changed.
+static bool CodeAt(uintptr_t a) {
+    MEMORY_BASIC_INFORMATION mi;
+    return a > 0x10000 && VirtualQuery((void*)a, &mi, sizeof mi) && mi.State == MEM_COMMIT && mi.Type == MEM_IMAGE &&
+           (mi.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY));
+}
+static bool AfterCall(uintptr_t r) {         // the bytes just before r are a call instruction (so r is a return address)
+    if (!CodeAt(r - 7) || !CodeAt(r - 1)) return false;
+    const uint8_t* p = (const uint8_t*)r;
+    return p[-5] == 0xE8 || (p[-6] == 0xFF && (p[-5] & 0x38) == 0x10) || (p[-7] == 0xFF && (p[-6] & 0x38) == 0x10) ||
+           (p[-2] == 0xFF && (p[-1] & 0x38) == 0x10) || (p[-3] == 0xFF && (p[-2] & 0x38) == 0x10) || (p[-4] == 0xFF && (p[-3] & 0x38) == 0x10);
+}
+extern unsigned long long LastPresentAt();     // d3d.cpp
+static volatile int* s_loadStep = nullptr;
+void StuckReport(const char* why) {
+    static uint8_t copy[32768];
+    ULONGLONG now = GetTickCount64(), lp = LastPresentAt(), gp = s_lastGameplay; if (lp > now) lp = now; if (gp > now) gp = now;
+    char frame[32], play[32];
+    if (lp) snprintf(frame, sizeof frame, "%.1f s ago", (now - lp) / 1000.0); else snprintf(frame, sizeof frame, "none yet");
+    if (gp) snprintf(play, sizeof play, "%.1f s ago", (now - gp) / 1000.0); else snprintf(play, sizeof play, "not yet");
+    Log("Stuck report: %s (load step %d, last frame %s, last played %s, Vulkan %s)", why, s_loadStep ? *s_loadStep : -1, frame, play, RendererIsVulkan(nullptr) ? "on" : "off");
+    DWORD me = GetCurrentThreadId(), pid = GetCurrentProcessId();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0); if (snap == INVALID_HANDLE_VALUE) return;
+    THREADENTRY32 te = { sizeof te }; int shown = 0;
+    for (BOOL ok = Thread32First(snap, &te); ok && shown < 80; ok = Thread32Next(snap, &te)) {
+        if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue;
+        HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID); if (!t) continue;
+        uintptr_t rip = 0; size_t got = 0;
+        // While the thread is held: only its registers and a copy of its stack (no locks taken, nothing allocated).
+        if (SuspendThread(t) != (DWORD)-1) {
+            alignas(16) CONTEXT c = {}; c.ContextFlags = CONTEXT_CONTROL;
+            if (GetThreadContext(t, &c)) {
+                rip = c.Rip; MEMORY_BASIC_INFORMATION mi;
+                if (VirtualQuery((void*)c.Rsp, &mi, sizeof mi) && mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_GUARD | PAGE_NOACCESS))) {
+                    size_t avail = (size_t)((uint8_t*)mi.BaseAddress + mi.RegionSize - (uint8_t*)c.Rsp); got = avail < sizeof copy ? avail : sizeof copy;
+                    memcpy(copy, (void*)c.Rsp, got);
+                }
+            }
+            ResumeThread(t);
+        }
+        CloseHandle(t);
+        if (!rip) continue;
+        char line[1600]; char d[160]; DescribeAddress((void*)rip, d, sizeof d);
+        int k = snprintf(line, sizeof line, "Stuck report: thread %lu at %s; called from", te.th32ThreadID, d), n = 0;
+        for (size_t i = 0; i + 8 <= got && n < 14 && k < (int)sizeof line - 170; i += 8) {
+            uintptr_t v; memcpy(&v, copy + i, 8);
+            if (!AfterCall(v)) continue;
+            DescribeAddress((void*)v, d, sizeof d); k += snprintf(line + k, sizeof line - k, " %s", d); n++;
+        }
+        Log("%s", line); shown++;
+    }
+    CloseHandle(snap);
+    Log("Stuck report: end (please attach this log to the report)");
+}
+static DWORD WINAPI StuckWatch(void*) {
+    ULONGLONG loadSince = 0; bool toldLoad = false, toldFrames = false;
+    for (;;) {
+        Sleep(1000);
+        ULONGLONG now = GetTickCount64();
+        if (!s_loadStep) {
+            uint8_t* p = Base() + 0x3adef80 + 0x1833c; MEMORY_BASIC_INFORMATION mi;
+            if (VirtualQuery(p, &mi, sizeof mi) && mi.State == MEM_COMMIT && (mi.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE))) s_loadStep = (volatile int*)p;
+        }
+        // The steps: 1 to 18 a world loading, 19 the world is in, 20 and 21 it is let go, 0 none (the title screen and
+        // the character creator).
+        int step = s_loadStep ? *s_loadStep : 0;
+        if (step >= 1 && step <= 18 && !loadSince) { loadSince = now; toldLoad = false; }   // a world load began
+        if (loadSince && (s_lastGameplay > loadSince || step == 0 || step >= 20)) loadSince = 0;   // playing, or the load was dropped
+        if (loadSince && !toldLoad && now - loadSince > 90000) { toldLoad = true; StuckReport("the game has not started playing 90 s after a load began"); }
+        ULONGLONG lp = LastPresentAt(); HWND w = GameWindow(); now = GetTickCount64(); if (lp > now) lp = now;   // (a report above took time)
+        if (lp && now - lp < 2000) toldFrames = false;
+        else if (lp && now - lp > 20000 && !toldFrames && w && GetForegroundWindow() == w && !IsIconic(w)) { toldFrames = true; StuckReport("no frame for 20 s with the game window in front"); }
+    }
+}
 void InstallFixes() {
     { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void PadsTakeGameRumble(); PadsTakeGameRumble(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallCollect(); InstallCollect(); extern void InstallChaos(); InstallChaos(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); }
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
+    CloseHandle(CreateThread(nullptr, 0, StuckWatch, nullptr, 0, nullptr));
     // the apply check: a row that did not take is applied again (all builds)
     if (Matches(kApply, "40534883ec20486381a8220000488bd94c69c00801000048") && Matches(kLookup, "4889742410574881ece00000008bf90f29b424d000000048")) {
         s_lookup = (Lookup_t)(Base() + kLookup);
