@@ -1,5 +1,5 @@
-Sunset Overdrive Reborn 2.0
-===========================
+Sunset Overdrive Reborn 2.07
+============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
 
@@ -40,7 +40,9 @@ What it does
   - Every setting of the F10 menu is also in the game's Options (Monitor, Your Name, multiplayer, split screen)
   - MULTIPLAYER on the title screen: a full-screen menu for the controller (mouse and keyboard too) to host,
     join (a list that refreshes by itself), join with a code and set your name
-  - Pause menu > Options > MULTIPLAYER: Teleport to a Friend, Start Chaos Squad, Back to Single Player
+  - The pause menu's MULTIPLAYER tab: Teleport to a Friend, Play Chaos Squad, Play Online: Host This World,
+    Copy Invite Code (while you host), Back to Single Player
+  - Chaos Squad on the pause menu's map: the city's photo booths with the game's yellow smiley mark
   - The pause menu's map shows the other players live, with their names
   - Borderless fullscreen or a window that fits the resolution, on the monitor you pick
   - A frame rate cap of your choice and a frame rate counter
@@ -71,9 +73,9 @@ Playing together (experimental)
   the game's saves go to SunsetOverdriveReborn\GuestSaves, so a friend's world never overwrites your
   story (1.9 also stops the game deleting an old save from your real save folder while you are a
   guest). A friend who falls more than 75 m behind the host is brought next to them ("Follow the host"
-  in F10 > Multiplayer). Pause menu > Options > MULTIPLAYER > Teleport to a Friend takes you to any
+  in F10 > Multiplayer). The pause menu's MULTIPLAYER tab > Teleport to a Friend takes you to any
   player at once, and the pause menu's map shows every player live, with their names.
-  Everyone needs this mod (2.0) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (2.07) and the same Steam version of the game. No VPN needed.
   Your name: asked the first time you choose MULTIPLAYER (type one or keep your Steam name; with a
   controller there is an on-screen keyboard: D-pad, A types, X deletes, Y done; with the keyboard and
   mouse you just type). Change it on the Multiplayer screen (Your Name), in Options > Gameplay >
@@ -92,11 +94,11 @@ Playing together (experimental)
 
   Host:  MULTIPLAYER > Host a Game: pick the game, how players connect and the world list (left and
          right), then Host and Continue Game, Host and Load Game or Host and Start a New Game; the
-         title screen goes on by itself. The invite code is in the pause menu > Options > MULTIPLAYER.
+         title screen goes on by itself. The invite code is on the pause menu's MULTIPLAYER tab.
   Join:  MULTIPLAYER > Join a Game, then A (or ENTER, or a click) on a game in the list (it refreshes
          by itself), or Join with an Invite Code: the host's code or address (192.168.1.20 or
          203.0.113.7:39750).
-  Leave: pause menu > Options > MULTIPLAYER > Back to Single Player: you leave the game and your own
+  Leave: the pause menu's MULTIPLAYER tab > Back to Single Player: you leave the game and your own
          save continues.
 
   It is early: the network code was made for Chaos Squad, not the story, and things can go out of
@@ -111,7 +113,7 @@ Chaos Squad (new in 1.9)
   (or with SPLIT SCREEN while the Game Type is Chaos Squad) and appear next to the host.
   While a match is on, the game's saves go to SunsetOverdriveReborn\ChaosSquadSaves: your story
   save never changes. Back on the title screen the match is over.
-  From single player: pause menu > Options > MULTIPLAYER > Start Chaos Squad hosts a match in your
+  From single player: the pause menu's MULTIPLAYER tab > Play Chaos Squad hosts a match in your
   world by itself; Back to Single Player ends it.
   The score screen shows your own name, and with one friend theirs too (with 3 players or more
   the others still show the game's leftover name).
@@ -149,3 +151,69 @@ Files
 
 Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.
 Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not affiliated with them.
+
+New in 2.07
+  - The pause menu has a MULTIPLAYER tab after OPTIONS (the game's own multiplayer page from the console
+    version): Teleport to a Friend, Play Chaos Squad, Play Online: Host This World, Switch to Chaos Squad
+    and Copy Invite Code (while you host), Back to Single Player. It shows the button for what you play
+    with, and the mouse can point at its rows. It is no longer inside the pause menu's Options.
+  - Chaos Squad on the map, as on Xbox One: the city's photo booths with the game's yellow smiley mark,
+    and a Chaos Squad entry in the map's key that shows or hides them.
+  - TAA: eight samples in each pixel instead of two (smoother edges, steadier wires, railings and leaves).
+  - Level of Detail goes further: at Maximum, textures stay at full detail across the city, and the shadow
+    maps are bigger (High 2048, Very High 3072, Maximum 4096; applies at the next start).
+  - Draw Distance goes further: Very Far keeps small things and lights 2.5 times farther, Maximum 4 times.
+  - Options > Video: Window Mode is right under Display Mode.
+  - Fixed: the game could close by itself in the middle of play, with no message (seen in a Chaos Squad
+    match). The mod now keeps a library loaded while one of its threads still runs; the log names it.
+  - Fixed: in a Chaos Squad match, a friend could stay on the loading screen when the match moved on.
+  - Fixed: when the host's game ends, the other players go back to the title screen.
+  - Fixed: the game's own settings changed during a Chaos Squad match or as a guest were lost after it.
+  - Fixed: the title screen's Host a choice is kept after a Chaos Squad match from the pause menu.
+  - The update question's key hints sit inside its box, and a download GitHub does not have says so.
+
+New in 2.06
+  - The F10 menu has a new look in the style of the game's title menu: black, white and the gold of
+    the title menu's highlight. Pages and buttons are condensed capitals, plain until highlighted,
+    with a gold brush stroke behind the one that is chosen or pointed at.
+
+New in 2.05
+  - MULTIPLAYER on the title screen opens a full-screen Multiplayer screen made for the controller (mouse
+    and keyboard work too): Host a Game, Join a Game (a list that refreshes by itself), Join with an
+    Invite Code and Your Name. Hosting goes on by itself: Host and Continue / Load / Start a New Game.
+  - Your name is asked only the first time you choose MULTIPLAYER, with an on-screen keyboard when you
+    use a controller (with the keyboard and mouse you just type).
+  - Pause menu > Options > MULTIPLAYER: Teleport to a Friend, Start Chaos Squad, Play Online: Host This
+    World, Back to Single Player.
+  - The pause menu's map shows the other players live, with their names.
+  - Split screen: player 1 picks CONTINUE or NEW GAME on the join screen; START begins and everyone's
+    game goes on by itself.
+  - The update question waits for the main menu (it no longer shows over the intro videos).
+
+New in 2.04
+  - Gyro aiming (Options > Controller, F10 > Controls): DualSense, DualShock 4, Switch Pro, Joy-Cons,
+    Steam Deck and other controllers with a gyro. Always on, or only while aiming (left trigger).
+  - Controllers are read by SDL 3 (was SDL 2).
+  - Anti-Aliasing: TAA by default (the game's SMAA T2x with the mod's resolve), FXAA (new) or SMAA.
+    TAA Sharpness is a slider under it; the separate Sharpening option is gone.
+  - Resolution is at the top of the Video page, where Display Resolution was. Frame Rate Limit takes the
+    place of Frame Rate Throttle on the Advanced Video page.
+  - Left and right on the D-pad change an Options row straight away, without pressing A.
+  - Screen Shake on or off (Options > Gameplay).
+  - Update notices: when a newer version is out, the game asks at start (Yes / No / Never Show Again).
+
+New in 2.03
+  - Fixed: on 21:9 and 32:9 screens the picture now fills the screen's width and shows more at the sides
+    (it stayed a 16:9 box with black bars). Options > Advanced Video > Ultrawide: Full Picture.
+  - Fixed: in Window mode, changing the render scale could shrink the window to a tiny size.
+
+New in 2.02
+  - Fixed: an endless loading screen after New Game, Continue or loading a save when the game is on another drive
+    than its saves (a second drive on Windows; on Linux and the Steam Deck, the game on another drive than its
+    Proton prefix).
+  - Fixed: a checkpoint reload that saves twice in the same second no longer deletes the new save.
+
+New in 2.01
+  - Linux and Steam Deck (Proton): the depth of field fix works there too (its shader did not compile).
+  - If a load never finishes (90 seconds) or the picture stops for 20 seconds, SunsetOverdriveReborn.log gets a
+    "Stuck report" saying where the game is waiting. Please send that log with the report.
