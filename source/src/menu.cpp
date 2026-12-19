@@ -78,7 +78,7 @@ static void PatchMovie(uint8_t* e) {
         static bool told[3]; int k = (int)(&p - k_menuPatches);
         if (k < 2 && !told[k]) { told[k] = true; Log("Options menu (%s): the mod's rows added (Gameplay and Advanced Video pages)", p.name); }
         if (k == 2 && !told[k]) { told[k] = true; Log("Keybinds screen: the mouse wheel pictures put the right way round (Next Weapon = wheel down)"); }
-        static bool toldName[8]; if (k >= 3 && k < 8 && !toldName[k]) { toldName[k] = true; Log("Menu file patched: %s", p.name); }
+        static bool toldName[16]; if (k >= 3 && k < 16 && !toldName[k]) { toldName[k] = true; Log("Menu file patched: %s", p.name); }
         return;
     }
 }
@@ -278,8 +278,8 @@ static const char* Answer(const char* key) {
         else snprintf(b, 160, "%s", t);
         return b;
     }
-    if (!strcmp(key, "SOR_TITLE_POLL")) { extern const char* SplitTitlePoll(); return SplitTitlePoll(); }
-    if (!strncmp(key, "SOR_TITLE_CHOSE|", 16)) { extern void SplitTitleChose(char); SplitTitleChose(key[16]); return ""; }
+    if (!strcmp(key, "SOR_TITLE_POLL")) { extern const char* SplitTitlePoll(); extern const char* MpTitlePoll(); const char* r = SplitTitlePoll(); return *r ? r : MpTitlePoll(); }
+    if (!strncmp(key, "SOR_TITLE_CHOSE|", 16)) { extern void SplitTitleChose(char); extern void TitleCommandDone(); TitleCommandDone(); SplitTitleChose(key[16]); return ""; }
     if (!strcmp(key, "SOR_CREATOR_DONE")) { extern const char* SplitCreatorDone(); return SplitCreatorDone(); }
     if (!strcmp(key, "SOR_HUDDIRTY")) { extern const char* HudDirty(); return HudDirty(); }
     if (!strcmp(key, "SOR_HUDCRACKS")) {
@@ -291,8 +291,20 @@ static const char* Answer(const char* key) {
     // choosing it opens the mod's Multiplayer page (host, the list of games, invite codes).
     if (!strcmp(key, "SOR_TITLE_MULTIPLAYER")) return "MULTIPLAYER";
     if (!strcmp(key, "SOR_TITLE_SPLITSCREEN")) return "SPLIT SCREEN";
+    if (!strcmp(key, "SOR_PAUSE_MULTIPLAYER")) return "MULTIPLAYER";
+    if (!strcmp(key, "SOR_PAUSE_POLL")) { extern const char* MpPausePoll(); return MpPausePoll(); }
+    if (!strcmp(key, "SOR_MAP_ALLIES")) {        // the map asks every frame: new positions 5 times a second, else "=" (unchanged)
+        static char buf[1400]; static ULONGLONG last = 0; ULONGLONG now = GetTickCount64();
+        if (now - last < 200) return "=";
+        last = now; extern int LinkMapPlayers(char*, int, bool); extern volatile LONG g_devMapSelf;
+        static int lastN = -1; int n = LinkMapPlayers(buf, sizeof buf, g_devMapSelf != 0);
+        if (n != lastN) { lastN = n; Log("Map: %d other player%s shown", n, n == 1 ? "" : "s"); }
+        static ULONGLONG told = 0; if (g_devMapSelf && now - told > 3000) { told = now; Log("Map: records %s", buf); }
+        return buf;
+    }
+    if (!strncmp(key, "SOR_MAPDBG|", 11)) { static int told = 0; if (told++ < 6) Log("Map: the game's heading for this player: %s", key + 11); return ""; }
     if (!strcmp(key, "SOR_OPEN_SPLITSCREEN")) { extern void SplitJoinShow(); SplitJoinShow(); Log("Title screen: Split screen chosen"); return ""; }
-    if (!strcmp(key, "SOR_OPEN_MULTIPLAYER")) { extern void OverlayShowPage(int); OverlayShowPage(4); Log("Title screen: Multiplayer chosen"); return ""; }
+    if (!strcmp(key, "SOR_OPEN_MULTIPLAYER")) { extern bool InputLastWasPad(); MpShow(InputLastWasPad()); return ""; }
     if (sscanf(key, "SOR_LIST_%d_%d", &id, &choice) == 2 && id >= kMenuRowId0 && id < kMenuRowId0 + kMenuRows)
         return ListLabel(id - kMenuRowId0, choice);
     if (sscanf(key, "SOR_SET_%d_%d", &id, &choice) == 2 && id >= kMenuRowId0 && id < kMenuRowId0 + kMenuRows) {
@@ -303,6 +315,7 @@ static const char* Answer(const char* key) {
 #ifdef SOR_DEV
 volatile LONG g_devLookupLog = 0;      // dev: log the next n text lookups (menulog <n>)
 #endif
+volatile LONG g_devMapSelf = 0;      // developer tests: this PC's player on the map too
 static const char* Hook_Lookup(void* table, const char* key) {
 #ifdef SOR_DEV
     if (g_devLookupLog > 0 && key) { LONG n = InterlockedDecrement(&g_devLookupLog); if (n >= 0) Log("dev: lookup %s", key); }

@@ -303,6 +303,9 @@ static void Run(char* line) {
     else if (IEquals(cmd, "restart")) RestartGame();
     else if (IEquals(cmd, "menulog") && a1) { extern volatile LONG g_devLookupLog; InterlockedExchange(&g_devLookupLog, atoi(a1)); Log("dev: logging the next %d text lookups", atoi(a1)); }
     else if (IEquals(cmd, "updprompt")) { extern void DevUpdatePrompt(const char*); DevUpdatePrompt(a1); Log("dev: update question shown"); }
+    else if (IEquals(cmd, "mp")) { extern void DevMp(const char*); DevMp(a1); }
+    else if (IEquals(cmd, "mapself") && a1) { extern volatile LONG g_devMapSelf; InterlockedExchange(&g_devMapSelf, atoi(a1)); Log("dev: this player on the map %s", atoi(a1) ? "on" : "off"); }
+    else if (IEquals(cmd, "mapyaw") && a1 && a2) { extern volatile float g_mapYawAdd, g_mapYawSign; g_mapYawAdd = (float)atof(a1); g_mapYawSign = (float)atof(a2); Log("dev: map heading = %.0f * atan2 + %.0f", g_mapYawSign, g_mapYawAdd); }
     else if (IEquals(cmd, "update")) {   // swap in xinput9_1_0.new.dll (a loaded DLL can be renamed, not overwritten), then restart
         char cur[MAX_PATH], nw[MAX_PATH], old[MAX_PATH];
         snprintf(cur, sizeof cur, "%s\\xinput9_1_0.dll", GameDir()); snprintf(nw, sizeof nw, "%s\\xinput9_1_0.new.dll", GameDir()); snprintf(old, sizeof old, "%s\\xinput9_1_0.old.dll", GameDir());

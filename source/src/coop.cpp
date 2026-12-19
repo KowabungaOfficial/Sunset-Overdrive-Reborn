@@ -89,6 +89,27 @@ static void GotoHostJob(void*) {
     WarpBeside(me, host, "brought next to the host");
 }
 void CoopGotoHost() { if (s_ok && !RunOnGameThread(GotoHostJob, nullptr)) Log("Co-op: not in the game world"); }
+// Teleport to a friend (the Multiplayer screen): this PC's hero goes beside the named player's hero. The name is matched
+// to a hero by where that player's game says they are; a player whose hero this PC's world does not have yet (far
+// away) is reached by their position, with a loading screen.
+const char* LinkNameNear(const float* xyz, float maxDist); bool LinkPosOf(const char* name, float* xyz);
+static char s_gotoName[40];
+static void GotoPlayerJob(void*) {
+    Hero h[32]; int n = Heroes(h, 32); Hero* me = nullptr; for (int i = 0; i < n; i++) if (h[i].mine) { me = &h[i]; break; }
+    if (!me) { Log("Co-op: teleport: this PC's hero is not in the world"); return; }
+    Hero* to = nullptr; int others = 0; Hero* only = nullptr;
+    for (int i = 0; i < n; i++) if (!h[i].mine) { others++; only = &h[i]; const char* nm = LinkNameNear(&h[i].m[12], 25.f); if (nm && !strcmp(nm, s_gotoName)) { to = &h[i]; break; } }
+    if (!to && others == 1) to = only;
+    char why[96]; snprintf(why, sizeof why, "teleported to %s", s_gotoName);
+    if (to) { WarpBeside(*me, *to, why); return; }
+    float p[3]; if (!LinkPosOf(s_gotoName, p)) { Log("Co-op: teleport: %s's position is not known", s_gotoName); OverlayNotify("Could not find that player"); return; }
+    Hero t = *me; alignas(16) static float m[16]; memcpy(m, me->m, sizeof m); m[12] = p[0]; m[13] = p[1]; m[14] = p[2]; t.m = m;
+    WarpBeside(*me, t, why);
+}
+void CoopGotoPlayer(const char* name) {
+    snprintf(s_gotoName, sizeof s_gotoName, "%s", name ? name : "");
+    if (!s_ok || !RunOnGameThread(GotoPlayerJob, nullptr)) { Log("Co-op: teleport: not in the game world"); OverlayNotify("Teleporting works in the game world"); }
+}
 
 // Every game tick (from OnlineTick): a guest who has been far from the host for a few seconds is brought along.
 static ULONGLONG s_farSince = 0, s_joinedAt = 0, s_lastWarp = 0;
@@ -298,6 +319,14 @@ bool CoopWarpMe(const float* at) {
     typedef void (*Warp_t)(void* comp, const float* mat, uint8_t flags, void* lookAt, int extra);
     ((Warp_t)(Base() + kWarp))(me->comp, m, 0x80, nullptr, 0);
     return true;
+}
+// This PC's hero's heading, in degrees, for the arrow on the other players' maps (the map's own convention: see SorAllies).
+volatile float g_mapYawAdd = 0, g_mapYawSign = -1;      // checked in the game: matches the heading it gives its own arrow
+bool CoopMyHeroYaw(float* deg) {
+    Hero h[16]; int n = Heroes(h, 16);
+    for (int i = 0; i < n; i++) if (h[i].mine) { float fx = h[i].m[8], fz = h[i].m[10]; if (fx * fx + fz * fz < 1e-6f) return false;
+        *deg = g_mapYawSign * atan2f(fx, fz) * 57.29578f + g_mapYawAdd; return true; }
+    return false;
 }
 // Another player's hero (the oldest one this PC sees: the host's), game thread only.
 bool CoopOtherHeroPos(float* xyz) {

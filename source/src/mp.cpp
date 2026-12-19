@@ -1,0 +1,364 @@
+// The Multiplayer screen: a full screen in the game's colours, made for the controller first (mouse and keyboard work
+// too). MULTIPLAYER on the title screen opens it instead of the F10 menu's page, and MULTIPLAYER in the pause menu's
+// Options opens its in-game version.
+//
+//   Title screen   Your name first, only if it was never chosen (the on-screen keyboard only for a controller; with
+//                  the keyboard and mouse you just type). Then: HOST A GAME (the kind of game, how players connect,
+//                  the world list; then Continue, Load Game or New Game: the mod hosts and the title screen goes on by
+//                  itself), JOIN A GAME (the world list, refreshed by itself; A joins), JOIN WITH AN INVITE CODE,
+//                  YOUR NAME, BACK.
+//   In a game      TELEPORT TO A FRIEND (the list of the other players), START CHAOS SQUAD and PLAY ONLINE (from single
+//                  player: the mod goes back to the title screen, hosts and continues your game), BACK TO SINGLE PLAYER
+//                  (leaves the online game and continues your own), the invite code while hosting, CLOSE.
+//
+// The title screen does what the mod asks through its SorPoll (menupatch.py): "C" Continue Game, "L" Load Game,
+// "N" New Game, each only when it applies (no saves: no Continue). A request stays until the title screen says it
+// was done (SOR_TITLE_CHOSE), for at most 20 seconds.
+#include "common.h"
+
+enum Scr { kClosed, kName, kMain, kHost, kJoin, kCode, kBusy, kGame, kTeleport, kMessage };
+static volatile LONG s_scr = kClosed;
+static SRWLOCK s_lock = SRWLOCK_INIT;
+static int s_sel = 0, s_top = 0;                 // the row under the cursor; the first row shown (long lists)
+static bool s_pad = true;                        // the last input came from a controller (the on-screen keyboard shows)
+static char s_text[40]; static int s_kr = 0, s_kc = 0, s_caps = 1;     // a name or an invite code being typed
+static int s_afterName = kMain;
+static char s_msg[200];                          // kBusy / kMessage
+static int s_busyFor = 0; static ULONGLONG s_busySince = 0;    // 1 joining
+static WorldListItem s_list[40]; static int s_listN = 0; static ULONGLONG s_listAt = 0;
+static char s_others[8][40]; static int s_otherN = 0;
+static float s_rect[16][4]; static int s_rectN = 0;            // the rows on screen, for the mouse
+static int s_saves = -1;                         // saves the title screen has (HOST A GAME)
+bool InWorld(); bool SplitGuest(); int LinkRole(); int LinkPlayers(); int LinkNames(char (*out)[40], int max);
+static void Change(int d);
+extern const char* const kOskRows[4];
+void NameChanged(); const char* PlayerDisplayNameDefault();
+
+// ---- what the title screen should do next (SOR_TITLE_POLL), and what to do once back at the title screen
+static volatile LONG s_titleCmd = 0; static ULONGLONG s_titleCmdAt = 0;
+static volatile LONG s_pending = 0;     // at the title screen: 'h' host, then the command; 'w' wait until hosting, then the command; 'c' the command
+static volatile LONG s_pendingCmd = 0; static int s_pendingType = 0; static ULONGLONG s_hostedAt = 0;
+static ULONGLONG s_lastPoll = 0, s_titleSince = 0;
+static int s_restoreType = -1;          // the "kind of game" setting before START CHAOS SQUAD changed it
+int SavesCount();
+static void Close();
+void TitleCommand(char c) {
+    Close();
+    if (c == 'C' || c == 'L' || c == 'N') { int n = SavesCount(); if (n == 0) { if (c == 'N') c = 'F'; else { Log("Title screen: no saves to continue"); return; } } }
+    s_titleCmdAt = GetTickCount64(); InterlockedExchange(&s_titleCmd, c);
+    Log("Title screen: asked to %s", c == 'C' ? "continue the game" : c == 'L' ? "open Load Game" : c == 'N' ? "start a new game (its save slots)" : "start the first new game");
+}
+void TitleCommandDone() { if (s_titleCmd) Log("Title screen: done"); InterlockedExchange(&s_titleCmd, 0); }
+static void Pending(char what, char cmd, int type) { s_pendingType = type; s_hostedAt = 0; InterlockedExchange(&s_pendingCmd, cmd); InterlockedExchange(&s_pending, what); }
+// Split screen started from the lobby: once every player's copy is connected (or after 90 seconds), player 1's
+// title screen continues or starts the new game chosen there.
+static volatile LONG s_splitCmd = 0; static int s_splitN = 0; static ULONGLONG s_splitAt = 0;
+void MpAfterSplit(char cmd, int players) { s_splitN = players; s_splitAt = GetTickCount64(); InterlockedExchange(&s_splitCmd, cmd); Log("Split screen: %s once every player is in", cmd == 'N' ? "a new game" : "continuing"); }
+// Each frame the title screen is shown (from menu.cpp: player 1's copy and any single game).
+const char* MpTitlePoll() {
+    ULONGLONG now = GetTickCount64();
+    if (LONG sc = s_splitCmd) {
+        int in = LinkPlayers();
+        if (in >= s_splitN || now - s_splitAt > 90000) { InterlockedExchange(&s_splitCmd, 0); Log("Split screen: %d of %d players connected: going on", in, s_splitN); TitleCommand((char)sc); }
+    }
+    if (now - s_lastPoll > 1000) s_titleSince = now;          // the title screen is (back) up: let it settle first
+    s_lastPoll = now;
+    if (s_scr == kGame || s_scr == kTeleport) { Log("Multiplayer screen: closed (back at the title screen)"); Close(); }
+    LONG p = s_pending;
+    if (!p && s_restoreType >= 0 && OnlineGetInfo().phase == 0) { cfg.gameType = s_restoreType; s_restoreType = -1; SaveSettings(); Log("Multiplayer: the kind of game to host is back to %s", cfg.gameType == 1 ? "free roam" : cfg.gameType == 2 ? "Chaos Squad" : "story co-op"); }
+    static ULONGLONG offlineAsked = 0;
+    if (p && p != 'w' && now - s_titleSince > 1500) {
+        // the game's own exit can leave its online session up at the title screen (still "hosting"): it is closed
+        // first (the title screen comes back with the offline session), then the game goes on
+        int ph = OnlineGetInfo().phase;
+        if ((ph == 1 || ph == 4) && (!offlineAsked || now - offlineAsked < 10000)) {
+            if (!offlineAsked) { offlineAsked = now; Log("Multiplayer: the game's session is still online at the title screen: closing it"); OnlineLeave(); }
+            return "";
+        }
+        offlineAsked = 0;
+        extern void OnlineDisconnect(); OnlineDisconnect();          // the mod's side of the game that was left
+    }
+    if (p && now - s_titleSince > 1500) {
+        if (p == 'h') {
+            if (s_pendingType != cfg.gameType && s_restoreType < 0) s_restoreType = cfg.gameType;   // a Chaos Squad match from the pause menu: the host setting comes back afterwards
+            cfg.gameType = s_pendingType; OnlineHost(); s_hostedAt = now; InterlockedExchange(&s_pending, 'w');
+            Log("Multiplayer: hosting (%s), then %s", s_pendingType == 2 ? "Chaos Squad" : s_pendingType == 1 ? "free roam" : "story co-op", s_pendingCmd == 'C' ? "continuing" : "the title screen's choice");
+        } else if (p == 'w') {
+            if (OnlineGetInfo().phase == 1) { InterlockedExchange(&s_pending, 0); TitleCommand((char)s_pendingCmd); }
+            else if (!strncmp(OnlineStatus(), "Could not host", 14) || (s_hostedAt && now - s_hostedAt > 30000)) {
+                InterlockedExchange(&s_pending, 0); Log("Multiplayer: hosting did not start (%s)", OnlineStatus()); OverlayNotify(OnlineStatus());
+            } else if (!s_hostedAt) s_hostedAt = now;
+        } else { InterlockedExchange(&s_pending, 0); TitleCommand((char)s_pendingCmd); }
+    }
+    LONG c = s_titleCmd;
+    if (c && now - s_titleCmdAt > 20000) { Log("Title screen: the request was not taken"); InterlockedExchange(&s_titleCmd, 0); return ""; }
+    if (c && now - s_titleSince < 1500) return "";
+    static char b[2]; b[0] = (char)c; b[1] = 0; return c ? b : "";
+}
+
+// ---- opening and closing
+bool MpOpen() { return s_scr != kClosed; }
+bool MpUsingPad() { return s_pad; }
+static void Go(int scr) { s_scr = scr; s_sel = 0; s_top = 0; }
+static void StartEntry(const char* initial, int after) { snprintf(s_text, sizeof s_text, "%s", initial); s_kr = s_kc = 0; s_caps = 1; s_afterName = after; }
+void MpShow(bool fromPad) {
+    if (SplitGuest()) { OverlayNotify("Split screen: player 1's game runs multiplayer"); return; }
+    AcquireSRWLockExclusive(&s_lock);
+    s_pad = fromPad;
+    OnlineInfo o = OnlineGetInfo();
+    if (!o.ready) { snprintf(s_msg, sizeof s_msg, "Multiplayer is not available: this copy of the game is not the 2018 Steam release the mod knows."); Go(kMessage); }
+    else if (InWorld()) Go(kGame);
+    else if (o.phase == 1 || o.phase >= 3) Go(kGame);
+    else if (!cfg.nameChosen) { StartEntry(PlayerDisplayName(), kMain); Go(kName); }
+    else Go(kMain);
+    WorldListStart();
+    ReleaseSRWLockExclusive(&s_lock);
+    Log("Multiplayer screen: open (%s)", s_scr == kGame ? "in a game" : "title screen");
+}
+static void Close() { Go(kClosed); }
+void MpClose() { if (MpOpen()) Close(); }
+
+// ---- the rows of each screen
+struct Row { char label[64]; char value[72]; bool arrows, on; };
+static int Rows(Row* r, int max) {
+    int n = 0; auto add = [&](const char* l, const char* v, bool arrows, bool on) { if (n < max) { snprintf(r[n].label, 64, "%s", l); snprintf(r[n].value, 72, "%s", v ? v : ""); r[n].arrows = arrows; r[n].on = on; n++; } };
+    OnlineInfo o = OnlineGetInfo();
+    switch (s_scr) {
+    case kMain: {
+        char nm[64]; snprintf(nm, sizeof nm, "%s", PlayerDisplayName());
+        add("HOST A GAME", "", false, true); add("JOIN A GAME", "", false, true); add("JOIN WITH AN INVITE CODE", "", false, true);
+        add("YOUR NAME", nm, false, true); add("BACK", "", false, true); break; }
+    case kHost: {
+        static const char* types[] = { "STORY CO-OP (UP TO 4)", "FREE ROAM (UP TO 8)", "CHAOS SQUAD (UP TO 8)" };
+        static const char* nets[] = { "INTERNET", "P2P", "YOUR OWN NETWORK" };
+        add("GAME", types[cfg.gameType % 3], true, true);
+        add("PLAYERS CONNECT", nets[cfg.netMode % 3], true, true);
+        add("WORLD LIST", cfg.netMode == 2 ? "YOUR NETWORK SEES IT" : cfg.mpPublic ? "SHOWN TO EVERYONE" : "INVITE CODE ONLY", cfg.netMode != 2, cfg.netMode != 2);
+        if (s_saves > 0) { add("HOST AND CONTINUE GAME", "", false, true); add("HOST AND LOAD GAME", "", false, true); }
+        add("HOST AND START A NEW GAME", "", false, true);
+        add("BACK", "", false, true); break; }
+    case kJoin: {
+        for (int i = 0; i < s_listN && n < max - 1; i++) {
+            const WorldListItem& g = s_list[i]; char v[72];
+            snprintf(v, sizeof v, "%d/%d  %s%s", g.players, g.maxPlayers == 8 ? 8 : 4, g.inWorld ? (g.maxPlayers == 8 ? "FREE ROAM" : "STORY") : "TITLE SCREEN", strcmp(g.version, SOR_VERSION) ? "  (OTHER VERSION)" : "");
+            add(g.name, v, false, true);
+        }
+        add("BACK", "", false, true); break; }
+    case kGame: {
+        bool guest = o.phase >= 3, host = o.phase == 1;
+        add("TELEPORT TO A FRIEND", s_otherN ? "" : "NOBODY ELSE HERE", false, s_otherN > 0);
+        extern int LinkHostGameType(); bool chaosOn = host && LinkHostGameType() == 2;
+        if (!guest && !chaosOn) add(host ? "SWITCH TO CHAOS SQUAD" : "START CHAOS SQUAD", "", false, InWorld() || host);
+        if (!host && !guest) add("PLAY ONLINE: HOST THIS WORLD", "", false, InWorld());
+        if (host || guest) add("BACK TO SINGLE PLAYER", "", false, true);
+        if (host && *OnlineCode()) add("INVITE CODE", OnlineCode(), false, true);
+        add("CLOSE", "", false, true); break; }
+    case kTeleport: {
+        for (int i = 0; i < s_otherN && n < max - 1; i++) add(s_others[i], "", false, true);
+        add("BACK", "", false, true); break; }
+    case kMessage: add("OK", "", false, true); break;
+    default: break;
+    }
+    return n;
+}
+static void Refresh() {
+    ULONGLONG now = GetTickCount64();
+    if (s_scr == kJoin && now - s_listAt > 1500) { s_listN = OnlineList(s_list, 40); s_listAt = now; }
+    if (s_scr == kGame || s_scr == kTeleport) {
+        char names[8][40]; int n = LinkNames(names, 8); const char* me = PlayerDisplayName(); s_otherN = 0;
+        extern const char* LinkMyName(); const char* mine = LinkMyName();
+        for (int i = 0; i < n; i++) if (strcmp(names[i], mine && *mine ? mine : me)) snprintf(s_others[s_otherN++], 40, "%s", names[i]);
+    }
+    if (s_scr == kBusy && s_busyFor == 1) {            // joining: the game's own loading screen takes over once the join is under way
+        OnlineInfo o = OnlineGetInfo();
+        if (o.phase == 4 || InWorld()) Close();
+        else if (o.phase == 0 && now - s_busySince > 2500) { snprintf(s_msg, sizeof s_msg, "Could not join. %s", OnlineStatus()); Go(kMessage); }
+        else if (now - s_busySince > 60000) { snprintf(s_msg, sizeof s_msg, "Joining is taking long. %s", OnlineStatus()); Go(kMessage); }
+    }
+}
+static int CountRows() { Row r[44]; return Rows(r, 44); }
+static void Move(int d) {
+    Row r[44]; int n = Rows(r, 44); if (!n) return;
+    for (int k = 0; k < n; k++) { s_sel = (s_sel + d + n) % n; if (r[s_sel].on) break; }
+}
+
+// ---- actions
+static void NameDone() {
+    char* a = s_text; while (*a == ' ') a++; size_t l = strlen(a); while (l && a[l - 1] == ' ') a[--l] = 0;
+    if (!*a || !strcmp(a, PlayerDisplayNameDefault())) *cfg.playerName = 0; else snprintf(cfg.playerName, sizeof cfg.playerName, "%s", a);
+    cfg.nameChosen = 1; SaveSettings(); NameChanged();
+    Log("Names: chosen \"%s\"%s", PlayerDisplayName(), *cfg.playerName ? "" : " (the default)");
+    Go(s_afterName);
+}
+static void CodeDone() {
+    if (!*s_text) { Go(kMain); return; }
+    if (OnlineJoin(s_text)) { s_busyFor = 1; s_busySince = GetTickCount64(); snprintf(s_msg, sizeof s_msg, "Joining %s...", s_text); Go(kBusy); }
+    else { snprintf(s_msg, sizeof s_msg, "That is not an invite code or address. %s", OnlineStatus()); Go(kMessage); }
+}
+// Back to the title screen (leaving any online game), then host and/or continue there (MpTitlePoll).
+// From the pause menu the game leaves its own way (EXIT TO MAIN MENU, through SorPausePoll in the pause menu's Options);
+// if nothing takes the request within 1.5 seconds (the screen was opened another way), the mod leaves (OnlineLeave).
+static volatile LONG s_pauseExit = 0;
+const char* MpPausePoll() { return InterlockedExchange(&s_pauseExit, 0) == 1 ? "x" : ""; }
+static void LeaveThen(char what, int type) {
+    Pending(what, 'C', type);
+    Log("Multiplayer screen: back to the title screen, then %s", what == 'h' ? (type == 2 ? "host Chaos Squad and continue" : "host and continue") : "continue the game");
+    Close(); InterlockedExchange(&s_pauseExit, 1);
+    CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(1500);
+        if (InterlockedExchange(&s_pauseExit, 0) == 1) { Log("Multiplayer screen: leaving the game"); OnlineLeave(); }
+        else Log("Multiplayer screen: the game leaves its own way (exit to the title screen)");
+        return 0; }, nullptr, 0, nullptr));
+}
+extern void CoopGotoPlayer(const char* name);
+static void Activate(int i) {
+    Row r[44]; int n = Rows(r, 44); if (i < 0 || i >= n || !r[i].on) return;
+    const char* lab = r[i].label;
+    switch (s_scr) {
+    case kMain:
+        if (i == 0) { s_saves = SavesCount(); Go(kHost); }
+        else if (i == 1) { s_listAt = 0; OnlineRefreshList(); Go(kJoin); }
+        else if (i == 2) { StartEntry("", kMain); Go(kCode); }
+        else if (i == 3) { StartEntry(PlayerDisplayName(), kMain); Go(kName); }
+        else Close();
+        break;
+    case kHost:
+        if (i <= 2) { Change(1); break; }        // the settings: A changes them too (and left / right)
+        if (!strcmp(lab, "BACK")) { Go(kMain); break; }
+        SaveSettings(); Close();
+        Pending('h', !strcmp(lab, "HOST AND CONTINUE GAME") ? 'C' : !strcmp(lab, "HOST AND LOAD GAME") ? 'L' : 'N', cfg.gameType);
+        break;
+    case kJoin:
+        if (i == n - 1) { Go(kMain); break; }
+        if (i < s_listN) { snprintf(s_msg, sizeof s_msg, "Joining %s...", s_list[i].name); if (OnlineJoinListed(s_list[i])) { s_busyFor = 1; s_busySince = GetTickCount64(); Go(kBusy); } else { snprintf(s_msg, sizeof s_msg, "Could not join. %s", OnlineStatus()); Go(kMessage); } }
+        break;
+    case kGame:
+        if (!strcmp(lab, "TELEPORT TO A FRIEND")) Go(kTeleport);
+        else if (!strcmp(lab, "SWITCH TO CHAOS SQUAD") || !strcmp(lab, "START CHAOS SQUAD")) LeaveThen('h', 2);
+        else if (!strncmp(lab, "PLAY ONLINE", 11)) LeaveThen('h', cfg.gameType == 2 ? 0 : cfg.gameType);
+        else if (!strcmp(lab, "BACK TO SINGLE PLAYER")) LeaveThen('c', 0);
+        else if (!strcmp(lab, "INVITE CODE")) { extern void CopyTextToClipboard(const char*); CopyTextToClipboard(OnlineCode()); OverlayNotify("Invite code copied"); }
+        else Close();
+        break;
+    case kTeleport:
+        if (i == n - 1) { Go(kGame); break; }
+        CoopGotoPlayer(s_others[i]); Close();
+        break;
+    case kMessage: Go(InWorld() ? kGame : kMain); break;
+    default: break;
+    }
+}
+static void Change(int d) {
+    if (s_scr != kHost) return;
+    if (s_sel == 0) cfg.gameType = (cfg.gameType + d + 3) % 3;
+    else if (s_sel == 1) cfg.netMode = (cfg.netMode + d + 3) % 3;
+    else if (s_sel == 2 && cfg.netMode != 2) cfg.mpPublic = !cfg.mpPublic;
+}
+static void Back() {
+    switch (s_scr) {
+    case kName: if (cfg.nameChosen) Go(kMain); else Close(); break;
+    case kCode: case kHost: case kJoin: Go(kMain); break;
+    case kTeleport: Go(kGame); break;
+    case kBusy: Go(kMain); break;
+    default: Close(); break;
+    }
+}
+static bool Entry() { return s_scr == kName || s_scr == kCode; }
+static void EntryDone() { if (s_scr == kName) NameDone(); else CodeDone(); }
+static void Type(char c) { size_t l = strlen(s_text); if (l < (s_scr == kCode ? 30u : 23u)) { s_text[l] = c; s_text[l + 1] = 0; } }
+static void Del() { size_t l = strlen(s_text); if (l) s_text[l - 1] = 0; }
+
+// ---- input: controllers (pad.cpp), keys and characters (overlay.cpp's window hook), the mouse
+void MpPad(WORD b) {
+    if (!b || !MpOpen()) return;
+    AcquireSRWLockExclusive(&s_lock); s_pad = true;
+    if (Entry()) {                                        // the on-screen keyboard: 4 rows of 10, then ABC / SPACE / DELETE / DONE
+        if (b & 1) s_kr = (s_kr + 4) % 5; if (b & 2) s_kr = (s_kr + 1) % 5;
+        if (b & 4) s_kc = (s_kc + 9) % 10; if (b & 8) s_kc = (s_kc + 1) % 10;
+        if (b & 0x4000) Del();                                                    // X
+        if (b & 0x2000) Back();                                                   // B
+        else if (b & 0x8000 || b & 0x10) EntryDone();                             // Y or START
+        else if (b & 0x1000) {
+            if (s_kr < 4) { char c = kOskRows[s_kr][s_kc]; if (!s_caps && c >= 'A' && c <= 'Z') c += 32; Type(c); }
+            else if (s_kc < 2) s_caps = !s_caps; else if (s_kc < 5) { if (*s_text) Type(' '); } else if (s_kc < 7) Del(); else EntryDone();
+        }
+    } else if (s_scr == kBusy) { if (b & 0x2000) Back(); }
+    else {
+        if (b & 1) Move(-1); if (b & 2) Move(1);
+        if (b & 4) Change(-1); if (b & 8) Change(1);
+        if (b & 0x1000) Activate(s_sel);
+        else if (b & 0x2000) Back();
+        else if (b & 0x4000 && s_scr == kJoin) { OnlineRefreshList(); s_listAt = 0; }
+    }
+    ReleaseSRWLockExclusive(&s_lock);
+}
+void MpKey(UINT vk) {
+    if (!MpOpen()) return;
+    AcquireSRWLockExclusive(&s_lock); s_pad = false;
+    if (Entry()) { if (vk == VK_RETURN) EntryDone(); else if (vk == VK_BACK) Del(); else if (vk == VK_ESCAPE) Back(); }
+    else if (s_scr == kBusy) { if (vk == VK_ESCAPE) Back(); }
+    else {
+        if (vk == VK_UP) Move(-1); else if (vk == VK_DOWN || vk == VK_TAB) Move(1);
+        else if (vk == VK_LEFT) Change(-1); else if (vk == VK_RIGHT) Change(1);
+        else if (vk == VK_RETURN || vk == VK_SPACE) Activate(s_sel);
+        else if (vk == VK_ESCAPE || vk == VK_BACK) Back();
+        else if (vk == VK_F5 && s_scr == kJoin) { OnlineRefreshList(); s_listAt = 0; }
+    }
+    ReleaseSRWLockExclusive(&s_lock);
+}
+void MpChar(wchar_t c) {
+    if (!MpOpen() || !Entry() || c < 32 || c > 126) return;
+    AcquireSRWLockExclusive(&s_lock); s_pad = false; Type((char)c); ReleaseSRWLockExclusive(&s_lock);
+}
+void MpMouse(float x, float y, bool click) {
+    if (!MpOpen()) return;
+    AcquireSRWLockExclusive(&s_lock);
+    for (int i = 0; i < s_rectN; i++) if (x >= s_rect[i][0] && x <= s_rect[i][2] && y >= s_rect[i][1] && y <= s_rect[i][3]) {
+        s_sel = i + s_top;
+        if (click) { s_pad = false; Row r[44]; Rows(r, 44); if (r[s_sel].arrows) Change(x > (s_rect[i][0] + s_rect[i][2]) / 2 ? 1 : -1); else Activate(s_sel); }
+        break;
+    }
+    ReleaseSRWLockExclusive(&s_lock);
+}
+
+// ---- what to draw (overlay.cpp draws it)
+void MpView(MpViewData* v) {
+    AcquireSRWLockExclusive(&s_lock);
+    Refresh();
+    memset(v, 0, sizeof *v); v->pad = s_pad;
+    OnlineInfo o = OnlineGetInfo();
+    switch (s_scr) {
+    case kName: v->title = cfg.nameChosen ? "YOUR NAME" : "MULTIPLAYER"; snprintf(v->sub, sizeof v->sub, cfg.nameChosen ? "Other players see it over your character and in the list of games." : "First, your name: other players see it over your character and in the list of games."); break;
+    case kCode: v->title = "JOIN WITH AN INVITE CODE"; snprintf(v->sub, sizeof v->sub, "The host's invite code (like SO-4F8K-2QZ), or their address."); break;
+    case kHost: v->title = "HOST A GAME"; snprintf(v->sub, sizeof v->sub, "%s", cfg.gameType == 0 ? "You play your story with every cutscene; up to 3 friends come along." : cfg.gameType == 1 ? "Up to 7 friends in your world. A story mission takes you and 3 of them." : "Your world becomes a Chaos Squad match for up to 8. Your story save never changes."); break;
+    case kJoin: v->title = "JOIN A GAME"; snprintf(v->sub, sizeof v->sub, s_listN ? "Games on your network and on the world list." : "Looking for games... Games on your network show up by themselves; public games from the world list too."); break;
+    case kGame: v->title = "MULTIPLAYER";
+        { extern int LinkHostGameType(); int gt = LinkHostGameType();
+          snprintf(v->sub, sizeof v->sub, "%s", o.phase == 1 ? (gt == 2 ? "You are hosting a Chaos Squad match." : gt == 1 ? "You are hosting free roam." : "You are hosting story co-op.")
+                                              : o.phase >= 3 ? (gt == 2 ? "You are in a friend's Chaos Squad match." : "You are in a friend's game.") : "You are playing single player."); }
+        if (o.phase == 1 || o.phase >= 3) { int p = LinkPlayers(); snprintf(v->status, sizeof v->status, "%d player%s in the game", p, p == 1 ? "" : "s"); }
+        break;
+    case kTeleport: v->title = "TELEPORT TO A FRIEND"; snprintf(v->sub, sizeof v->sub, "You appear next to them."); break;
+    case kBusy: v->title = "MULTIPLAYER"; snprintf(v->sub, sizeof v->sub, "%s", s_msg); snprintf(v->status, sizeof v->status, "%s", OnlineStatus()); break;
+    case kMessage: v->title = "MULTIPLAYER"; snprintf(v->sub, sizeof v->sub, "%s", s_msg); break;
+    default: v->title = "MULTIPLAYER"; snprintf(v->sub, sizeof v->sub, "Play together: host your world, or join a friend's.");
+        if (*OnlineStatus()) snprintf(v->status, sizeof v->status, "%s", OnlineStatus()); break;
+    }
+    if (Entry()) {
+        v->entry = true; v->osk = s_pad; snprintf(v->text, sizeof v->text, "%s", s_text); v->kr = s_kr; v->kc = s_kc; v->caps = s_caps;
+        snprintf(v->entryLabel, sizeof v->entryLabel, "%s", s_scr == kName ? "YOUR NAME" : "INVITE CODE OR ADDRESS");
+        v->hint = s_pad ? "D-pad: move    A: type    X: delete    Y: done    B: back" : "Type, then ENTER.    ESC: back";
+    } else if (s_scr != kBusy) {
+        Row r[44]; int n = Rows(r, 44); if (s_sel >= n) s_sel = n ? n - 1 : 0;
+        if (n && !r[s_sel].on) for (int k = 1; k < n; k++) if (r[(s_sel + k) % n].on) { s_sel = (s_sel + k) % n; break; }   // never on a greyed-out row
+        const int show = 9; if (s_sel < s_top) s_top = s_sel; if (s_sel >= s_top + show) s_top = s_sel - show + 1; if (s_top > n - show) s_top = n > show ? n - show : 0;
+        for (int i = s_top; i < n && v->n < show; i++) { MpRowView& w = v->rows[v->n++]; memcpy(w.label, r[i].label, 64); memcpy(w.value, r[i].value, 72); w.arrows = r[i].arrows; w.on = r[i].on; w.sel = i == s_sel; }
+        v->more = n > s_top + show;
+        v->hint = s_scr == kJoin ? "A: join    X: refresh    B: back" : s_scr == kHost ? "D-pad left / right: change    A: choose    B: back" : "A: choose    B: back";
+        if (!s_pad) v->hint = s_scr == kJoin ? "ENTER or click: join    F5: refresh    ESC: back" : s_scr == kHost ? "Arrows or click: change    ENTER: choose    ESC: back" : "ENTER or click: choose    ESC: back";
+    } else v->hint = "B / ESC: back";
+    ReleaseSRWLockExclusive(&s_lock);
+}
+void MpRowRects(const float (*r)[4], int n) { AcquireSRWLockExclusive(&s_lock); s_rectN = n > 16 ? 16 : n; memcpy(s_rect, r, sizeof(float) * 4 * s_rectN); ReleaseSRWLockExclusive(&s_lock); }
+#ifdef SOR_DEV
+void DevMp(const char* what) { if (!strcmp(what, "show")) MpShow(true); else if (!strcmp(what, "close")) Close(); else Log("dev: mp show|close"); }
+#endif

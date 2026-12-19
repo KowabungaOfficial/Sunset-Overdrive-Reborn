@@ -59,6 +59,19 @@ LRESULT OverlayWndProc(HWND h, UINT m, WPARAM w, LPARAM l, bool* eaten) {
         if (down || up || m == WM_CHAR || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST && m != WM_LBUTTONUP && m != WM_RBUTTONUP)) { *eaten = !up; return 0; }
         return 0;
     }
+    extern bool MpOpen(); extern void MpKey(UINT); extern void MpChar(wchar_t); extern void MpMouse(float, float, bool);
+    if (MpOpen() && !OverlayOpen()) {                // the Multiplayer screen: arrows, ENTER, ESC, typing, or the mouse
+        bool rep = l & 0x40000000;
+        if (down && (!rep || w == VK_BACK || w == VK_UP || w == VK_DOWN || w == VK_LEFT || w == VK_RIGHT)) MpKey((UINT)w);
+        if (m == WM_CHAR) MpChar((wchar_t)w);
+        if (m == WM_LBUTTONDOWN || m == WM_MOUSEMOVE) { RECT cr; GetClientRect(h, &cr); unsigned bw = 0, bh = 0; OverlaySize(&bw, &bh);
+            float sx = cr.right > 0 && bw ? bw / (float)cr.right : 1, sy = cr.bottom > 0 && bh ? bh / (float)cr.bottom : 1;
+            MpMouse(GET_X_LPARAM(l) * sx, GET_Y_LPARAM(l) * sy, m == WM_LBUTTONDOWN); }
+        if (m == WM_SETCURSOR && LOWORD(l) == HTCLIENT) { SetCursor(nullptr); *eaten = true; return TRUE; }
+        if ((down || up) && (int)w == cfg.menuKey) { if (down && !rep) OverlayToggle(); *eaten = true; return 0; }
+        if (down || up || m == WM_CHAR || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST && m != WM_LBUTTONUP && m != WM_RBUTTONUP)) { *eaten = !up; return 0; }
+        return 0;
+    }
     if ((down || up) && (int)w == cfg.menuKey) { if (down && !(l & 0x40000000)) OverlayToggle(); *eaten = true; return 0; }
     if ((down || up) && cfg.screenshotKey && (int)w == cfg.screenshotKey) { if (down && !(l & 0x40000000)) RequestScreenshot(); *eaten = true; return 0; }
 #ifdef SOR_DEV
@@ -302,6 +315,7 @@ static void CopyText(const char* t) {
     if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, n)) { memcpy(GlobalLock(h), t, n); GlobalUnlock(h); if (!SetClipboardData(CF_TEXT, h)) GlobalFree(h); }
     CloseClipboard();
 }
+void CopyTextToClipboard(const char* t) { CopyText(t); }
 static void PageMultiplayer() {
     OnlineInfo o = OnlineGetInfo(); WorldListStart();
     Section("Single player or multiplayer");
@@ -597,7 +611,7 @@ static void JoinScreen(float w, float h) {
     const ImU32 kT = IM_COL32(245, 242, 250, 255), kD = IM_COL32(170, 160, 190, 255), kP = IM_COL32(255, 46, 135, 255), kO = IM_COL32(255, 176, 0, 255);
     auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) {
         ImVec2 sz = f->CalcTextSizeA(size, FLT_MAX, 0, t); dl->AddText(f, size, ImVec2(x - sz.x * align, y), c, t); };
-    float cx = w * .5f, top = h * .16f;
+    float cx = w * .5f, top = h * .08f;
     text(s_big, 76 * u, cx, top, kP, "SPLIT SCREEN", .5f);
     text(s_body, 30 * u, cx, top + 100 * u, kT, "Each player: press A on your controller, or ENTER on the keyboard for the keyboard and mouse.", .5f);
     extern bool SplitSeatEditing(int, char*, int*, int*, int*); extern const char* SplitSeatName(int); extern const char* const kOskRows[4];
@@ -643,9 +657,22 @@ static void JoinScreen(float w, float h) {
         }
     }
     float yl = y0 + ch + 56 * u;
+    {   // player 1: continue or a new game
+        extern int SplitStartChoice(int*); int saves = -1; int ch2 = SplitStartChoice(&saves);
+        const char* opts[2] = { "CONTINUE", "NEW GAME" }; float ow = 300 * u, ox = cx - ow - 10 * u, oy = yl;
+        text(s_head, 28 * u, ox - 30 * u, oy + 14 * u, kD, "PLAYER 1 STARTS:", 1);
+        for (int i = 0; i < 2; i++) {
+            bool sel = ch2 == i, off = i == 0 && saves == 0;
+            ImVec2 a(ox + i * (ow + 20 * u), oy), b(a.x + ow, oy + 60 * u);
+            dl->AddRectFilled(a, b, sel ? kP : IM_COL32(40, 24, 56, 235), 8 * u);
+            text(s_head, 30 * u, (a.x + b.x) * .5f, oy + 14 * u, off ? IM_COL32(110, 100, 125, 255) : kT, opts[i], .5f);
+        }
+        text(s_body, 22 * u, cx + ow + 50 * u, oy + 18 * u, kD, n >= 1 && kind[1] == 1 ? "LEFT / RIGHT" : "D-pad left / right", 0);
+        yl += 90 * u;
+    }
     text(s_body, 28 * u, cx, yl, kT, n >= 4 ? "Four players: the screen in quarters" : n == 3 ? "Three players: two on top, one across the bottom" : "Two players: one above the other", .5f);
     text(s_body, 24 * u, cx, yl + 44 * u, kD, "Player 1 plays on your own save. Players 2 to 4 each get their own copy of the game and their own saves (a copy of yours the first time).", .5f);
-    text(s_body, 24 * u, cx, yl + 78 * u, kD, "Names: F10 > Multiplayer. Cutscenes play full screen on player 1's game.", .5f);
+    text(s_body, 24 * u, cx, yl + 78 * u, kD, "Y on your controller (TAB on the keyboard) changes your name. Cutscenes play full screen on player 1's game.", .5f);
     if (*SplitJoinNote()) text(s_head, 28 * u, cx, yl + 126 * u, IM_COL32(255, 110, 90, 255), SplitJoinNote(), .5f);
     text(s_head, 30 * u, cx, h * .86f, kO, n >= 2 ? "START or SPACE: play        A or ENTER: join        B or ESC: leave" : "A or ENTER: join        B or ESC: back", .5f);
 }
@@ -718,6 +745,69 @@ static void UpdateBox(float w, float h) {
         ImGui::GetIO().AddMousePosEvent(mx, my); }
 }
 
+
+// The Multiplayer screen (mp.cpp): full screen, in the split screen join screen's colours; rows to pick, or a name /
+// invite code to type (the on-screen keyboard only with a controller).
+static void MpScreen(float w, float h) {
+    MpViewData v; MpView(&v);
+    ImDrawList* dl = ImGui::GetForegroundDrawList(); float u = h / 1080.f; if (u < .5f) u = .5f;
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(12, 6, 20, 248));
+    const ImU32 kT = IM_COL32(245, 242, 250, 255), kD = IM_COL32(170, 160, 190, 255), kP = IM_COL32(255, 46, 135, 255), kO = IM_COL32(255, 176, 0, 255);
+    auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) {
+        ImVec2 sz = f->CalcTextSizeA(size, FLT_MAX, 0, t); dl->AddText(f, size, ImVec2(x - sz.x * align, y), c, t); };
+    float cx = w * .5f, top = h * .12f, bw = 1100 * u;
+    if (bw > w - 80 * u) bw = w - 80 * u;
+    text(s_big, 76 * u, cx, top, kP, v.title ? v.title : "MULTIPLAYER", .5f);
+    { ImVec2 sz = s_body->CalcTextSizeA(30 * u, FLT_MAX, bw, v.sub); dl->AddText(s_body, 30 * u, ImVec2(cx - sz.x / 2, top + 100 * u), kT, v.sub, nullptr, bw); }
+    float y = top + 190 * u;
+    float rects[10][4] = {}; int nr = 0;
+    if (v.entry) {
+        char shown[48]; snprintf(shown, sizeof shown, "%s%s", v.text, (GetTickCount() / 500) & 1 ? "_" : " ");
+        text(s_head, 28 * u, cx, y, kD, v.entryLabel, .5f);
+        float ew = 700 * u; dl->AddRectFilled(ImVec2(cx - ew / 2, y + 44 * u), ImVec2(cx + ew / 2, y + 108 * u), IM_COL32(30, 18, 45, 255), 8 * u);
+        dl->AddRect(ImVec2(cx - ew / 2, y + 44 * u), ImVec2(cx + ew / 2, y + 108 * u), kP, 8 * u, 0, 2 * u);
+        text(s_body, 40 * u, cx, y + 52 * u, kT, shown, .5f);
+        if (v.osk) {
+            float kw = 78 * u, kh = 64 * u, kx = cx - 5 * kw, ky = y + 140 * u;
+            extern const char* const kOskRows[4];
+            for (int r = 0; r < 4; r++) for (int c = 0; c < 10; c++) {
+                ImVec2 k0(kx + c * kw, ky + r * kh), k1(k0.x + kw - 6 * u, k0.y + kh - 6 * u); bool at = r == v.kr && c == v.kc;
+                dl->AddRectFilled(k0, k1, at ? kP : IM_COL32(45, 30, 60, 255), 6 * u);
+                char ch1[2] = { kOskRows[r][c], 0 }; if (!v.caps && ch1[0] >= 'A' && ch1[0] <= 'Z') ch1[0] += 32;
+                text(s_head, 34 * u, (k0.x + k1.x) * .5f, k0.y + 13 * u, kT, ch1, .5f);
+            }
+            static const char* acts[] = { "abc", "SPACE", "DELETE", "DONE" }; static const int from[] = { 0, 2, 5, 7 }, to[] = { 2, 5, 7, 10 };
+            for (int i = 0; i < 4; i++) {
+                ImVec2 k0(kx + from[i] * kw, ky + 4 * kh), k1(kx + to[i] * kw - 6 * u, k0.y + kh - 6 * u); bool at = v.kr == 4 && v.kc >= from[i] && v.kc < to[i];
+                dl->AddRectFilled(k0, k1, at ? kP : i == 3 ? IM_COL32(40, 110, 70, 255) : IM_COL32(45, 30, 60, 255), 6 * u);
+                text(s_head, 28 * u, (k0.x + k1.x) * .5f, k0.y + 16 * u, kT, i == 0 && !v.caps ? "ABC" : acts[i], .5f);
+            }
+        }
+    } else {
+        float rh = 66 * u, x0 = cx - bw / 2, x1 = cx + bw / 2;
+        for (int i = 0; i < v.n; i++) {
+            const MpRowView& r = v.rows[i]; float ry = y + i * (rh + 8 * u);
+            rects[nr][0] = x0; rects[nr][1] = ry; rects[nr][2] = x1; rects[nr][3] = ry + rh; nr++;
+            dl->AddRectFilled(ImVec2(x0, ry), ImVec2(x1, ry + rh), r.sel ? kP : IM_COL32(40, 24, 56, 235), 8 * u);
+            ImU32 c = r.on ? kT : IM_COL32(120, 110, 135, 255);
+            text(s_head, 32 * u, x0 + 28 * u, ry + 15 * u, c, r.label, 0);
+            if (r.value[0] || r.arrows) {
+                char val[96]; snprintf(val, sizeof val, r.arrows && r.on ? "<   %s   >" : "%s", r.value);
+                text(s_body, 28 * u, x1 - 28 * u, ry + 18 * u, r.sel ? kT : kO, val, 1);
+            }
+        }
+        if (v.more) text(s_head, 30 * u, cx, y + v.n * (rh + 8 * u), kD, "...", .5f);
+    }
+    MpRowRects(rects, nr);
+    if (v.status[0]) { ImVec2 sz = s_body->CalcTextSizeA(26 * u, FLT_MAX, bw, v.status); dl->AddText(s_body, 26 * u, ImVec2(cx - sz.x / 2, h * .80f), kD, v.status, nullptr, bw); }
+    if (v.hint) text(s_head, 30 * u, cx, h * .88f, kO, v.hint, .5f);
+    if (!v.pad) {   // the mouse: ImGui draws the pointer (the game may hide its own)
+        POINT pt; HWND gw = GameWindow(); if (gw && GetCursorPos(&pt) && ScreenToClient(gw, &pt)) {
+            RECT cr; GetClientRect(gw, &cr); float mx = cr.right > 0 ? pt.x * w / (float)cr.right : (float)pt.x, my = cr.bottom > 0 ? pt.y * h / (float)cr.bottom : (float)pt.y;
+            ImGui::GetIO().AddMousePosEvent(mx, my); }
+    }
+}
+
 void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     if (!s_init) return;
     s_frameW = w; s_frameH = h;
@@ -726,30 +816,26 @@ void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     if (open != s_wasOpen) { s_wasOpen = open;
         if (open) { ClipCursor(nullptr); }
         else { if (s_dirty) { SaveSettings(); s_dirty = false; } D3DSettingsChanged(); } }
-    {   // the first time: choose a name (or keep the default) before playing
-        extern bool SplitGuest(); extern bool SplitJoinOpen(); static bool asked = false;
-        if (!asked && !cfg.nameChosen && !SplitGuest() && !SplitJoinOpen() && GetTickCount() - s_startTick > 3000) {
-            asked = true; s_nameInit = false; s_page = 6; if (!open) { InterlockedExchange(&s_open, 1); open = true; s_wasOpen = true; ClipCursor(nullptr); }
-            Log("Names: first start: asking for a name");
-        }
-    }
     extern const char* SplitGuestStatus(); bool toast = GetTickCount() - s_startTick < 9000 || NoteShown() || SplitGuestStatus();
     extern bool SplitJoinOpen(); bool join = SplitJoinOpen() && !open;
     extern bool StoryPickOpen(); bool pick = StoryPickOpen() && !open && !join;
     extern bool SplitReadyBoard(int*, int*, int*); int rt, rm, rme; bool board = SplitReadyBoard(&rt, &rm, &rme);
     extern bool UpdatePromptOpen(); bool upd = UpdatePromptOpen() && !open && !join && !pick;
-    if (!open && !cfg.showFps && !toast && !join && !board && !pick && !upd) return;
+    bool mp = MpOpen() && !open && !join && !pick && !upd;
+    if (!open && !cfg.showFps && !toast && !join && !board && !pick && !upd && !mp) return;
     ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)w, (float)h);
     static LARGE_INTEGER f, last; if (!f.QuadPart) QueryPerformanceFrequency(&f); LARGE_INTEGER now; QueryPerformanceCounter(&now);
     io.DeltaTime = last.QuadPart ? (float)((now.QuadPart - last.QuadPart) / (double)f.QuadPart) : 1 / 60.f; if (io.DeltaTime <= 0 || io.DeltaTime > 1) io.DeltaTime = 1 / 60.f; last = now;
     s_scale = h / 1080.0f; if (s_scale < 0.75f) s_scale = 0.75f; io.FontGlobalScale = s_scale * 0.62f;
     if (open) FeedInput(w, h); else { io.AddMousePosEvent(-FLT_MAX, -FLT_MAX); }
-    io.MouseDrawCursor = open || upd;
+    extern bool MpUsingPad();
+    io.MouseDrawCursor = open || upd || (mp && !MpUsingPad());
     ImGui_ImplDX11_NewFrame(); ImGui::NewFrame();
     if (open) Menu(w, h);
     if (join) JoinScreen((float)w, (float)h);
     if (pick) StoryPicker((float)w, (float)h);
     if (upd) UpdateBox((float)w, (float)h);
+    if (mp) { MpScreen((float)w, (float)h); }
     if (board && !open) ReadyBoard(w, h);
     s_menuShown = open;
     if (cfg.showFps) FpsCounter(w);

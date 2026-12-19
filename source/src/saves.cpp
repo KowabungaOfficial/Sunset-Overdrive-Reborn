@@ -449,3 +449,18 @@ void InstallSaves() {
     HookExport(kb, "FindClose", (void*)Hook_FindClose, (void**)&o_FindClose);
     if (g_instance == 1) CloseHandle(CreateThread(nullptr, 0, BackupThread, nullptr, 0, nullptr));
 }
+
+// How many saves the title screen can show (every .save but the settings, in the save folder's account folders).
+int SavesCount() {
+    if (!s_rootLen) return -1;
+    int n = 0; wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", s_root);
+    WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW(pat, &d); if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || d.cFileName[0] == L'.') continue;
+        wchar_t p2[MAX_PATH]; _snwprintf(p2, MAX_PATH, L"%ls%ls\\*.save", s_root, d.cFileName);
+        WIN32_FIND_DATAW e; HANDLE g = FindFirstFileW(p2, &e); if (g == INVALID_HANDLE_VALUE) continue;
+        do if (!(e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !IsPrefs(e.cFileName)) n++; while (FindNextFileW(g, &e));
+        FindClose(g);
+    } while (FindNextFileW(h, &d));
+    FindClose(h); return n;
+}

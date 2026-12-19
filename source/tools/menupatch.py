@@ -15,7 +15,13 @@ A row reads its value with ExternalInterface.call('localize', 'SOR_GET_<id>')
 and reports a change with ExternalInterface.call('localize', 'SOR_SET_<id>_<n>');
 the mod answers both in its hook of the game's text lookup (menu.cpp).
 
-Usage: menupatch.py pause_options.gfx lobby_options.gfx out.h
+The other files it patches the same way: the root movie (uimanageras3.swf: the mouse wheel pictures), the title
+screen (lobby/title.gfx: MULTIPLAYER and SPLIT SCREEN, and the title screen going on by itself), the HUD's markers
+(HUD/POIs.gfx), the HUD (HUD.gfx), the character creator (fortmenu/Vanity_2.swf) and the pause menu's map
+(pause/Map.gfx: the other players, live, with their names). The pause menu's Options also get a MULTIPLAYER page.
+
+Usage: menupatch.py pause_options.gfx lobby_options.gfx out.h [uimanageras3.swf title.gfx POIs.gfx HUD.gfx
+       Vanity_2.swf Map.gfx]
 """
 import struct, sys, zlib, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -322,6 +328,15 @@ class Patch:
             if a.mn(ins['name']) == 'OptionsMenu' and any(a.mn(n) == 'AddProperty' for t, n, m in ins['traits'][3]):
                 s.build_class(ci); done += 1
         assert done == 2, 'expected two Options menus, found %d' % done
+        # the pause menu's category list shows 8 (the mod's MULTIPLAYER after EXIT TO MAIN MENU)
+        n = 0
+        for mm, b in s.P.bodies.items():
+            ii = instrs(a, s.code(mm))
+            for k in range(1, len(ii) - 1):
+                if ii[k][1] == 0x24 and ii[k][2][0] == 7 and ii[k + 1][1] == 0x61 and a.mn(ii[k + 1][2][0]) == 'itemsToShow' and \
+                   any(x[1] == 0x2c and a.s(x[2][0]) == 'pause.elements.OptionsCategoryListItem' for x in ii[max(0, k - 8):k]):
+                    s.edits.append((b['code_off'] + ii[k][0] + 1, 1, bytes([8]))); n += 1
+        assert n <= 1, 'pause category list itemsToShow found %d times' % n
         # every choice's text passes through the mod once when a row is set up (OptionsArrowSelectionWidget.SetPropertyData):
         #   valuesArray[i] = ExternalInterface.call('localize', 'SOR_LABEL|' + valuesData[i].label)
         # (the game's "SMAA 2x", its temporal anti-aliasing, is shown as "TAA (SMAA 2x)")
@@ -396,6 +411,21 @@ class Patch:
         D.op('pushstring', s.string('SOR_TITLE_POLL')); D.op('callproperty', s.harvest_any('callpropvoid', 'call'), 2); D.op('coerce_s'); D.op('setlocal', 2)
         D.op('getlocal', 2); D.op('pushstring', s.string('')); D.op('ifeq', 'out')
         saveLen = lambda: (D.op('getlocal0'), D.op('getproperty', s.harvest(m, 'getproperty', 'saveData')), D.op('getproperty', s.harvest(m, 'getproperty', 'length')))
+        call0 = lambda name: (D.op('getlocal0'), D.op('callpropvoid', s.harvest(m, 'getproperty', name), 0), D.op('returnvoid'))
+        # player 1's own requests (the mod's Multiplayer screen, mp.cpp), in capitals: "F" a first new game (no saves);
+        # "C" Continue, "L" Load Game, "N" New Game, each once the title screen has its saves (until then: wait)
+        D.op('getlocal', 2); D.op('pushstring', s.string('F')); D.op('ifne', 'notF'); call0('StartNewGameFirstTime')
+        D.label('notF')
+        D.op('getlocal', 2); D.op('pushstring', s.string('C')); D.op('ifeq', 'up')
+        D.op('getlocal', 2); D.op('pushstring', s.string('L')); D.op('ifeq', 'up')
+        D.op('getlocal', 2); D.op('pushstring', s.string('N')); D.op('ifne', 'lower')
+        D.label('up')
+        saveLen(); D.op('pushbyte', 0); D.op('ifngt', 'out')
+        D.op('getlocal', 2); D.op('pushstring', s.string('C')); D.op('ifne', 'notC'); call0('ContinueGame')
+        D.label('notC')
+        D.op('getlocal', 2); D.op('pushstring', s.string('L')); D.op('ifne', 'notL'); call0('ToLoadSaveSlots')
+        D.label('notL'); call0('ToNewSaveSlots')
+        D.label('lower')
         D.op('getlocal', 2); D.op('pushstring', s.string('c')); D.op('ifne', 'new')
         saveLen(); D.op('pushbyte', 0); D.op('ifngt', 'new')
         D.op('getlocal0'); D.op('callpropvoid', s.harvest(m, 'getproperty', 'ContinueGame'), 0); D.op('returnvoid')
@@ -471,6 +501,97 @@ class Patch:
         A.op('pushstring', s.string('|')); A.op('add'); A.op('getlocal', 3); A.op('add')
         A.op('callproperty', s.harvest_any('callproperty', 'call'), 2); A.op('coerce_s'); A.op('setlocal', 6)
         s.patch_body(m, [(at, A.build())], 4)
+        return s
+
+    # ---- the pause menu's map (ui/export/pause/Map.gfx): the other players, where they are now, with their names.
+    # The map calls CheckAnalogInput every frame while it is open; first it now calls SorAllies():
+    #   var d:String = ExternalInterface.call('localize', 'SOR_MAP_ALLIES');      // "=" unchanged, else records
+    #   records (\x1e between): name \x1f x \x1f y \x1f z \x1f heading (degrees)
+    #   for each of 8 places: the record's arrow (the legend's player arrow) and its name label, on the map at
+    #   GetMapPositionFromGamePosition([x, y, z]); places with no record are hidden.
+    def find_qn(s, name, ns=None):
+        a = s.a
+        for i, m in enumerate(a.mns):
+            if i and m[0] == 'q' and a.s(m[2]) == name and (ns is None or a.ns(m[1]) == ns): return i
+        raise SystemExit('multiname %s not found' % name)
+    def build_map(s):
+        a = s.a
+        s.pubns = next(i for i, ns in enumerate(a.nss) if ns and ns[0] == 0x16 and a.s(ns[1]) == '')
+        s.class_traits = {}
+        ci = s.find_class('MapMenu', 'PauseMenuBase'); s.ci = ci
+        mca = s.method_of(ci, 'CheckAnalogInput'); mpp = s.method_of(ci, 'PlacePlayerIcon')
+        tb = s.P.bodies[mpp]
+        Q = s.qname
+        rt = next(ops[0] for at, c, ops, ln in instrs(a, s.code(mpp)) if c == 0x66 and a.mn(ops[0]) == '[runtime]')
+        H = dict(map=s.harvest(mpp, 'getproperty', 'map'), byname=s.harvest(mpp, 'callproperty', 'getChildByName'),
+                 g2m=s.harvest_any('callproperty', 'GetMapPositionFromGamePosition'),
+                 EI=s.harvest_any('getlex', 'ExternalInterface'), call=s.harvest_any('callpropvoid', 'call'),
+                 icon=s.P.inst[s.find_class('legend_icon_311', 'MovieClip')]['name'],
+                 TextField=s.find_qn('TextField', 'flash.text'), TextFormat=s.find_qn('TextFormat', 'flash.text'))
+        mi = s.new_method('SorAllies', 0, 8, tb)
+        A = Asm(); A.op('getlocal0'); A.op('pushscope')
+        A.op('getlex', H['EI']); A.op('pushstring', s.string('localize')); A.op('pushstring', s.string('SOR_MAP_ALLIES'))
+        A.op('callproperty', H['call'], 2); A.op('coerce_s'); A.op('setlocal', 1)
+        A.op('getlocal', 1); A.op('pushstring', s.string('=')); A.op('ifne', 'go'); A.op('returnvoid'); A.label('go')
+        A.op('getlocal', 1); A.op('pushstring', s.string('\x1e')); A.op('callproperty', Q('split'), 1); A.op('setlocal', 2)
+        def child(nm):
+            A.op('getlocal0'); A.op('getproperty', H['map']); A.op('pushstring', s.string(nm)); A.op('callproperty', H['byname'], 1)
+        def color(r, g, b):     # 0xRRGGBB without an int pool entry
+            A.op('pushshort', r); A.op('pushbyte', 16); A.op('lshift'); A.op('pushshort', (g << 8) | b); A.op('bitor')
+        def field(k, x):        # parts[k]
+            A.op('getlocal', 3); A.op('pushbyte', k); A.op('getproperty', rt)
+            if x: A.op('convert_d')
+        for i in range(8):
+            L = lambda t: '%s%d' % (t, i)
+            A.op('getlocal', 2); A.op('getproperty', Q('length')); A.op('pushbyte', i); A.op('ifngt', L('hide'))
+            A.op('getlocal', 2); A.op('pushbyte', i); A.op('getproperty', rt); A.op('pushstring', s.string('\x1f')); A.op('callproperty', Q('split'), 1); A.op('setlocal', 3)
+            A.op('getlocal', 3); A.op('getproperty', Q('length')); A.op('pushbyte', 5); A.op('iflt', L('hide'))
+            child('sorAlly%d' % i); A.op('setlocal', 4)
+            A.op('getlocal', 4); A.op('iftrue', L('have'))
+            A.op('findpropstrict', H['icon']); A.op('constructprop', H['icon'], 0); A.op('setlocal', 4)
+            A.op('getlocal', 4); A.op('pushstring', s.string('player')); A.op('callpropvoid', Q('gotoAndStop'), 1)
+            A.op('getlocal', 4); A.op('pushstring', s.string('sorAlly%d' % i)); A.op('setproperty', Q('name'))
+            A.op('getlocal0'); A.op('getproperty', H['map']); A.op('getlocal', 4); A.op('callpropvoid', Q('addChild'), 1)
+            A.op('findpropstrict', H['TextField']); A.op('constructprop', H['TextField'], 0); A.op('setlocal', 5)
+            A.op('getlocal', 5); A.op('pushstring', s.string('sorName%d' % i)); A.op('setproperty', Q('name'))
+            A.op('getlocal', 5); A.op('findpropstrict', H['TextFormat']); A.op('pushstring', s.string('$StandardFont')); A.op('pushbyte', 20)
+            color(255, 255, 255); A.op('constructprop', H['TextFormat'], 3); A.op('setproperty', Q('defaultTextFormat'))
+            A.op('getlocal', 5); A.op('pushtrue'); A.op('setproperty', Q('embedFonts'))
+            A.op('getlocal', 5); A.op('pushfalse'); A.op('setproperty', Q('selectable'))
+            A.op('getlocal', 5); A.op('pushfalse'); A.op('setproperty', Q('mouseEnabled'))
+            A.op('getlocal', 5); A.op('pushtrue'); A.op('setproperty', Q('background'))
+            A.op('getlocal', 5); color(0xd0, 0x1a, 0x6c); A.op('setproperty', Q('backgroundColor'))
+            A.op('getlocal', 5); A.op('pushstring', s.string('left')); A.op('setproperty', Q('autoSize'))
+            A.op('getlocal0'); A.op('getproperty', H['map']); A.op('getlocal', 5); A.op('callpropvoid', Q('addChild'), 1)
+            A.label(L('have'))
+            child('sorName%d' % i); A.op('setlocal', 5)
+            A.op('getlocal0'); field(1, True); field(2, True); field(3, True); A.op('newarray', 3); A.op('callproperty', H['g2m'], 1); A.op('setlocal', 6)
+            for prop, k in (('x', 0), ('y', 1)):
+                A.op('getlocal', 4); A.op('getlocal', 6); A.op('pushbyte', k); A.op('getproperty', rt); A.op('setproperty', Q(prop))
+            A.op('getlocal', 4); field(4, True); A.op('pushshort', 180); A.op('add'); A.op('setproperty', Q('rotation'))
+            A.op('getlocal', 4); A.op('pushtrue'); A.op('setproperty', Q('visible'))
+            A.op('getlocal', 5); A.op('iffalse', L('next'))
+            A.op('getlocal', 5); field(0, False); A.op('setproperty', Q('text'))
+            A.op('getlocal', 5); A.op('getlocal', 6); A.op('pushbyte', 0); A.op('getproperty', rt); A.op('pushbyte', 16); A.op('add'); A.op('setproperty', Q('x'))
+            A.op('getlocal', 5); A.op('getlocal', 6); A.op('pushbyte', 1); A.op('getproperty', rt); A.op('pushbyte', 14); A.op('subtract'); A.op('setproperty', Q('y'))
+            A.op('getlocal', 5); A.op('pushtrue'); A.op('setproperty', Q('visible'))
+            A.op('jump', L('next'))
+            A.label(L('hide'))
+            for nm in ('sorAlly%d' % i, 'sorName%d' % i):
+                child(nm); A.op('setlocal', 4); A.op('getlocal', 4); A.op('iffalse', L('h' + nm))
+                A.op('getlocal', 4); A.op('pushfalse'); A.op('setproperty', Q('visible')); A.label(L('h' + nm))
+            A.label(L('next'))
+        A.op('returnvoid')
+        s.set_body(mi, A.build(), 8)
+        # CheckAnalogInput: SorAllies() first
+        ii = instrs(a, s.code(mca)); ps = next(x for x in ii if x[1] == 0x30)
+        B = Asm(); B.op('getlocal0'); B.op('callpropvoid', Q('SorAllies'), 0)
+        s.patch_body(mca, [(ps[0] + ps[3], B.build())], 1)
+        # PlacePlayerIcon(i, at, heading): the game's heading for this PC's player, told to the mod (developer builds log it)
+        ii = instrs(a, s.code(mpp)); ps = next(x for x in ii if x[1] == 0x30)
+        C = Asm(); C.op('getlex', H['EI']); C.op('pushstring', s.string('localize')); C.op('pushstring', s.string('SOR_MAPDBG|')); C.op('getlocal', 3); C.op('add')
+        C.op('callpropvoid', H['call'], 2)
+        s.patch_body(mpp, [(ps[0] + ps[3], C.build())], 4)
         return s
 
     def var_mn(s, ci, name):
@@ -681,8 +802,59 @@ class Patch:
                 var, nxt = r[4]['after']; A = Asm()
                 A.op('getlocal0'); A.op('getlocal0'); A.op('getproperty', H[var]); A.op('pushbyte', 2); A.op('add'); A.op('setproperty', H[nxt])
                 points.append((before_category('Video_'), A.build()))
+        # the pause menu's Options (in a game): an 8th category after EXIT TO MAIN MENU, MULTIPLAYER, which opens the mod's
+        # Multiplayer screen (teleport to a friend, Chaos Squad, back to single player):
+        #   AddCategory('MainMenu_', Localize('SOR_PAUSE_MULTIPLAYER'), 7, category_list_animator_exit, null)
+        #   _categoryLists[7] = category_list_animator_exit       (a stand-in: nothing is shown for it)
+        pause = any(a.mn(n) == 'HandleMainMenuClicked' for t, n, m in s.P.inst[ci]['traits'][3]) and 'pausemp' not in _NO
+        if pause:
+            k = at_string('TITLE_EXIT_TO_MAIN_MENU'); j = call_after(k, 'AddCategory')
+            addcat = ins[j][2][0]; loc = next(x for x in ins[k - 3:k] if x[1] == 0x5d)        # findpropstrict Localize
+            locp = next(x for x in ins[k:j] if x[1] == 0x46)                                 # callproperty Localize
+            anim = [x for x in ins[k:j] if x[1] == 0x66][-1][2][0]
+            A = Asm(); A.op('getlocal0'); A.op('pushstring', s.string('MainMenu_'))
+            A.op('findpropstrict', loc[2][0]); A.op('pushstring', s.string('SOR_PAUSE_MULTIPLAYER')); A.op('callproperty', locp[2][0], 1)
+            A.op('pushbyte', 7); A.op('getlocal0'); A.op('getproperty', anim); A.op('pushnull'); A.op('callpropvoid', addcat, 5)
+            points.append((ins[j][0] + ins[j][3], A.build()))
+            ip = next(x for x in ins if x[1] == 0x68 and a.mn(x[2][0]) == '_categoryLists')
+            setrt = next(x[2][0] for x in ins if x[1] == 0x61 and a.mn(x[2][0]) == '[runtime]')
+            B = Asm(); B.op('dup'); B.op('pushbyte', 7); B.op('getlocal0'); B.op('getproperty', anim); B.op('setproperty', setrt)
+            points.append((ip[0], B.build()))
         points = merge_points(points)
         s.patch_body(ctor, points, extra_stack=max(len(r[3] or []) for r in ROWS) + 8, extra_locals=3)
+        if pause:
+            # HandleMainMenuClicked (A or a click on a category with no rows): the 8th opens the Multiplayer screen
+            #   if (categories_list.selectedIndex == 7) { ExternalInterface.call('localize', 'SOR_OPEN_MULTIPLAYER'); return; }
+            mh = s.method_of(ci, 'HandleMainMenuClicked'); hi = instrs(a, s.code(mh))
+            k = next(i for i in range(len(hi) - 1) if hi[i][1] == 0xd0 and hi[i + 1][1] == 0x66 and a.mn(hi[i + 1][2][0]) == 'categories_list')
+            cl = hi[k + 1][2][0]; si = hi[k + 2][2][0]
+            #   (and from then on, each frame: SorPausePoll, below)
+            C = Asm(); C.op('getlocal0'); C.op('getproperty', cl); C.op('getproperty', si); C.op('pushbyte', 7); C.op('ifne', 'skip')
+            C.op('getlocal0'); C.op('getlex', s.harvest_any('getlex', 'Event')); C.op('getproperty', s.harvest_any('getproperty', 'ENTER_FRAME'))
+            C.op('getlocal0'); C.op('getproperty', s.qname('SorPausePoll')); C.op('callpropvoid', s.harvest_any('callpropvoid', 'addEventListener'), 2)
+            C.op('getlex', H['ExternalInterface']); C.op('pushstring', s.string('localize')); C.op('pushstring', s.string('SOR_OPEN_MULTIPLAYER'))
+            C.op('callpropvoid', H['call'], 2); C.op('returnvoid'); C.label('skip')
+            s.patch_body(mh, [(hi[k][0], C.build())], extra_stack=4)
+            # SorPausePoll(e): the Multiplayer screen's BACK TO SINGLE PLAYER / START CHAOS SQUAD leave the game the game's
+            # own way, as EXIT TO MAIN MENU does once confirmed (a friend's game is left properly):
+            #   if (ExternalInterface.call('localize', 'SOR_PAUSE_POLL') == 'x')
+            #       ExternalInterface.call(managerReference + ':option_pressed', EXIT_TO_MAIN_MENU_ID, 1);
+            pm = s.new_method('SorPausePoll', 1, 2, s.P.bodies[m_thr])
+            D = Asm(); D.op('getlocal0'); D.op('pushscope')
+            D.op('getlex', H['ExternalInterface']); D.op('pushstring', s.string('localize')); D.op('pushstring', s.string('SOR_PAUSE_POLL'))
+            D.op('callproperty', H['call'], 2); D.op('pushstring', s.string('x')); D.op('ifne', 'out')
+            D.op('getlex', H['ExternalInterface']); D.op('getlex', s.harvest_any('getlex', 'managerReference')); D.op('pushstring', s.string(':option_pressed')); D.op('add')
+            D.op('getlex', s.harvest_any('getlex', 'EXIT_TO_MAIN_MENU_ID')); D.op('pushbyte', 1); D.op('callpropvoid', H['call'], 3)
+            D.label('out'); D.op('returnvoid')
+            s.set_body(pm, D.build(), 5)
+            # ButtonA on the categories: the 8th goes to HandleMainMenuClicked too (it has no rows to select)
+            bi = instrs(a, s.code(m_a))
+            k = next(i for i in range(len(bi) - 2) if bi[i][1] == 0xd0 and bi[i + 1][1] == 0x66 and a.mn(bi[i + 1][2][0]) == 'categories_list'
+                     and bi[i + 2][1] == 0x66 and a.mn(bi[i + 2][2][0]) == 'selectedIndex')
+            hm = next(x[2][0] for x in bi if x[1] == 0x4f and a.mn(x[2][0]) == 'HandleMainMenuClicked')
+            D = Asm(); D.op('getlocal0'); D.op('getproperty', cl); D.op('getproperty', si); D.op('pushbyte', 7); D.op('ifne', 'skip')
+            D.op('getlocal0'); D.op('callpropvoid', hm, 0); D.op('returnvoid'); D.label('skip')
+            s.patch_body(m_a, [(bi[k][0], D.build())], extra_stack=2)
         # SetOptionsInfo: the game's data for the replaced rows is skipped (it would overwrite the mod's rows)
         oc = s.code(m_opt); oi = instrs(a, oc)
         sw = [x for x in oi if x[1] == 0x1b]; assert len(sw) == 1, 'SetOptionsInfo: expected one switch'
@@ -909,9 +1081,9 @@ def apply(data, edits):
     out += data[cur:]
     return bytes(out)
 
-def make(path, wheel_only=False, title=False, pois=False, hud=False, vanity=False):
+def make(path, wheel_only=False, title=False, pois=False, hud=False, vanity=False, map_=False):
     data = open(path, 'rb').read()
-    p = Patch(data).build_vanity() if vanity else Patch(data).build_hud() if hud else Patch(data).build_pois() if pois else Patch(data).build_title() if title else Patch(data).build(wheel_only)
+    p = Patch(data).build_map() if map_ else Patch(data).build_vanity() if vanity else Patch(data).build_hud() if hud else Patch(data).build_pois() if pois else Patch(data).build_title() if title else Patch(data).build(wheel_only)
     edits = p.finish()
     new = apply(data, edits)
     # check: the result parses and the new code disassembles cleanly
@@ -934,6 +1106,7 @@ def main():
     pois = sys.argv[6] if len(sys.argv) > 6 else None      # ui/export/HUD/POIs.gfx
     hud = sys.argv[7] if len(sys.argv) > 7 else None       # ui/export/HUD.gfx
     vanity = sys.argv[8] if len(sys.argv) > 8 else None    # ui/export/fortmenu/Vanity_2.swf
+    map_ = sys.argv[9] if len(sys.argv) > 9 else None      # ui/export/pause/Map.gfx
     lines = ['// Generated by source/tools/menupatch.py from the game\'s own Options menu files. Do not edit.',
              '// Each entry: the file it fits (size, CRC-32) and the edits (offset, bytes removed, bytes inserted).',
              '#pragma once', '#include <stdint.h>', '',
@@ -941,8 +1114,8 @@ def main():
              'struct MenuPatch { const char* name; uint32_t size, crc, newSize; int edits; const MenuEdit* list; };',
              'struct MenuRow { const char* group; const char* key; const char* title; int values; const char* const* labels; };', '']
     patches = []
-    for name, path in (('pause', pause), ('lobby', lobby)) + ((('root', root),) if root else ()) + ((('title', title),) if title else ()) + ((('pois', pois),) if pois else ()) + ((('hud', hud),) if hud else ()) + ((('vanity', vanity),) if vanity else ()):
-        data, edits, new = make(path, name == 'root', name == 'title', name == 'pois', name == 'hud', name == 'vanity')
+    for name, path in (('pause', pause), ('lobby', lobby)) + ((('root', root),) if root else ()) + ((('title', title),) if title else ()) + ((('pois', pois),) if pois else ()) + ((('hud', hud),) if hud else ()) + ((('vanity', vanity),) if vanity else ()) + ((('map', map_),) if map_ else ()):
+        data, edits, new = make(path, name == 'root', name == 'title', name == 'pois', name == 'hud', name == 'vanity', name == 'map')
         for i, (o, l, n) in enumerate(edits):
             lines.append('static const uint8_t k_%s_%d[] = { %s };' % (name, i, cbytes(n) or '0'))
         lines.append('static const MenuEdit k_%s_edits[] = {' % name)

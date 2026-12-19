@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "2.04"
+#define SOR_VERSION "2.05"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
@@ -172,6 +172,11 @@ int  OnlineList(WorldListItem* out, int max);         // every game found: your 
 void OnlineRefreshList();                             // look for games on the world list again
 const char* OnlineStatus();                           // what joining or hosting is doing, for the Multiplayer page
 const char* OnlineCode();                             // the invite code while hosting
+
+// The Multiplayer screen (mp.cpp; drawn by overlay.cpp)
+struct MpRowView { char label[64]; char value[72]; bool arrows, on, sel; };
+struct MpViewData { const char* title; char sub[200]; char status[200]; MpRowView rows[10]; int n; bool more, pad; bool entry, osk; char entryLabel[48]; char text[40]; int kr, kc, caps; const char* hint; };
+bool MpOpen(); void MpShow(bool fromPad); void MpView(MpViewData* v); void MpRowRects(const float (*r)[4], int n);
 const char* OnlineHowReached();                       // how players reach this game (hosting)
 void OnlineLeave();
 void InviteEncode(const char* ip, char* out, size_t n);

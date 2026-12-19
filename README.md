@@ -54,7 +54,7 @@ same files as on Windows.
    ```
    WINEDLLOVERRIDES="xinput9_1_0=n,b" %command%
    ```
-5. Start the game. The first time, the mod asks for your name. On a Linux PC, if Steam doesn't offer Play:
+5. Start the game. On a Linux PC, if Steam doesn't offer Play:
    Properties > Compatibility > Force the use of a specific Steam Play compatibility tool, then pick Proton
    Experimental or the newest Proton.
 
@@ -118,14 +118,17 @@ Features
   load sharper textures for distant surfaces sooner. How buildings switch to simpler models in the distance is not
   changed yet.
 - **Play together (experimental):** up to 4 players in the host's story, or up to 8 in free roam, over the internet
-  with no VPN (listen server or P2P), or on your own network, each with the name they choose. Host or join from MULTIPLAYER on the title screen: a world list, invite codes or an
-  address. See [Online co-op](#online-co-op).
+  with no VPN (listen server or P2P), or on your own network, each with the name they choose. Host or join from
+  **MULTIPLAYER** on the title screen, a full-screen menu made for the controller (the mouse and keyboard work too):
+  a world list that fills in by itself, invite codes or an address. In a game, the pause menu's **Options >
+  MULTIPLAYER** teleports you to a friend, starts Chaos Squad or takes you back to single player, and the pause
+  menu's map shows where the other players are right now, with their names. See [Online co-op](#online-co-op).
 - **Shared collectables:** in a game together, a collectable one player picks up, breaks, tags or scans is collected
   in every player's game too (with its count, rewards and message), and it disappears from their world. See
   [Online co-op](#online-co-op).
-- **Your name** is asked the first time the game starts (type one, or keep the default Steam name), with an on-screen
-  keyboard for controllers. It lives in the mod's settings only, never in a save. Two players with the same name get
-  numbers: "Tommy (1)", "Tommy (2)".
+- **Your name** is asked the first time you choose MULTIPLAYER (type one, or keep the default Steam name), with an
+  on-screen keyboard when you use a controller (with the keyboard and mouse you just type). It lives in the mod's
+  settings only, never in a save. Two players with the same name get numbers: "Tommy (1)", "Tommy (2)".
 - **Split screen:** 2 to 4 players on one PC. Each extra player gets a copy of the game in their part of the screen
   (halves one above the other, or quarters), the controller or keyboard and mouse they pick on the join screen, and
   their own saves, and joins player 1's game by itself. Cutscenes play on player 1's whole screen. See
@@ -291,8 +294,12 @@ gets **a copy of the game of their own**, in their part of the screen, and it jo
   starts). A player with no save of their own joins from the title screen with the game's default hero. This is
   `GuestsLoadOwnSave=1` under `[SplitScreen]` in `SunsetOverdriveReborn.ini` (0: everyone joins from the title screen).
 - **Cutscenes** play on player 1's whole screen, on top of the other parts, and the parts come back when it ends.
-- **Names:** each player names themselves on the join screen (player 1's is **Your name**); players 2 to 4 can also
-  be named on the Multiplayer page (F10), under Split screen. Each name shows over that player's hero.
+- **Starting:** on the join screen player 1 picks **CONTINUE** or **NEW GAME** (left and right on player 1's
+  controller, or the arrow keys); **START** or SPACE begins, and once every player's game is ready, player 1's game
+  continues (or starts the new game) by itself, the others with it. With no saves yet it is a new game.
+- **Names:** each player names themselves on the join screen (player 1's is **Your name**; Y on a controller or TAB
+  on the keyboard changes it); players 2 to 4 can also be named on the Multiplayer page (F10), under Split screen.
+  Each name shows over that player's hero.
 - **Collectables** one player gets are everyone's (see [Online co-op](#online-co-op)).
 - **Sound** comes from player 1's game only.
 - Split screen hosts a story co-op game (up to 4), so friends on the internet can join too.
@@ -307,7 +314,7 @@ Online co-op
 
 **Experimental.** Sunset Overdrive on PC still has Insomniac's own LAN network code, unused since Chaos Squad's
 Xbox servers shut down. The mod brings it back for co-op in the host's world. The host chooses the kind of game
-(**Game type** on the Multiplayer page, before hosting):
+(**Game** on the **Host a Game** screen, before hosting):
 
 | Game type | Players | What you can do |
 | --- | --- | --- |
@@ -322,8 +329,8 @@ In a story co-op game:
   enemies, and you can come along on the host's story missions.
 - **Following the host:** if a friend is more than 75 m from the host for a few seconds (a cutscene, a mission start
   or fast travel moved the host on), the game's own hero warp brings them next to the host, with a loading screen when
-  it is far. **Go to the host** on the Multiplayer page does it at once, and **Follow the host** turns the automatic
-  part off for free roaming on your own. When the host dies, the checkpoint restart brings everyone back anyway.
+  it is far. **Teleport to a Friend** (pause menu, Options > MULTIPLAYER) takes you to any player at once, and
+  **Follow the host** (F10, Multiplayer) turns the automatic part off for free roaming on your own. When the host dies, the checkpoint restart brings everyone back anyway.
 
 In a free roam game:
 
@@ -338,7 +345,9 @@ In a free roam game:
 
 In a Chaos Squad match:
 
-- **The host** chooses Game Type **Chaos Squad**, hosts, then picks Continue Game or Load Game. Use a save that is out
+- **The host** chooses **Chaos Squad** on the Host a Game screen, then **Host and Continue Game** or **Host and Load
+  Game**; or, while playing single player, pause menu > Options > MULTIPLAYER > **Start Chaos Squad** (the game goes
+  back to the title screen, hosts the match and continues by itself). Use a save that is out
   in the city: the match's areas follow how far the save is in the story (Horror Night only at the very start, all
   four areas later on). The world becomes the match: the host is taken to the match's area with a loading screen, and
   the HUD shows the mission to start.
@@ -349,13 +358,14 @@ In a Chaos Squad match:
   appear next to the host. When the next mission starts they first come back where the host was and are brought along
   to the host a few seconds later, with a loading screen.
 - **Saves:** while the match is on, the game's saves go to `SunsetOverdriveReborn\ChaosSquadSaves`, so your story
-  save never changes. Going back to the title screen ends the match.
+  save never changes. Going back to the title screen ends the match; **Back to Single Player** (pause menu, Options >
+  MULTIPLAYER) ends it and continues your own game.
 
 Everyone needs the same version of Sunset Overdrive Reborn (2.0 or later, the same for everyone) and the same Steam version of the game.
 
-**Your name:** the first time the game starts, the mod asks for it (type one, or **Use the default**: your Steam name);
-a controller types on the on-screen keyboard (D-pad and A, then **Use this name**), a keyboard just types (ENTER when
-done). Change it later in Options, Gameplay, **Your Name** (choose CHANGE NAME), on the Multiplayer page, or in F10. It
+**Your name:** the first time you choose MULTIPLAYER, the mod asks for it (your Steam name is filled in: keep it or
+type another); a controller types on the on-screen keyboard (D-pad, A types, X deletes, Y done), a keyboard just types
+(ENTER when done). Change it later on the Multiplayer screen (**Your Name**), in Options, Gameplay, **Your Name**, or in F10. It
 is what the world list, the join screen and the other players see, and the name over your hero in their game. It is
 saved as `Name=` under `[Multiplayer]` in `SunsetOverdriveReborn.ini` (and `NameChosen=1`), never in a save, so
 changing it never touches your game. When two players have the same name, the host numbers them in the order they
@@ -369,10 +379,23 @@ disappears from their world at once; one elsewhere is already collected when the
 left alone, so nothing is counted twice.
 
 The title screen keeps single player and multiplayer apart, the way co-op games such as Saints Row do: **Continue
-Game**, **New Game** and **Load Game** are single player, and **MULTIPLAYER** opens the Multiplayer page. The same page
-is in the mod menu (F10).
+Game**, **New Game** and **Load Game** are single player, and **MULTIPLAYER** opens the Multiplayer screen:
 
-**How players connect** (Multiplayer page, before you host or join). No VPN is needed for any of them:
+| Choice | What it does |
+| --- | --- |
+| **Host a Game** | The kind of game, how players connect and whether it is on the world list (left and right change them), then **Host and Continue Game**, **Host and Load Game** or **Host and Start a New Game**: the mod hosts and the title screen goes on by itself |
+| **Join a Game** | The games on your network and on the world list, refreshed by themselves (X or F5 looks again): A or ENTER joins |
+| **Join with an Invite Code** | The host's invite code or address |
+| **Your Name** | The name the other players see |
+
+In a game, the pause menu's **Options > MULTIPLAYER** has **Teleport to a Friend** (the list of the other players),
+**Start Chaos Squad** and **Play Online: Host This World** (from single player), **Back to Single Player** (leaves the
+game the game's own way and continues your own save), and the invite code while you host. The pause menu's **map**
+shows the other players where they are now, with their names, and moves them as they move.
+
+The mod menu (F10) keeps its Multiplayer page too, with every setting.
+
+**How players connect** (**Players Connect** on the Host a Game screen, or F10's Multiplayer page). No VPN is needed for any of them:
 
 | Choice | How it works |
 | --- | --- |
@@ -530,6 +553,14 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.05**
+- New: the **Multiplayer screen**. MULTIPLAYER on the title screen opens a full-screen menu made for the controller (mouse and keyboard work too): Host a Game (kind of game, how players connect, world list, then Host and Continue / Load / Start a New Game, and the title screen goes on by itself), Join a Game (a list that refreshes by itself), Join with an Invite Code, Your Name.
+- New: your name is asked only the first time you choose MULTIPLAYER (no more question at the first start), with an on-screen keyboard when you use a controller; with the keyboard and mouse you just type.
+- New: the pause menu's Options has a **MULTIPLAYER** page: Teleport to a Friend, Start Chaos Squad (from single player: the game hosts a Chaos Squad match and continues by itself), Play Online: Host This World, Back to Single Player (leaves the game the game's own way and continues your own save).
+- New: the pause menu's **map** shows the other players live, with their names and the way they face.
+- New: split screen's join screen works like other games' lobbies: player 1 picks CONTINUE or NEW GAME, START begins, and once every player's game is ready everyone goes on by themselves.
+- Changed: a Chaos Squad match started from the pause menu leaves your host setting as it was afterwards.
 
 **2.04**
 - New: gyro aiming (Options > Controller, F10 > Controls). Turn a DualSense, DualShock 4, Switch Pro, Joy-Con, Steam Deck or any controller with a gyro to aim: always, or only while aiming with the left trigger. Sensitivity, vertical sensitivity, player / world / local space, invert, and automatic calibration.
