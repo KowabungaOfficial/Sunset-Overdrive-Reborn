@@ -21,8 +21,11 @@ static bool Matches(uint32_t rva, const char* hex) {
     return true;
 }
 
-static const float kDetail[4] = { 1.0f, 1.5f, 2.0f, 4.0f };
-static const float kDistance[4] = { 1.0f, 1.5f, 2.0f, 3.0f };
+// Level of Detail: High, Very High, Maximum. At Maximum a surface asks for the mip it would ask for 16 times nearer
+// (four mips sharper): textures are at full detail as far out as the streamer has them (buildings across the city).
+static const float kDetail[4] = { 1.0f, 2.0f, 4.0f, 16.0f };
+// Draw Distance: Far, Very Far, Maximum (small things and lights up to four times farther).
+static const float kDistance[4] = { 1.0f, 1.5f, 2.5f, 4.0f };
 static int Level(int v) { return v < 0 ? 0 : v > 3 ? 3 : v; }
 typedef float (*ScreenSize_t)(void* scene, void* view, float dist, float size);
 static ScreenSize_t o_ScreenSize;

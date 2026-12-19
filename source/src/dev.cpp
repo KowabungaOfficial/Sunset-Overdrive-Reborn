@@ -189,7 +189,10 @@ static void Run(char* line) {
     else if (IEquals(cmd, "fakename") && a1) { extern int g_fakeNameFrom; g_fakeNameFrom = atoi(a1); }   // test players named "Player <n>", "Player <n+1>"... (0: "Tester <n>")
     else if (IEquals(cmd, "set") && a1 && a2) { if (SetSettingByName(a1, a2)) { extern volatile LONG g_hudGen; InterlockedIncrement(&g_hudGen); D3DSettingsChanged(); UpdateGameHooks(); DisplayApply(); ApplyResolution(); } else Log("dev: no setting %s", a1); }
     else if (IEquals(cmd, "wheel") && a1) { HWND w = GameWindow(); RECT r; GetWindowRect(w, &r); Front();
-        PostMessageA(w, WM_MOUSEWHEEL, MAKEWPARAM(0, (short)(atoi(a1) * WHEEL_DELTA)), MAKELPARAM((r.left + r.right) / 2, (r.top + r.bottom) / 2)); Sleep(200); }
+        int px = (r.left + r.right) / 2, py = (r.top + r.bottom) / 2;                       // wheel <n> [x y]: x, y fractions of the window
+        if (a2 && a3) { px = r.left + (int)(atof(a2) * (r.right - r.left)); py = r.top + (int)(atof(a3) * (r.bottom - r.top));
+            RECT cr; GetClientRect(w, &cr); PostMessageA(w, WM_MOUSEMOVE, 0, MAKELPARAM((int)(atof(a2) * cr.right), (int)(atof(a3) * cr.bottom))); Sleep(150); }
+        PostMessageA(w, WM_MOUSEWHEEL, MAKEWPARAM(0, (short)(atoi(a1) * WHEEL_DELTA)), MAKELPARAM(px, py)); Sleep(200); }
     else if (IEquals(cmd, "click") && a1 && a2) {   // click at a fraction of the window (0..1, 0..1)
         HWND w = GameWindow(); RECT r; GetClientRect(w, &r); Front();
         LPARAM l = MAKELPARAM((int)(atof(a1) * r.right), (int)(atof(a2) * r.bottom));
@@ -314,6 +317,18 @@ static void Run(char* line) {
             for (int k = 2; !moved && k < 20; k++) { snprintf(old, sizeof old, "%s\\xinput9_1_0.old%d.dll", GameDir(), k); DeleteFileA(old); moved = MoveFileExA(cur, old, MOVEFILE_REPLACE_EXISTING) != 0; }   // an older copy may still have .old loaded
             if (moved && MoveFileExA(nw, cur, 0)) { Log("dev: DLL replaced, restarting"); RestartGame(); } else Log("dev: update failed (%lu)", GetLastError()); } }
     else if (IEquals(cmd, "kill")) { Log("dev: closing"); TerminateProcess(GetCurrentProcess(), 0); }
+    else if (IEquals(cmd, "stopothers")) {     // closes the other copies of this game folder's Sunset.exe (for a test that left a release build running)
+        char me[MAX_PATH]; GetModuleFileNameA(nullptr, me, sizeof me); int n = 0;
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); PROCESSENTRY32 pe = { sizeof pe };
+        if (snap != INVALID_HANDLE_VALUE && Process32First(snap, &pe)) do {
+            if (pe.th32ProcessID == GetCurrentProcessId() || _stricmp(pe.szExeFile, "Sunset.exe")) continue;
+            HANDLE h = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID); if (!h) continue;
+            char path[MAX_PATH]; DWORD len = sizeof path;
+            if (QueryFullProcessImageNameA(h, 0, path, &len) && !_stricmp(path, me) && TerminateProcess(h, 0)) { n++; Log("dev: closed the other copy (process %lu)", pe.th32ProcessID); }
+            CloseHandle(h);
+        } while (Process32Next(snap, &pe));
+        if (snap != INVALID_HANDLE_VALUE) CloseHandle(snap);
+        Log("dev: %d other copies closed", n); }
     else Log("dev: unknown command");
 }
 static DWORD WINAPI DevThread(void*) {

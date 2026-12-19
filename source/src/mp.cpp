@@ -41,6 +41,10 @@ static volatile LONG s_pending = 0;     // at the title screen: 'h' host, then t
 static volatile LONG s_pendingCmd = 0; static int s_pendingType = 0; static ULONGLONG s_hostedAt = 0;
 static ULONGLONG s_lastPoll = 0, s_titleSince = 0;
 static int s_restoreType = -1;          // the "kind of game" setting before START CHAOS SQUAD changed it
+static int s_tempType = -1;             // the kind of game that match hosts (the setting changed for it alone)
+// The kind of game the player chose, for the settings file: while that match is on, the one from before it (unless the
+// player has changed the setting since).
+int MpChosenGameType() { return s_restoreType >= 0 && cfg.gameType == s_tempType ? s_restoreType : cfg.gameType; }
 int SavesCount();
 static void Close();
 void TitleCommand(char c) {
@@ -71,7 +75,7 @@ const char* MpTitlePoll() {
     s_lastPoll = now;
     if (s_scr == kGame || s_scr == kTeleport) { Log("Multiplayer screen: closed (back at the title screen)"); Close(); }
     LONG p = s_pending;
-    if (!p && s_restoreType >= 0 && OnlineGetInfo().phase == 0) { cfg.gameType = s_restoreType; s_restoreType = -1; SaveSettings(); Log("Multiplayer: the kind of game to host is back to %s", cfg.gameType == 1 ? "free roam" : cfg.gameType == 2 ? "Chaos Squad" : "story co-op"); }
+    if (!p && s_restoreType >= 0 && OnlineGetInfo().phase == 0) { cfg.gameType = MpChosenGameType(); s_restoreType = -1; SaveSettings(); Log("Multiplayer: the kind of game to host is back to %s", cfg.gameType == 1 ? "free roam" : cfg.gameType == 2 ? "Chaos Squad" : "story co-op"); }
     static ULONGLONG offlineAsked = 0;
     if (p && p != 'w' && now - s_titleSince > 1500) {
         // the game's own exit can leave its online session up at the title screen (still "hosting"): it is closed
@@ -86,7 +90,7 @@ const char* MpTitlePoll() {
     }
     if (p && now - s_titleSince > 1500) {
         if (p == 'h') {
-            if (s_pendingType != cfg.gameType && s_restoreType < 0) s_restoreType = cfg.gameType;   // a Chaos Squad match from the pause menu: the host setting comes back afterwards
+            if (s_pendingType != cfg.gameType && s_restoreType < 0) { s_restoreType = cfg.gameType; s_tempType = s_pendingType; }   // a Chaos Squad match from the pause menu: the host setting comes back afterwards
             cfg.gameType = s_pendingType; OnlineHost(); s_hostedAt = now; InterlockedExchange(&s_pending, 'w');
             Log("Multiplayer: hosting (%s), then %s", s_pendingType == 2 ? "Chaos Squad" : s_pendingType == 1 ? "free roam" : "story co-op", s_pendingCmd == 'C' ? "continuing" : "the title screen's choice");
         } else if (p == 'w') {

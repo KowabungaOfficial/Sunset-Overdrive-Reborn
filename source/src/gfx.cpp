@@ -1,0 +1,99 @@
+// Picture quality: the TAA camera jitter, the shadow maps, and (developer builds) what the renderer is set up with.
+//
+// TAA jitter. With the game's TAA (SMAA T2x) the camera is moved by a fraction of a pixel every frame, so edges are
+// sampled at more than one place: 0x1886ec0 (view, &x, &y) gives the offset, scale (view +0x1210) times one of two
+// entries of a table at 0x377cb00 ((0.25, -0.25), (-0.25, 0.25), picked by the frame counter at 0x427ceb0 & 1) over
+// the view's size (+0x388, +0x38c), and nothing when TAA is off. Two places only: with the mod's TAA, which keeps its
+// own picture of the past frames (d3d.cpp), the camera visits eight places (Halton 2,3) instead, so the past frames
+// together hold eight samples of every pixel.
+//
+// Shadow maps. The renderer's start (0x1891830) makes the shadow map pool (0x192c480: ShadowMapManager at 0x4338530, up
+// to 256 maps of one size, from the start settings +0x1c count and +0x20 size: 16 maps of 1536x1536 in one texture array,
+// R16). The sun's cascades and the lights' shadows are drawn into it.
+#include "common.h"
+#include "MinHook.h"
+
+static uint8_t* B() { return (uint8_t*)g_exe; }
+static bool Readable(const void* p, size_t n) {
+    MEMORY_BASIC_INFORMATION mi; if (!p || !VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+    return (uint8_t*)p + n <= (uint8_t*)mi.BaseAddress + mi.RegionSize;
+}
+static bool Matches(uint32_t rva, const char* hex) {
+    uint8_t* p = B() + rva; if (!Readable(p, strlen(hex) / 2)) return false;
+    for (size_t i = 0; hex[i * 2] && hex[i * 2 + 1]; i++) { unsigned v; sscanf(hex + i * 2, "%2x", &v); if (p[i] != (uint8_t)v) return false; }
+    return true;
+}
+
+// ------------------------------------------------------------ TAA jitter
+bool TaaAccumOn();       // d3d.cpp: the mod's TAA with its own past frames is in use
+static const float kHalton[8][2] = {        // Halton (2, 3), 1..8, minus 0.5: offsets in pixels
+    { 0.0f, -0.1666667f }, { -0.25f, 0.1666667f }, { 0.25f, -0.3888889f }, { -0.375f, -0.0555556f },
+    { 0.125f, 0.2777778f }, { -0.125f, -0.2777778f }, { 0.375f, 0.0555556f }, { -0.4375f, 0.3888889f } };
+static const float kSpread = 0.7f;         // the places spread over 70% of a pixel: smooth edges, not a soft picture
+typedef void (*Jitter_t)(uint8_t* view, float* x, float* y);
+static Jitter_t o_Jitter;
+static void Hook_Jitter(uint8_t* view, float* x, float* y) {
+    o_Jitter(view, x, y);
+    if (!x || !y || (*x == 0.0f && *y == 0.0f) || !TaaAccumOn()) return;      // TAA off, or the game's own resolve
+    float s = *(float*)(view + 0x1210), w = *(float*)(view + 0x388), h = *(float*)(view + 0x38c);
+    if (!(s > 0.0f) || !(w > 0.0f) || !(h > 0.0f)) return;
+    int i = (int)(*(volatile uint32_t*)(B() + 0x427ceb0) & 7);
+    *x = s * kHalton[i][0] * kSpread / w; *y = s * kHalton[i][1] * kSpread / h;
+#ifdef SOR_DEV
+    static int n = 0; if (n++ < 3) Log("dev: TAA jitter: scale %.3f, view %.0fx%.0f, sample %d (%.3f, %.3f px)", s, w, h, i, kHalton[i][0], kHalton[i][1]);
+#endif
+}
+
+// ------------------------------------------------------------ shadow maps (light pool)
+typedef bool (*ShadowPool_t)(uint8_t* mgr, int count, int size);
+static ShadowPool_t o_ShadowPool;
+static int s_shadowSize = 0, s_shadowCount = 0;
+// Level of Detail sets their size too (the sun's cascades and the lights' shadows share the pool): the game's own 1536,
+// High 2048, Very High 3072, Maximum 4096. The pool is made once, at the start: a change applies at the next start.
+static const int kShadowSize[4] = { 0, 2048, 3072, 4096 };
+static bool Hook_ShadowPool(uint8_t* mgr, int count, int size) {
+    int lv = cfg.lodDetail < 0 ? 0 : cfg.lodDetail > 3 ? 3 : cfg.lodDetail, want = size;
+    if (size > 0 && size < kShadowSize[lv] && count > 0 && count <= 64) want = kShadowSize[lv];
+    s_shadowSize = want; s_shadowCount = count;
+    if (want != size) Log("Shadows: %d shadow maps of %dx%d (the game's %dx%d)", count, want, want, size, size);
+    else Log("Shadows: %d shadow maps of %dx%d (the game's own)", count, size, size);
+    bool ok = o_ShadowPool(mgr, count, want);
+    if (!ok && want != size) { Log("Shadows: no room for %dx%d, the game's size is used", want, want); ok = o_ShadowPool(mgr, count, size); s_shadowSize = size; }
+    return ok;
+}
+
+#ifdef SOR_DEV
+// ------------------------------------------------------------ developer: what the renderer starts with
+typedef bool (*RenderStart_t)(uint8_t* settings);
+static RenderStart_t o_RenderStart;
+static bool Hook_RenderStart(uint8_t* st) {
+    if (Readable(st, 0x60)) {
+        char line[512]; int k = 0;
+        for (int i = 0; i < 0x60; i += 4) k += snprintf(line + k, sizeof line - k, " +%02x:%d", i, *(int*)(st + i));
+        Log("dev: renderer start settings:%s", line);
+    }
+    return o_RenderStart(st);
+}
+// The SSAO settings of the scene (scene +0x201b0, four numbers) as the SSAO pass sets them up (0x1940fa0).
+typedef void (*Ssao_t)(uint8_t* view, uint8_t* scene);
+static Ssao_t o_Ssao;
+static void Hook_Ssao(uint8_t* view, uint8_t* scene) {
+    static ULONGLONG last = 0; ULONGLONG now = GetTickCount64();
+    if (scene && now - last > 20000 && Readable(scene + 0x201b0, 16)) { last = now; float* f = (float*)(scene + 0x201b0); Log("dev: SSAO settings %.3f %.3f %.3f %.3f", f[0], f[1], f[2], f[3]); }
+    o_Ssao(view, scene);
+}
+#endif
+
+void InstallGfx() {
+    static bool done = false; if (done || !GameBuildKnown()) return; done = true;
+    // 0x1886ec0: cmp dword [0x42aeb64], 2 ... the jitter (begins with that compare)
+    if (Matches(0x1886ec0, "833d9d7ca20202") && Matches(0x1886f13, "4c8d0de65bef01") &&
+        MH_CreateHook(B() + 0x1886ec0, (void*)Hook_Jitter, (void**)&o_Jitter) == MH_OK && MH_EnableHook(B() + 0x1886ec0) == MH_OK) Log("TAA: camera jitter ready (eight samples with the mod's TAA)");
+    else Log("TAA: camera jitter code not as expected, the game's two samples stay");
+    if (Matches(0x192c480, "48895c2408") && Matches(0x192c4c7, "4c8d054adcfc00") &&
+        MH_CreateHook(B() + 0x192c480, (void*)Hook_ShadowPool, (void**)&o_ShadowPool) == MH_OK) MH_EnableHook(B() + 0x192c480);
+#ifdef SOR_DEV
+    if (Matches(0x1891830, "40534883ec20") && MH_CreateHook(B() + 0x1891830, (void*)Hook_RenderStart, (void**)&o_RenderStart) == MH_OK) MH_EnableHook(B() + 0x1891830);
+    if (Matches(0x1940fa0, "48895c2408574883ec20") && MH_CreateHook(B() + 0x1940fa0, (void*)Hook_Ssao, (void**)&o_Ssao) == MH_OK) MH_EnableHook(B() + 0x1940fa0);
+#endif
+}

@@ -114,9 +114,12 @@ Features
 - **Field of view:** a slider from 60 to 120 degrees (the game's own is 69).
 - **Draw distance and level of detail:** the game's own sliders for these were never read by the engine. The mod's
   **Draw Distance** (Far, Very Far, Maximum) keeps the small things on streets and roofs and the lights visible up to
-  three times farther before they fade out; **Level of Detail** (High, Very High, Maximum) makes the texture streamer
-  load sharper textures for distant surfaces sooner. How buildings switch to simpler models in the distance is not
-  changed yet.
+  four times farther before they fade out; **Level of Detail** (High, Very High, Maximum) makes the texture streamer
+  load sharper textures for distant surfaces sooner (at Maximum, full detail across the city) and makes the shadow maps
+  bigger (2048, 3072 or 4096 instead of 1536: sharper shadows, from the next start). Where buildings switch to their
+  low-detail stand-ins stays the game's own: loading more of the city at full detail brings its characters and props
+  too, and the game's pools for them overflow (it crashed in testing). Ambient occlusion: the game's SSAO already runs
+  all of its levels (Options > Video > Advanced > SSAO).
 - **Play together (experimental):** up to 4 players in the host's story, or up to 8 in free roam, over the internet
   with no VPN (listen server or P2P), or on your own network, each with the name they choose. Host or join from
   **MULTIPLAYER** on the title screen, a full-screen menu made for the controller (the mouse and keyboard work too):
@@ -561,6 +564,14 @@ Changelog
 - New: the Multiplayer tab shows the button for what you play with: the A button (the cross or B with PlayStation or Nintendo button pictures) with a controller, the left click with the keyboard and mouse. Its hints at the bottom are just Close, also after the map's (Center on Player, Open Legend).
 - Changed: MULTIPLAYER is no longer inside the pause menu's Options (it has its own tab).
 - Changed: the pause menu's tab bar is longer for the new tab, and the dark spray marks on it stay under their icons.
+- New: **Chaos Squad on the map**, as on Xbox One: the pause menu's map shows the city's photo booths (the doors to Chaos Squad) with the game's own yellow smiley mark, and the map's key has a **Chaos Squad** entry that shows or hides them.
+- Changed: **TAA** (Improved TAA, on by default): the camera now visits eight places inside each pixel instead of the game's two, and the mod keeps its own picture of the past frames, so every pixel holds eight samples: smoother edges, steadier wires, railings and leaves, as sharp as before (TAA Sharpness adds a little more while it is on).
+- Changed: **Level of Detail** goes further: at Maximum, textures stay at full detail across the city (four steps sharper in the distance). It now also sets the size of the shadow maps (the sun's and the lights'): High 2048, Very High 3072, Maximum 4096, against the game's 1536 (sharper shadows; a change applies at the next start).
+- Changed: **Draw Distance** goes further: Very Far keeps the small things and the lights 2.5 times farther, Maximum 4 times.
+- Fixed: in a Chaos Squad match, a friend could stay on the loading screen for good when the match moved on to its next part of the city (their game waited for the city around the middle of the map instead of around the host).
+- Fixed: when the host's game ends (the host quits or loses the connection), the other players now go back to the title screen. Before, after "Connection to the server has been lost" their game stayed on a loading screen.
+- Fixed: quitting the game during a Chaos Squad match started from the pause menu's Multiplayer tab left the title screen's **Host a** choice on Chaos Squad. Your own choice is kept now.
+- Changed: the update question shows its key hints inside its box (they ran into the title menu under it), and a download GitHub does not have says so instead of asking you to check your internet connection.
 
 **2.06**
 - Changed: the F10 menu has a new look in the style of the game's title menu: black, white and the gold of the title menu's highlight, with a gold stripe under the header.

@@ -999,9 +999,82 @@ class Patch:
             A.label(L('next'))
         A.op('returnvoid')
         s.set_body(mi, A.build(), 8)
-        # CheckAnalogInput: SorAllies() first
+        # SorBooths: the Chaos Squad photo booths (mapmarks.cpp), as the Xbox One map showed them: the game's own Chaos Squad
+        # mark ('riotSquad', the smiley face) on a map pin, a point of interest named "Chaos Squad", shown or hidden with the
+        # key's "Chaos Squad" entry. Made once the mod has the places (the map data loads after the map opens):
+        #   var ol = map.other_layer, vis = IsLocationTypeVisible('riotSquad');
+        #   if (ol.getChildByName('sorBooth0')) { for (i = 0; (p = ol.getChildByName('sorBooth' + i)); i++) p.visible = vis; return; }
+        #   v = localize('SOR_MAP_BOOTHS'); if (v == '') return; lab = localize('SOR_MAP_CHAOS');
+        #   for each "x\x1fy\x1fz" in v: pos = GetMapPositionFromGamePosition([x, y, z]); pin = new MapPin(); pin.x/y = pos;
+        #     pin.name = 'sorBooth' + k; pin.SetIconType('riotSquad'); ol.addChild(pin); pin.visible = vis; pin.cacheAsBitmap = true;
+        #     o = {label: lab, mapX, mapY, id: pin.name, locationType: 'riotSquad', mission_icon: pin};
+        #     CreateMapIconItem(pin.image_pivot, ITEM_TYPE_POI (2), o); _mapLocations.push(o);
+        mft = s.method_of(ci, 'RefreshFastTravelPoints'); mle = s.method_of(ci, 'InitializeLegendEntries')
+        F = dict(pinF=s.harvest(mft, 'findpropstrict', 'MapPin'), pinC=s.harvest(mft, 'constructprop', 'MapPin'), icon=s.harvest(mft, 'callpropvoid', 'SetIconType'),
+                 ol=s.harvest(mft, 'getproperty', 'other_layer'), add=s.harvest(mft, 'callpropvoid', 'addChild'), piv=s.harvest(mft, 'getproperty', 'image_pivot'),
+                 cmi=s.harvest(mft, 'callpropvoid', 'CreateMapIconItem'), locs=s.harvest(mft, 'getproperty', '_mapLocations'), push=s.harvest(mft, 'callpropvoid', 'push'),
+                 vis=s.harvest(mft, 'callproperty', 'IsLocationTypeVisible'), sx=s.harvest(mft, 'setproperty', 'x'), sy=s.harvest(mft, 'setproperty', 'y'),
+                 sn=s.harvest(mft, 'setproperty', 'name'), sv=s.harvest(mft, 'setproperty', 'visible'), cab=s.harvest(mft, 'setproperty', 'cacheAsBitmap'),
+                 leg=s.harvest(mle, 'getproperty', '_legendEntries'))
+        mb = s.new_method('SorBooths', 0, 12, tb)
+        D = Asm(); D.op('getlocal0'); D.op('pushscope')
+        D.op('getlocal0'); D.op('getproperty', H['map']); D.op('getproperty', F['ol']); D.op('setlocal', 1)
+        D.op('getlocal0'); D.op('pushstring', s.string('riotSquad')); D.op('callproperty', F['vis'], 1); D.op('convert_b'); D.op('setlocal', 2)
+        D.op('getlocal', 1); D.op('pushstring', s.string('sorBooth0')); D.op('callproperty', H['byname'], 1); D.op('iffalse', 'make')
+        D.op('pushbyte', 0); D.op('setlocal', 3)
+        D.label('vl'); D.op('label')
+        D.op('getlocal', 1); D.op('pushstring', s.string('sorBooth')); D.op('getlocal', 3); D.op('add'); D.op('callproperty', H['byname'], 1); D.op('setlocal', 4)
+        D.op('getlocal', 4); D.op('iffalse', 'vd'); D.op('getlocal', 4); D.op('getlocal', 2); D.op('setproperty', F['sv'])
+        D.op('inclocal_i', 3); D.op('jump', 'vl')
+        D.label('vd'); D.op('returnvoid')
+        D.label('make')
+        D.op('getlex', H['EI']); D.op('pushstring', s.string('localize')); D.op('pushstring', s.string('SOR_MAP_BOOTHS')); D.op('callproperty', H['call'], 2); D.op('coerce_s'); D.op('setlocal', 5)
+        D.op('getlocal', 5); D.op('pushstring', s.string('')); D.op('ifne', 'go'); D.op('returnvoid'); D.label('go')
+        D.op('getlex', H['EI']); D.op('pushstring', s.string('localize')); D.op('pushstring', s.string('SOR_MAP_CHAOS')); D.op('callproperty', H['call'], 2); D.op('coerce_s'); D.op('setlocal', 6)
+        D.op('getlocal', 5); D.op('pushstring', s.string('\x1e')); D.op('callproperty', Q('split'), 1); D.op('setlocal', 7)
+        D.op('pushbyte', 0); D.op('setlocal', 3); D.op('pushbyte', 0); D.op('setlocal', 11)
+        D.label('ml'); D.op('label')
+        D.op('getlocal', 3); D.op('getlocal', 7); D.op('getproperty', Q('length')); D.op('ifge', 'md')
+        D.op('getlocal', 7); D.op('getlocal', 3); D.op('getproperty', rt); D.op('pushstring', s.string('\x1f')); D.op('callproperty', Q('split'), 1); D.op('setlocal', 8)
+        D.op('getlocal', 8); D.op('getproperty', Q('length')); D.op('pushbyte', 3); D.op('iflt', 'mn')
+        D.op('getlocal0')
+        for k in range(3): D.op('getlocal', 8); D.op('pushbyte', k); D.op('getproperty', rt); D.op('convert_d')
+        D.op('newarray', 3); D.op('callproperty', H['g2m'], 1); D.op('setlocal', 9)
+        D.op('findpropstrict', F['pinF']); D.op('constructprop', F['pinC'], 0); D.op('setlocal', 4)
+        D.op('getlocal', 4); D.op('getlocal', 9); D.op('pushbyte', 0); D.op('getproperty', rt); D.op('setproperty', F['sx'])
+        D.op('getlocal', 4); D.op('getlocal', 9); D.op('pushbyte', 1); D.op('getproperty', rt); D.op('setproperty', F['sy'])
+        D.op('getlocal', 4); D.op('pushstring', s.string('sorBooth')); D.op('getlocal', 11); D.op('add'); D.op('setproperty', F['sn'])
+        D.op('getlocal', 4); D.op('pushstring', s.string('riotSquad')); D.op('callpropvoid', F['icon'], 1)
+        D.op('getlocal', 1); D.op('getlocal', 4); D.op('callpropvoid', F['add'], 1)
+        D.op('getlocal', 4); D.op('getlocal', 2); D.op('setproperty', F['sv'])
+        D.op('getlocal', 4); D.op('pushtrue'); D.op('setproperty', F['cab'])
+        D.op('pushstring', s.string('label')); D.op('getlocal', 6)
+        D.op('pushstring', s.string('mapX')); D.op('getlocal', 9); D.op('pushbyte', 0); D.op('getproperty', rt)
+        D.op('pushstring', s.string('mapY')); D.op('getlocal', 9); D.op('pushbyte', 1); D.op('getproperty', rt)
+        D.op('pushstring', s.string('id')); D.op('pushstring', s.string('sorBooth')); D.op('getlocal', 11); D.op('add')
+        D.op('pushstring', s.string('locationType')); D.op('pushstring', s.string('riotSquad'))
+        D.op('pushstring', s.string('mission_icon')); D.op('getlocal', 4)
+        D.op('newobject', 6); D.op('setlocal', 10)
+        D.op('getlocal0'); D.op('getlocal', 4); D.op('getproperty', F['piv']); D.op('pushbyte', 2); D.op('getlocal', 10); D.op('callpropvoid', F['cmi'], 3)
+        D.op('getlocal0'); D.op('getproperty', F['locs']); D.op('getlocal', 10); D.op('callpropvoid', F['push'], 1)
+        D.op('inclocal_i', 11)
+        D.label('mn'); D.op('inclocal_i', 3); D.op('jump', 'ml')
+        D.label('md'); D.op('returnvoid')
+        s.set_body(mb, D.build(), 16)
+        # InitializeLegendEntries: a "Chaos Squad" entry at the end (before the shown / hidden choices are asked for);
+        # its index is past the persistent slots the game keeps only when the DLC entry is there, so its choice holds
+        # for the visit, harmlessly (the game's own store takes indexes 0..20 and ignores the rest).
+        li = instrs(a, s.code(mle))
+        rq = next(j for j, x in enumerate(li) if x[1] == 0x2c and a.s(x[2][0]) == ':requestLegendVisibility')
+        at = li[rq - 2][0]                                                                  # getlex ExternalInterface
+        G2 = Asm(); G2.op('getlocal0'); G2.op('getproperty', F['leg'])
+        G2.op('pushstring', s.string('label')); G2.op('getlex', H['EI']); G2.op('pushstring', s.string('localize')); G2.op('pushstring', s.string('SOR_MAP_CHAOS')); G2.op('callproperty', H['call'], 2)
+        G2.op('pushstring', s.string('locationType')); G2.op('pushstring', s.string('riotSquad'))
+        G2.op('pushstring', s.string('show')); G2.op('pushtrue'); G2.op('newobject', 3); G2.op('callpropvoid', F['push'], 1)
+        s.patch_body(mle, [(at, G2.build())], 10)
+        # CheckAnalogInput: SorBooths() and SorAllies() first
         ii = instrs(a, s.code(mca)); ps = next(x for x in ii if x[1] == 0x30)
-        B = Asm(); B.op('getlocal0'); B.op('callpropvoid', Q('SorAllies'), 0)
+        B = Asm(); B.op('getlocal0'); B.op('callpropvoid', Q('SorBooths'), 0); B.op('getlocal0'); B.op('callpropvoid', Q('SorAllies'), 0)
         s.patch_body(mca, [(ps[0] + ps[3], B.build())], 1)
         # PlacePlayerIcon(i, at, heading): the game's heading for this PC's player, told to the mod (developer builds log it)
         ii = instrs(a, s.code(mpp)); ps = next(x for x in ii if x[1] == 0x30)

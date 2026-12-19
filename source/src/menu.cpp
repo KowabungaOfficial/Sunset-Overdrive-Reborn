@@ -310,6 +310,8 @@ static const char* Answer(const char* key) {
         if (!strncmp(k, "PICK_sorRow", 11)) return MpPagePick(atoi(k + 11));
         return "";
     }
+    if (!strcmp(key, "SOR_MAP_BOOTHS")) { extern const char* MapBooths(); return MapBooths(); }   // the Chaos Squad photo booths (mapmarks.cpp)
+    if (!strcmp(key, "SOR_MAP_CHAOS")) return "Chaos Squad";
     if (!strcmp(key, "SOR_MAP_ALLIES")) {        // the map asks every frame: new positions 5 times a second, else "=" (unchanged)
         static char buf[1400]; static ULONGLONG last = 0; ULONGLONG now = GetTickCount64();
         if (now - last < 200) return "=";

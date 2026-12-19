@@ -79,7 +79,7 @@ typedef void (*Pick_t)(uint8_t*); static Pick_t o_Pick;
 // waits for the city around the host forever (world load state 12, 0x1261d92). Until this player's hero is there, the
 // focus is the host's hero.
 typedef bool (*Focus_t)(void*, float*); static Focus_t o_Focus;
-bool CoopOtherHeroPos(float* xyz); bool LinkHostPos(float* xyz);
+bool CoopOtherHeroPos(float* xyz); bool LinkHostPos(float* xyz); bool CoopMyHeroPos(float* xyz);
 // The place a world load streams in first: 0x125dd20 takes it from the load system's start places (a map at +0x17400,
 // looked up with 0x287440 by +0x18350), and the load then waits (state 12) for every zone the game state wants, which
 // in a friend's game are the zones around the host. In a Chaos Squad match the start place is not the host's, so the
@@ -102,7 +102,6 @@ static void* Hook_MapFind(void* map, uint32_t key) {
 // host when it answers a friend's "spawn me" request (0x12aac10, call at 0x12aace7; the host's own hero is alive then,
 // so a request for the host's own hero after it died keeps the game's choice).
 typedef void* (*SpawnPt_t)(void*, void*, float*, void*, void*, void*); static SpawnPt_t o_SpawnPt;
-bool CoopMyHeroPos(float* xyz);
 // Whether a player record (the spawn point's fifth argument, from 0x12a7100(player ID)) is this PC's own player
 // (0x12a8f50 gives the first local player's ID from the local player list at 0x3539700).
 static bool OwnPlayer(void* info) {
@@ -122,9 +121,18 @@ static void* Hook_SpawnPt(void* gm, void* a, float* m, void* c, void* d, void* e
     }
     return r;
 }
+// A Chaos Squad match moves to its next area with a new world load. In a friend's game the focus then was the host's hero
+// as this game has it, which had not been placed yet (it stays at 0 0 1 until the world is in): the city streamed round
+// the middle of the map and the load waited for the zones round the host for ever (a loading screen that never ended).
+// While this player has no hero, a focus far from the host (or none) is the host's hero where the host's game says it is.
 static bool Hook_Focus(void* self, float* out) {
-    if (o_Focus(self, out)) return true;
-    if (LinkRole() < 2 || !OnlineInFriendsGame() || !CoopOtherHeroPos(out)) return false;
+    bool got = o_Focus(self, out);
+    if (LinkRole() < 2 || !OnlineInFriendsGame()) return got;
+    float host[3], mine[3];
+    if (got && !LinkHostPos(host)) return true;
+    if (got) { float dx = out[0] - host[0], dz = out[2] - host[2]; if (dx * dx + dz * dz < 200.0f * 200.0f || CoopMyHeroPos(mine)) return true; }
+    else if (!LinkHostPos(host) && !CoopOtherHeroPos(host)) return false;
+    memcpy(out, host, 12);
     static ULONGLONG shown = 0; ULONGLONG now = GetTickCount64();
     if (now - shown > 10000) { shown = now; Log("Multiplayer: no hero of this player's yet: the world streams around the host's hero (%.0f %.0f %.0f)", out[0], out[1], out[2]); }
     return true;
