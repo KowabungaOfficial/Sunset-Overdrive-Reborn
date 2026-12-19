@@ -1,9 +1,10 @@
 // Controllers. This DLL is the xinput9_1_0.dll the game loads, so every controller read goes through here.
-// With More Pads on, every pad is read with SDL 2 (built in): Xbox, PlayStation (DualSense, DualSense Edge, DualShock 4 and 3),
-// Switch Pro and Joy-Cons, Stadia, Luna, 8BitDo and the hundreds in SDL's list and the community list (padmap_data.h),
-// and all of them together are shown to the game as one Xbox pad in the first slot. Otherwise Windows' own XInput is used.
+// With More Pads on, every pad is read with SDL 3 (built in, 2.04): Xbox, PlayStation (DualSense, DualSense Edge,
+// DualShock 4 and 3), Switch Pro, Switch 2 and Joy-Cons, GameCube, Stadia, Luna, 8BitDo, Steam controllers and the
+// hundreds in SDL's list and the community list (padmap_data.h), and all of them together are shown to the game as one
+// Xbox pad in the first slot. Otherwise Windows' own XInput is used. Controllers with a gyro also aim with it (gyro.cpp).
 #include "common.h"
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include "MinHook.h"
 #include "padmap_data.h"
 
@@ -23,8 +24,8 @@ static BOOL CALLBACK LoadSystemXInput(PINIT_ONCE, PVOID, PVOID*) {
 }
 static void Sys() { InitOnceExecuteOnce(&s_sysOnce, LoadSystemXInput, nullptr, nullptr); }
 
-struct Slot { SDL_GameController* gc; SDL_Joystick* js; SDL_JoystickID id; int kind; bool steamVirtual; DWORD connectedAt; char name[80]; char key[200]; XPad pad; LONG vibSent; DWORD vibAt;
-              SDL_Haptic* hap; bool rumbleBad, hapTried, rumbleSaid; };
+struct Slot { SDL_Gamepad* gc; SDL_Joystick* js; SDL_JoystickID id; int kind; bool steamVirtual; DWORD connectedAt; char name[80]; char key[200]; XPad pad; LONG vibSent; DWORD vibAt;
+              SDL_Haptic* hap; bool rumbleBad, hapTried, rumbleSaid; bool gyro; void* motion; WORD face[4]; };
 static const int kMax = 8; static Slot s_slot[kMax]; static CRITICAL_SECTION s_cs;
 static XPad s_merged; static DWORD s_mergedPacket = 1; static bool s_any = false; static int s_last = -1;
 static XVib s_vib; static LONG s_vibSeq = 0;
@@ -39,13 +40,30 @@ int PadList(PadInfo* out, int max) {
 }
 
 // ------------------------------------------------------------ SDL side (one thread)
-static int KindOf(SDL_GameController* gc) {
-    switch (gc ? SDL_GameControllerGetType(gc) : SDL_CONTROLLER_TYPE_UNKNOWN) {
-    case SDL_CONTROLLER_TYPE_PS3: case SDL_CONTROLLER_TYPE_PS4: case SDL_CONTROLLER_TYPE_PS5: return kPadPlayStation;
-    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
-    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: return kPadNintendo;
-    case SDL_CONTROLLER_TYPE_XBOX360: case SDL_CONTROLLER_TYPE_XBOXONE: return kPadXbox;
+static int KindOf(SDL_Gamepad* gc) {
+    switch (gc ? SDL_GetGamepadType(gc) : SDL_GAMEPAD_TYPE_UNKNOWN) {
+    case SDL_GAMEPAD_TYPE_PS3: case SDL_GAMEPAD_TYPE_PS4: case SDL_GAMEPAD_TYPE_PS5: return kPadPlayStation;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: case SDL_GAMEPAD_TYPE_GAMECUBE: return kPadNintendo;
+    case SDL_GAMEPAD_TYPE_XBOX360: case SDL_GAMEPAD_TYPE_XBOXONE: return kPadXbox;
     default: return kPadOther;
+    }
+}
+// The game's A, B, X and Y go by what the button says, as SDL 2 did (a Nintendo controller's A is on the right): SDL 3
+// names its face buttons by place (south, east, west, north), so each is matched to the game's button by its label.
+static void FaceButtons(SDL_Gamepad* gc, WORD* out) {
+    static const SDL_GamepadButton face[4] = { SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH };
+    static const WORD byPlace[4] = { 0x1000, 0x2000, 0x4000, 0x8000 };
+    for (int i = 0; i < 4; i++) {
+        WORD m = byPlace[i];
+        switch (gc ? SDL_GetGamepadButtonLabel(gc, face[i]) : SDL_GAMEPAD_BUTTON_LABEL_UNKNOWN) {
+        case SDL_GAMEPAD_BUTTON_LABEL_A: case SDL_GAMEPAD_BUTTON_LABEL_CROSS: m = 0x1000; break;
+        case SDL_GAMEPAD_BUTTON_LABEL_B: case SDL_GAMEPAD_BUTTON_LABEL_CIRCLE: m = 0x2000; break;
+        case SDL_GAMEPAD_BUTTON_LABEL_X: case SDL_GAMEPAD_BUTTON_LABEL_SQUARE: m = 0x4000; break;
+        case SDL_GAMEPAD_BUTTON_LABEL_Y: case SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE: m = 0x8000; break;
+        default: break;
+        }
+        out[i] = m;
     }
 }
 // The button pictures follow the controller: the one just plugged in, the one last used, and when one is unplugged the
@@ -58,36 +76,42 @@ static void ShowKindOf(int i, const char* why) {
     if (s_slot[i].steamVirtual && RealPadPresent()) return;
     if (g_padKind != s_slot[i].kind) { InterlockedExchange(&g_padKind, s_slot[i].kind); Log("Controllers: %s pictures (%s %s)", KindName(s_slot[i].kind), s_slot[i].name, why); }
 }
-static void Open(int index) {
+void* GyroNewMotion(); void GyroFreeMotion(void* m);
+static void Open(SDL_JoystickID id) {
     int s = 0; while (s < kMax && s_slot[s].js) s++;
-    if (s == kMax) { Log("Controller ignored: %d are connected already (%s)", kMax, SDL_JoystickNameForIndex(index)); return; }
-    SDL_GameController* gc = SDL_IsGameController(index) ? SDL_GameControllerOpen(index) : nullptr;
-    SDL_Joystick* js = gc ? SDL_GameControllerGetJoystick(gc) : nullptr;
+    if (s == kMax) { Log("Controller ignored: %d are connected already (%s)", kMax, SDL_GetJoystickNameForID(id)); return; }
+    for (int i = 0; i < kMax; i++) if (s_slot[i].js && s_slot[i].id == id) return;
+    SDL_Gamepad* gc = SDL_IsGamepad(id) ? SDL_OpenGamepad(id) : nullptr;
+    SDL_Joystick* js = gc ? SDL_GetGamepadJoystick(gc) : nullptr;
     if (!js) {
-        js = SDL_JoystickOpen(index); if (!js) return;
-        if (SDL_JoystickNumButtons(js) < 4 || SDL_JoystickNumAxes(js) < 2) { Log("Ignored (not a gamepad): %s", SDL_JoystickName(js)); SDL_JoystickClose(js); return; }
+        js = SDL_OpenJoystick(id); if (!js) return;
+        if (SDL_GetNumJoystickButtons(js) < 4 || SDL_GetNumJoystickAxes(js) < 2) { Log("Ignored (not a gamepad): %s", SDL_GetJoystickName(js)); SDL_CloseJoystick(js); return; }
     }
-    for (int i = 0; i < kMax; i++) if (s_slot[i].js && s_slot[i].id == SDL_JoystickInstanceID(js)) { if (gc) SDL_GameControllerClose(gc); else SDL_JoystickClose(js); return; }
-    Slot n; memset(&n, 0, sizeof n); n.gc = gc; n.js = js; n.id = SDL_JoystickInstanceID(js); n.kind = gc ? KindOf(gc) : kPadOther;
-    const char* nm = gc ? SDL_GameControllerName(gc) : SDL_JoystickName(js); strncpy(n.name, nm ? nm : "Controller", sizeof n.name - 1);
-    n.steamVirtual = SDL_JoystickGetVendor(js) == 0x28DE || strstr(n.name, "Steam Virtual") != nullptr; n.connectedAt = GetTickCount();
+    Slot n; memset(&n, 0, sizeof n); n.gc = gc; n.js = js; n.id = id; n.kind = gc ? KindOf(gc) : kPadOther; FaceButtons(gc, n.face);
+    const char* nm = gc ? SDL_GetGamepadName(gc) : SDL_GetJoystickName(js); strncpy(n.name, nm ? nm : "Controller", sizeof n.name - 1);
+    n.steamVirtual = SDL_GetJoystickVendor(js) == 0x28DE || strstr(n.name, "Steam Virtual") != nullptr; n.connectedAt = GetTickCount();
     // Which controller this is, the same in every copy of the game (split screen hands it to one player's copy): its
     // device path, or else its name and how many of that name came before it.
-    { const char* path = SDL_JoystickPath(js);
+    { const char* path = SDL_GetJoystickPath(js);
       if (path && *path) snprintf(n.key, sizeof n.key, "%s", path);
       else { int same = 0; for (int i = 0; i < kMax; i++) if (s_slot[i].js && !strcmp(s_slot[i].name, n.name)) same++; snprintf(n.key, sizeof n.key, "%s#%d", n.name, same); } }
-    if (gc) SDL_GameControllerSetPlayerIndex(gc, 0);
+    if (gc) SDL_SetGamepadPlayerIndex(gc, 0);
+    // The gyro (and the accelerometer, which keeps the gyro's drift in check): read only from a controller that has one.
+    if (gc && SDL_GamepadHasSensor(gc, SDL_SENSOR_GYRO) && SDL_SetGamepadSensorEnabled(gc, SDL_SENSOR_GYRO, true)) {
+        SDL_SetGamepadSensorEnabled(gc, SDL_SENSOR_ACCEL, true); n.gyro = true; n.motion = GyroNewMotion(); }
+    bool rumble = SDL_GetBooleanProperty(SDL_GetJoystickProperties(js), SDL_PROP_JOYSTICK_CAP_RUMBLE_BOOLEAN, false);
     EnterCriticalSection(&s_cs); s_slot[s] = n; LeaveCriticalSection(&s_cs);
-    Log("Controller connected: %s (%s%s%s%s)", n.name, KindName(n.kind), gc ? "" : ", no button map: guessed layout", n.steamVirtual ? ", Steam's virtual pad" : "",
-        SDL_JoystickHasRumble(js) ? ", vibrates" : ", its driver reports no vibration");
+    Log("Controller connected: %s (%s%s%s%s%s)", n.name, KindName(n.kind), gc ? "" : ", no button map: guessed layout", n.steamVirtual ? ", Steam's virtual pad" : "",
+        rumble ? ", vibrates" : ", its driver reports no vibration", n.gyro ? ", gyro" : "");
     if (!n.steamVirtual || !RealPadPresent()) { if (s_last >= 0 && s_last != s && s_slot[s_last].js) RumbleOff(s_slot[s_last]); s_last = s; }
     ShowKindOf(s, "plugged in");
 }
 static void Close(SDL_JoystickID id) {
     for (int i = 0; i < kMax; i++) if (s_slot[i].js && s_slot[i].id == id) {
         Slot old = s_slot[i]; if (s_last == i) s_last = -1; EnterCriticalSection(&s_cs); memset(&s_slot[i], 0, sizeof s_slot[i]); LeaveCriticalSection(&s_cs);
-        if (old.hap) SDL_HapticClose(old.hap);
-        if (old.gc) SDL_GameControllerClose(old.gc); else SDL_JoystickClose(old.js);
+        if (old.hap) SDL_CloseHaptic(old.hap);
+        if (old.motion) GyroFreeMotion(old.motion);
+        if (old.gc) SDL_CloseGamepad(old.gc); else SDL_CloseJoystick(old.js);
         Log("Controller disconnected: %s", old.name);
         int best = -1; for (int k = 0; k < kMax; k++) if (s_slot[k].js && (!s_slot[k].steamVirtual || !RealPadPresent()) && (best < 0 || s_slot[k].connectedAt > s_slot[best].connectedAt)) best = k;
         if (s_last < 0) s_last = best;
@@ -100,42 +124,43 @@ static void Close(SDL_JoystickID id) {
 // feedback), and for a controller whose driver says no, through SDL's force feedback (haptic) side instead.
 static void Rumble(Slot& s, WORD low, WORD high, Uint32 ms) {
     if (!s.rumbleBad) {
-        int r = s.gc ? SDL_GameControllerRumble(s.gc, low, high, ms) : SDL_JoystickRumble(s.js, low, high, ms);
-        if (r == 0) { if ((low || high) && !s.rumbleSaid) { s.rumbleSaid = true; Log("Controllers: %s vibrates (%u, %u)", s.name, low, high); } return; }
+        bool r = s.gc ? SDL_RumbleGamepad(s.gc, low, high, ms) : SDL_RumbleJoystick(s.js, low, high, ms);
+        if (r) { if ((low || high) && !s.rumbleSaid) { s.rumbleSaid = true; Log("Controllers: %s vibrates (%u, %u)", s.name, low, high); } return; }
         s.rumbleBad = true; Log("Controllers: %s does not vibrate through its driver (%s): trying force feedback", s.name, SDL_GetError());
     }
     if (!s.hapTried) {
         s.hapTried = true;
-        if (SDL_WasInit(SDL_INIT_HAPTIC) || SDL_InitSubSystem(SDL_INIT_HAPTIC) == 0) s.hap = SDL_HapticOpenFromJoystick(s.js);
-        if (s.hap && SDL_HapticRumbleSupported(s.hap) == SDL_TRUE && SDL_HapticRumbleInit(s.hap) == 0) Log("Controllers: %s vibrates through force feedback", s.name);
-        else { if (s.hap) SDL_HapticClose(s.hap); s.hap = nullptr; Log("Controllers: %s has no vibration Windows can reach", s.name); }
+        if (SDL_WasInit(SDL_INIT_HAPTIC) || SDL_InitSubSystem(SDL_INIT_HAPTIC)) s.hap = SDL_OpenHapticFromJoystick(s.js);
+        if (s.hap && SDL_HapticRumbleSupported(s.hap) && SDL_InitHapticRumble(s.hap)) Log("Controllers: %s vibrates through force feedback", s.name);
+        else { if (s.hap) SDL_CloseHaptic(s.hap); s.hap = nullptr; Log("Controllers: %s has no vibration Windows can reach", s.name); }
     }
-    if (s.hap) { float st = (low > high ? low : high) / 65535.0f; if (st > 0 && ms) SDL_HapticRumblePlay(s.hap, st, ms); else SDL_HapticRumbleStop(s.hap); }
+    if (s.hap) { float st = (low > high ? low : high) / 65535.0f; if (st > 0 && ms) SDL_PlayHapticRumble(s.hap, st, ms); else SDL_StopHapticRumble(s.hap); }
 }
 static void RumbleOff(Slot& s) { Rumble(s, 0, 0, 0); }
 static SHORT Neg(Sint16 v) { return v == -32768 ? 32767 : (SHORT)-v; }
 static BYTE Trig(Sint16 v) { return v <= 0 ? 0 : (BYTE)((v * 255 + 16383) / 32767); }
 static void Read(Slot& s, XPad& p) {
     memset(&p, 0, sizeof p);
-    if (SDL_GameController* g = s.gc) {
-        static const struct { SDL_GameControllerButton b; WORD m; } map[] = {
-            { SDL_CONTROLLER_BUTTON_A, 0x1000 }, { SDL_CONTROLLER_BUTTON_B, 0x2000 }, { SDL_CONTROLLER_BUTTON_X, 0x4000 }, { SDL_CONTROLLER_BUTTON_Y, 0x8000 },
-            { SDL_CONTROLLER_BUTTON_BACK, 0x20 }, { SDL_CONTROLLER_BUTTON_START, 0x10 }, { SDL_CONTROLLER_BUTTON_LEFTSTICK, 0x40 }, { SDL_CONTROLLER_BUTTON_RIGHTSTICK, 0x80 },
-            { SDL_CONTROLLER_BUTTON_LEFTSHOULDER, 0x100 }, { SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, 0x200 }, { SDL_CONTROLLER_BUTTON_DPAD_UP, 1 },
-            { SDL_CONTROLLER_BUTTON_DPAD_DOWN, 2 }, { SDL_CONTROLLER_BUTTON_DPAD_LEFT, 4 }, { SDL_CONTROLLER_BUTTON_DPAD_RIGHT, 8 },
-            { SDL_CONTROLLER_BUTTON_TOUCHPAD, 0x20 }, { SDL_CONTROLLER_BUTTON_MISC1, 0x20 } };
-        for (auto& m : map) if (SDL_GameControllerGetButton(g, m.b)) p.b |= m.m;
-        p.lx = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_LEFTX);  p.ly = Neg(SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_LEFTY));
-        p.rx = SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_RIGHTX); p.ry = Neg(SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_RIGHTY));
-        p.lt = Trig(SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_TRIGGERLEFT)); p.rt = Trig(SDL_GameControllerGetAxis(g, SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
+    if (SDL_Gamepad* g = s.gc) {
+        static const SDL_GamepadButton face[4] = { SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH };
+        for (int i = 0; i < 4; i++) if (SDL_GetGamepadButton(g, face[i])) p.b |= s.face[i];
+        static const struct { SDL_GamepadButton b; WORD m; } map[] = {
+            { SDL_GAMEPAD_BUTTON_BACK, 0x20 }, { SDL_GAMEPAD_BUTTON_START, 0x10 }, { SDL_GAMEPAD_BUTTON_LEFT_STICK, 0x40 }, { SDL_GAMEPAD_BUTTON_RIGHT_STICK, 0x80 },
+            { SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 0x100 }, { SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 0x200 }, { SDL_GAMEPAD_BUTTON_DPAD_UP, 1 },
+            { SDL_GAMEPAD_BUTTON_DPAD_DOWN, 2 }, { SDL_GAMEPAD_BUTTON_DPAD_LEFT, 4 }, { SDL_GAMEPAD_BUTTON_DPAD_RIGHT, 8 },
+            { SDL_GAMEPAD_BUTTON_TOUCHPAD, 0x20 }, { SDL_GAMEPAD_BUTTON_MISC1, 0x20 } };
+        for (auto& m : map) if (SDL_GetGamepadButton(g, m.b)) p.b |= m.m;
+        p.lx = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTX);  p.ly = Neg(SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFTY));
+        p.rx = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTX); p.ry = Neg(SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHTY));
+        p.lt = Trig(SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER)); p.rt = Trig(SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
         return;
     }
     SDL_Joystick* j = s.js; static const WORD bm[12] = { 0x1000, 0x2000, 0x4000, 0x8000, 0x100, 0x200, 0, 0, 0x20, 0x10, 0x40, 0x80 };
-    int nb = SDL_JoystickNumButtons(j); for (int i = 0; i < 12 && i < nb; i++) if (SDL_JoystickGetButton(j, i)) p.b |= bm[i];
-    if (nb > 7) { p.lt = SDL_JoystickGetButton(j, 6) ? 255 : 0; p.rt = SDL_JoystickGetButton(j, 7) ? 255 : 0; }
-    int na = SDL_JoystickNumAxes(j); p.lx = SDL_JoystickGetAxis(j, 0); p.ly = Neg(SDL_JoystickGetAxis(j, 1));
-    if (na >= 4) { p.rx = SDL_JoystickGetAxis(j, 2); p.ry = Neg(SDL_JoystickGetAxis(j, 3)); }
-    if (SDL_JoystickNumHats(j) > 0) { Uint8 h = SDL_JoystickGetHat(j, 0); if (h & SDL_HAT_UP) p.b |= 1; if (h & SDL_HAT_DOWN) p.b |= 2; if (h & SDL_HAT_LEFT) p.b |= 4; if (h & SDL_HAT_RIGHT) p.b |= 8; }
+    int nb = SDL_GetNumJoystickButtons(j); for (int i = 0; i < 12 && i < nb; i++) if (SDL_GetJoystickButton(j, i)) p.b |= bm[i];
+    if (nb > 7) { p.lt = SDL_GetJoystickButton(j, 6) ? 255 : 0; p.rt = SDL_GetJoystickButton(j, 7) ? 255 : 0; }
+    int na = SDL_GetNumJoystickAxes(j); p.lx = SDL_GetJoystickAxis(j, 0); p.ly = Neg(SDL_GetJoystickAxis(j, 1));
+    if (na >= 4) { p.rx = SDL_GetJoystickAxis(j, 2); p.ry = Neg(SDL_GetJoystickAxis(j, 3)); }
+    if (SDL_GetNumJoystickHats(j) > 0) { Uint8 h = SDL_GetJoystickHat(j, 0); if (h & SDL_HAT_UP) p.b |= 1; if (h & SDL_HAT_DOWN) p.b |= 2; if (h & SDL_HAT_LEFT) p.b |= 4; if (h & SDL_HAT_RIGHT) p.b |= 8; }
 }
 static bool Active(const XPad& a, const XPad& b) {
     if (b.b & ~a.b) return true;
@@ -144,29 +169,48 @@ static bool Active(const XPad& a, const XPad& b) {
 }
 #ifdef SOR_DEV
 // Developer test: "vjoy ps5|ps4|switch|xbox|off" plugs a virtual controller into SDL (SDL's own virtual joystick driver,
-// with a real controller's USB ids, so SDL names its type the same way), or unplugs them all.
-static volatile LONG s_vjoyReq = 0;
+// with a real controller's USB ids, so SDL names its type the same way), or unplugs them all. The PlayStation and
+// Switch ones have a gyro and an accelerometer: "vgyro <yaw> <pitch> <ms>" turns them (degrees per second, yaw positive
+// to the left, pitch positive up), lying flat otherwise.
+static volatile LONG s_vjoyReq = 0; static SDL_Joystick* s_vjoy[8]; static int s_vjoyN = 0;
+static volatile LONG s_vgYaw = 0, s_vgPitch = 0; static volatile LONGLONG s_vgUntil = 0;
 void DevVirtualJoystick(const char* what) {
     LONG r = !what ? 0 : !_stricmp(what, "ps5") ? 1 : !_stricmp(what, "ps4") ? 2 : !_stricmp(what, "switch") ? 3 : !_stricmp(what, "xbox") ? 4 : !_stricmp(what, "off") ? 5 : 0;
     if (!r) { Log("dev: vjoy ps5|ps4|switch|xbox|off"); return; } InterlockedExchange(&s_vjoyReq, r);
 }
+void DevVirtualGyro(float yaw, float pitch, int ms) {
+    InterlockedExchange(&s_vgYaw, (LONG)(yaw * 1000)); InterlockedExchange(&s_vgPitch, (LONG)(pitch * 1000));
+    InterlockedExchange64(&s_vgUntil, (LONGLONG)GetTickCount64() + ms); Log("dev: virtual gyro %.1f %.1f deg/s for %d ms", yaw, pitch, ms);
+}
 static void VirtualJoystickJob() {
-    LONG r = InterlockedExchange(&s_vjoyReq, 0); if (!r) return;
-    if (r == 5) { int n = 0; for (int i = SDL_NumJoysticks() - 1; i >= 0; i--) if (SDL_JoystickIsVirtual(i) && SDL_JoystickDetachVirtual(i) == 0) n++; Log("dev: %d virtual controller(s) unplugged", n); return; }
-    static const struct { Uint16 vid, pid; const char* name; } ids[] = { { 0x054C, 0x0CE6, "DualSense_virtual" }, { 0x054C, 0x09CC, "DualShock4_virtual" },
-        { 0x057E, 0x2009, "SwitchPro_virtual" }, { 0x045E, 0x0B12, "XboxSeries_virtual" } };     // no spaces: "splitpad <name>#0" can name them
-    SDL_VirtualJoystickDesc d; SDL_zero(d); d.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION; d.type = SDL_JOYSTICK_TYPE_GAMECONTROLLER;
-    d.naxes = SDL_CONTROLLER_AXIS_MAX; d.nbuttons = SDL_CONTROLLER_BUTTON_DPAD_RIGHT + 1; d.vendor_id = ids[r - 1].vid; d.product_id = ids[r - 1].pid; d.name = ids[r - 1].name;
-    d.Rumble = [](void*, Uint16 lo, Uint16 hi) -> int { static int n = 0; static Uint16 plo = 1, phi = 1; if ((lo != plo || hi != phi) && n < 60) { n++; Log("dev: the virtual controller vibrates %u %u", lo, hi); } plo = lo; phi = hi; return 0; };
-    int idx = SDL_JoystickAttachVirtualEx(&d);
-    Log("dev: virtual controller %s %s", ids[r - 1].name, idx >= 0 ? "plugged in" : SDL_GetError());
+    LONG r = InterlockedExchange(&s_vjoyReq, 0);
+    if (r == 5) { int n = 0; for (int i = 0; i < s_vjoyN; i++) if (s_vjoy[i]) { SDL_JoystickID id = SDL_GetJoystickID(s_vjoy[i]); SDL_CloseJoystick(s_vjoy[i]); if (SDL_DetachVirtualJoystick(id)) n++; s_vjoy[i] = nullptr; }
+        s_vjoyN = 0; Log("dev: %d virtual controller(s) unplugged", n); }
+    else if (r) {
+        static const struct { Uint16 vid, pid; const char* name; bool imu; } ids[] = { { 0x054C, 0x0CE6, "DualSense_virtual", true }, { 0x054C, 0x09CC, "DualShock4_virtual", true },
+            { 0x057E, 0x2009, "SwitchPro_virtual", true }, { 0x045E, 0x0B12, "XboxSeries_virtual", false } };     // no spaces: "splitpad <name>#0" can name them
+        static const SDL_VirtualJoystickSensorDesc sensors[2] = { { SDL_SENSOR_GYRO, 250.0f }, { SDL_SENSOR_ACCEL, 250.0f } };
+        SDL_VirtualJoystickDesc d; SDL_INIT_INTERFACE(&d); d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+        d.naxes = SDL_GAMEPAD_AXIS_COUNT; d.nbuttons = SDL_GAMEPAD_BUTTON_DPAD_RIGHT + 1; d.vendor_id = ids[r - 1].vid; d.product_id = ids[r - 1].pid; d.name = ids[r - 1].name;
+        if (ids[r - 1].imu) { d.nsensors = 2; d.sensors = sensors; }
+        d.Rumble = [](void*, Uint16 lo, Uint16 hi) -> bool { static int n = 0; static Uint16 plo = 1, phi = 1; if ((lo != plo || hi != phi) && n < 60) { n++; Log("dev: the virtual controller vibrates %u %u", lo, hi); } plo = lo; phi = hi; return true; };
+        SDL_JoystickID id = SDL_AttachVirtualJoystick(&d);
+        if (id && s_vjoyN < 8) s_vjoy[s_vjoyN++] = SDL_OpenJoystick(id);       // kept open to send its sensors
+        Log("dev: virtual controller %s %s", ids[r - 1].name, id ? "plugged in" : SDL_GetError());
+    }
+    // the virtual controllers' sensors: flat on a table (gravity up the Y axis), turning as asked
+    static ULONGLONG next = 0; ULONGLONG now = GetTickCount64(); if (!s_vjoyN || now < next) return; next = now + 4;
+    float g[3] = { 0, 0, 0 }, a[3] = { 0, SDL_STANDARD_GRAVITY, 0 };
+    if ((LONGLONG)now < s_vgUntil) { g[0] = s_vgPitch / 1000.f * 0.0174533f; g[1] = s_vgYaw / 1000.f * 0.0174533f; }
+    Uint64 ts = SDL_GetTicksNS();
+    for (int i = 0; i < s_vjoyN; i++) if (s_vjoy[i]) { SDL_SendJoystickVirtualSensorData(s_vjoy[i], SDL_SENSOR_GYRO, ts, g, 3); SDL_SendJoystickVirtualSensorData(s_vjoy[i], SDL_SENSOR_ACCEL, ts, a, 3); }
 }
 #endif
 // Split screen: each player's copy reads one controller. Controllers count in the order they were plugged in (Steam's
 // virtual controllers only when there is no real one). -1 every controller, -2 none, else the slot of the n-th.
 extern int g_padOnly; extern char g_padKey[200];
 bool SplitJoinOpen(); void SplitJoinPad(const char* key, const char* name, int kind, WORD pressed);
-bool StoryPickOpen(); void StoryPickPad(WORD pressed);
+bool StoryPickOpen(); void StoryPickPad(WORD pressed); bool UpdatePromptOpen(); void UpdatePromptPad(WORD pressed); bool OverlayOpen();
 static int OnlySlot() {
     if (*g_padKey) { for (int i = 0; i < kMax; i++) if (s_slot[i].js && !strcmp(s_slot[i].key, g_padKey)) return i; return -3; }   // this player's controller
     if (g_padOnly == -1) return -1; if (g_padOnly < 0) return -3;
@@ -176,35 +220,54 @@ static int OnlySlot() {
     return g_padOnly < n ? order[g_padOnly] : -3;
 }
 int PadCount() { int n = 0; bool real = RealPadPresent(); for (int i = 0; i < kMax; i++) if (s_slot[i].js && (!s_slot[i].steamVirtual || !real)) n++; return n; }
+void GyroSample(void* motion, const float* gyroRad, const float* accelMs2, float dt, bool use, BYTE lt, const char* name);
+static int s_gyroFor = -1;          // the slot whose gyro aims (the controller in use, or this player's own)
+static void SensorEvent(const SDL_GamepadSensorEvent& e) {
+    static float accel[kMax][3]; static Uint64 lastTs[kMax];
+    for (int i = 0; i < kMax; i++) {
+        Slot& s = s_slot[i]; if (!s.js || s.id != e.which || !s.motion) continue;
+        if (e.sensor == SDL_SENSOR_ACCEL) { memcpy(accel[i], e.data, sizeof accel[i]); return; }
+        if (e.sensor != SDL_SENSOR_GYRO) return;
+        float dt = lastTs[i] && e.sensor_timestamp > lastTs[i] ? (float)((e.sensor_timestamp - lastTs[i]) * 1e-9) : 0.004f; lastTs[i] = e.sensor_timestamp;
+        if (dt > 0.05f) dt = 0.05f;
+        GyroSample(s.motion, e.data, accel[i], dt, i == s_gyroFor, s.pad.lt, s.name);
+        return;
+    }
+}
 static DWORD WINAPI PadThread(void*) {
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "0");
-    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4_RUMBLE, "1"); SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5_RUMBLE, "1");
-    SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_GAMEINPUT, "0");
+    SDL_SetHint(SDL_HINT_JOYSTICK_ENHANCED_REPORTS, "1");       // PlayStation controllers: vibration and the gyro need the full reports
     SDL_SetHint(SDL_HINT_JOYSTICK_THREAD, "1");
-    if (SDL_Init(SDL_INIT_GAMECONTROLLER | SDL_INIT_HAPTIC) != 0 && SDL_Init(SDL_INIT_GAMECONTROLLER) != 0) { Log("Controller library could not start (%s): Windows' XInput only", SDL_GetError()); InterlockedExchange(&s_state, -1); return 0; }
+    if (!SDL_Init(SDL_INIT_GAMEPAD | SDL_INIT_HAPTIC | SDL_INIT_SENSOR) && !SDL_Init(SDL_INIT_GAMEPAD)) { Log("Controller library could not start (%s): Windows' XInput only", SDL_GetError()); InterlockedExchange(&s_state, -1); return 0; }
     static uint8_t raw[PADMAP_RAW + 64]; extern size_t InflateZ(const uint8_t*, size_t, uint8_t*, size_t);
-    size_t n = InflateZ(kPadMap, sizeof kPadMap, raw, sizeof raw); int added = n ? SDL_GameControllerAddMappingsFromRW(SDL_RWFromConstMem(raw, (int)n), 1) : -1;
-    char user[MAX_PATH]; snprintf(user, sizeof user, "%s\\gamecontrollerdb.txt", ModDir()); int mine = GetFileAttributesA(user) != INVALID_FILE_ATTRIBUTES ? SDL_GameControllerAddMappingsFromFile(user) : 0;
-    Log("Controllers: SDL %d.%d.%d with %d community button maps%s", SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_PATCHLEVEL, added, mine > 0 ? " and your gamecontrollerdb.txt" : "");
-    SDL_Event e; while (SDL_PollEvent(&e)) if (e.type == SDL_JOYDEVICEADDED) Open(e.jdevice.which);
+    size_t n = InflateZ(kPadMap, sizeof kPadMap, raw, sizeof raw); int added = n ? SDL_AddGamepadMappingsFromIO(SDL_IOFromConstMem(raw, n), true) : -1;
+    char user[MAX_PATH]; snprintf(user, sizeof user, "%s\\gamecontrollerdb.txt", ModDir()); int mine = GetFileAttributesA(user) != INVALID_FILE_ATTRIBUTES ? SDL_AddGamepadMappingsFromFile(user) : 0;
+    int v = SDL_GetVersion();
+    Log("Controllers: SDL %d.%d.%d with %d community button maps%s", SDL_VERSIONNUM_MAJOR(v), SDL_VERSIONNUM_MINOR(v), SDL_VERSIONNUM_MICRO(v), added, mine > 0 ? " and your gamecontrollerdb.txt" : "");
+    { int k = 0; SDL_JoystickID* ids = SDL_GetJoysticks(&k); for (int i = 0; ids && i < k; i++) Open(ids[i]); SDL_free(ids); }
+    SDL_Event e; while (SDL_PollEvent(&e)) {}
     InterlockedExchange(&s_state, 1);
     for (;;) {
 #ifdef SOR_DEV
         VirtualJoystickJob();
 #endif
         while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_JOYDEVICEADDED) Open(e.jdevice.which);
-            else if (e.type == SDL_JOYDEVICEREMOVED) Close(e.jdevice.which);
+            if (e.type == SDL_EVENT_JOYSTICK_ADDED) Open(e.jdevice.which);
+            else if (e.type == SDL_EVENT_JOYSTICK_REMOVED) Close(e.jdevice.which);
+            else if (e.type == SDL_EVENT_GAMEPAD_SENSOR_UPDATE) SensorEvent(e.gsensor);
         }
         DWORD now = GetTickCount(); XPad all; memset(&all, 0, sizeof all); bool any = false;
         int only = OnlySlot();
-        bool joining = SplitJoinOpen(), picking = !joining && StoryPickOpen();
+        bool joining = SplitJoinOpen(), picking = !joining && StoryPickOpen(), updating = !joining && !picking && UpdatePromptOpen() && !OverlayOpen();
         for (int i = 0; i < kMax; i++) {
             Slot& s = s_slot[i]; if (!s.js) continue;
             if (picking) { XPad p; Read(s, p); WORD pressed = p.b & ~s.pad.b; s.pad = p;      // the story mission picker: every controller, to it only
                 if (pressed && (!s.steamVirtual || !RealPadPresent())) StoryPickPad(pressed); any = true; continue; }
+            if (updating) { XPad p; Read(s, p); WORD pressed = p.b & ~s.pad.b; s.pad = p;     // the update question: every controller, to it only
+                if (pressed && (!s.steamVirtual || !RealPadPresent())) UpdatePromptPad(pressed); any = true; continue; }
             if (joining) { XPad p; Read(s, p); WORD pressed = p.b & ~s.pad.b; s.pad = p;          // split screen's join screen: every controller, to it only
                 if (pressed && (!s.steamVirtual || !RealPadPresent())) SplitJoinPad(s.key, s.name, s.kind, pressed); any = true; continue; }   // still connected, nothing pressed
             if (only != -1 && i != only) continue;
@@ -222,6 +285,8 @@ static DWORD WINAPI PadThread(void*) {
         // Vibration goes to one controller: this player's own in split screen, else the one last used. A controller
         // that stops being the one is stopped.
         int target = only >= 0 ? only : only == -1 ? s_last : -1; static int rumbling = -1;
+        s_gyroFor = target >= 0 && s_slot[target].gyro ? target : -1;
+        if (s_gyroFor < 0 && only == -1) for (int i = 0; i < kMax; i++) if (s_slot[i].js && s_slot[i].gyro && !s_slot[i].steamVirtual) { s_gyroFor = i; break; }
         if (target != rumbling) { if (rumbling >= 0 && s_slot[rumbling].js) RumbleOff(s_slot[rumbling]); rumbling = target; if (target >= 0) s_slot[target].vibSent = s_vibSeq - 1; }
         if (target >= 0 && s_slot[target].js) { Slot& s = s_slot[target]; LONG seq = s_vibSeq; bool on = s_vib.low || s_vib.high;
             if (seq != s.vibSent || (on && now - s.vibAt > 1000)) {
@@ -291,9 +356,11 @@ static DWORD WINAPI GameGetState(DWORD i, XState* s) {
     } else { e = ERROR_DEVICE_NOT_CONNECTED; if (i == 0 && s) { EnterCriticalSection(&s_cs); if (s_any) { s->packet = s_mergedPacket; s->pad = s_merged; e = ERROR_SUCCESS; } LeaveCriticalSection(&s_cs); } }
     if (VirtualPad(i, s, e)) e = ERROR_SUCCESS;
     if (e != ERROR_SUCCESS || !s) return e;
-    if (i == 0) { Chord(s->pad); OverlayPadInput(s->pad.b, s->pad.lx, s->pad.ly, s->pad.lt, s->pad.rt); }
+    bool prompt = UpdatePromptOpen() && !OverlayOpen();      // the update question takes the game's own controller reads too (Xbox pads without SDL)
+    if (prompt && i == 0) { static WORD prevB = 0; WORD pressed = s->pad.b & ~prevB; prevB = s->pad.b; if (pressed) UpdatePromptPad(pressed); }
+    if (i == 0 && !prompt) { Chord(s->pad); OverlayPadInput(s->pad.b, s->pad.lx, s->pad.ly, s->pad.lt, s->pad.rt); }
     Deadzone(s->pad.lx, s->pad.ly); Deadzone(s->pad.rx, s->pad.ry);
-    bool block = OverlayOpen() || KbmBlocksPad();
+    bool block = OverlayOpen() || KbmBlocksPad() || prompt;
     if (block) { if (!s_wasBlocked) s_neutralPacket = s->packet + 1; memset(&s->pad, 0, sizeof s->pad); s->packet = s_neutralPacket; }   // still connected, nothing pressed
     s_wasBlocked = block;
 #ifdef SOR_DEV

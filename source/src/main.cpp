@@ -36,12 +36,16 @@ static const Field kFields[] = {
     I("General", "FixSaveList", fixSaveList, 0, 1), I("Graphics", "FixDepthOfFieldGreen", fixDofGreen, 0, 3),
     I("Graphics", "Vignette", vignette, 0, 1), I("Graphics", "LensDirt", lensDirt, 0, 1), I("Graphics", "LensFlare", lensFlare, 0, 1),
     I("Graphics", "ColorGrading", colorGrading, 0, 1), I("Graphics", "EnemyOutlines", outlines, 0, 1), I("Graphics", "FilmGrain", filmGrain, 0, 1),
-    I("Graphics", "MotionBlurOffEverywhere", noMotionBlur, 0, 1), I("Graphics", "Sharpening", sharpen, 0, 100),
+    I("Graphics", "MotionBlurOffEverywhere", noMotionBlur, 0, 1), I("Graphics", "AntiAliasing", antiAliasing, 0, 3), I("Graphics", "ImprovedTaa", betterTaa, 0, 1),
+    I("General", "ScreenShake", screenShake, 0, 1), I("General", "UpdateNotices", updateNotices, 0, 1),
 
     I("General", "SkipIntroVideos", skipIntro, 0, 1), I("General", "MuteInBackground", muteInBackground, 0, 1), I("General", "KeepRunningInBackground", runInBackground, 0, 1),
     I("General", "HighPriority", highPriority, 0, 1), I("General", "ScreenshotKey", screenshotKey, 0, 254),
     I("Controls", "MorePads", morePads, 0, 1), I("Controls", "InputMode", inputMode, 0, 3), I("Controls", "ExtraDeadzone", deadzone, 0, 50),
     I("Graphics", "DrawDistance", drawDistance, 0, 3), I("Graphics", "LevelOfDetail", lodDetail, 0, 3),
+    I("Controls", "GyroAiming", gyroMode, 0, 2), I("Controls", "GyroSensitivity", gyroSens, 10, 1000), I("Controls", "GyroVerticalPercent", gyroVertical, 10, 200),
+    I("Controls", "GyroSpace", gyroSpace, 0, 4), I("Controls", "GyroInvertX", gyroInvertX, 0, 1), I("Controls", "GyroInvertY", gyroInvertY, 0, 1),
+    I("Controls", "GyroTightening", gyroTighten, 0, 30), I("Controls", "GyroSmoothing", gyroSmooth, 0, 30), I("Controls", "GyroZoomScale", gyroZoomScale, 0, 1),
     I("Controls", "MenuKey", menuKey, 1, 254), I("Controls", "ButtonPrompts", buttonPrompts, 0, 3),
     I("Multiplayer", "FollowHost", coopFollow, 0, 1), S("Multiplayer", "TestLaunchOptions", mpArgs),
     I("Multiplayer", "Network", netMode, 0, 2), I("Multiplayer", "PublicGame", mpPublic, 0, 1), I("Multiplayer", "UPnP", upnp, 0, 1),
@@ -278,6 +282,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD why, LPVOID) {
     InstallMovies();
     InstallPads();
     HooksEnable();
+    extern void UpdateStart(); UpdateStart();
 #ifdef SOR_DEV
     extern void StartDevCommands(); StartDevCommands();
 #endif

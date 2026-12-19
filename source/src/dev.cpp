@@ -71,7 +71,7 @@ static void Key(int vk, int ms) { Front(); PressKey(vk, ms > 0 ? ms : 120); }
 // registers and return addresses are read; everything that can take a lock (naming modules, the log) happens after.
 // Data breakpoints: which code reads or writes an address, for a while. The debug registers of every thread of the game
 // are set; a vectored handler counts the instruction addresses (each hit stops just after the instruction).
-struct HitStat { uintptr_t rip; LONG n; };
+struct HitStat { uintptr_t rip, caller, caller2; LONG n; };
 static HitStat s_hits[512]; static volatile LONG s_hitN = 0, s_hitTotal = 0;
 static volatile DWORD s_hwbpUntil = 0;      // a hit can arrive just after the registers were cleared: still ours
 static LONG CALLBACK HwbpHandler(EXCEPTION_POINTERS* e) {
@@ -83,7 +83,12 @@ static LONG CALLBACK HwbpHandler(EXCEPTION_POINTERS* e) {
     uintptr_t rip = (uintptr_t)e->ExceptionRecord->ExceptionAddress; InterlockedIncrement(&s_hitTotal);
     LONG n = s_hitN; int i = 0;
     for (; i < n && i < 512; i++) if (s_hits[i].rip == rip) { InterlockedIncrement(&s_hits[i].n); break; }
-    if (i >= n) { LONG k = InterlockedIncrement(&s_hitN) - 1; if (k < 512) { s_hits[k].rip = rip; s_hits[k].n = 1; } }
+    if (i >= n) { LONG k = InterlockedIncrement(&s_hitN) - 1; if (k < 512) { s_hits[k].rip = rip; s_hits[k].n = 1;
+        // who called it (two levels), for writes found in small helpers
+        CONTEXT c = *e->ContextRecord; uintptr_t up[2] = {};
+        for (int l = 0; l < 2; l++) { DWORD64 ib = 0; PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &ib, nullptr); if (!f) break;
+            void* hd = nullptr; DWORD64 ef = 0; RtlVirtualUnwind(UNW_FLAG_NHANDLER, ib, c.Rip, f, &c, &hd, &ef, nullptr); up[l] = c.Rip; }
+        s_hits[k].caller = up[0]; s_hits[k].caller2 = up[1]; } }
     e->ContextRecord->Dr6 = 0; return EXCEPTION_CONTINUE_EXECUTION;
 }
 static void SetDebugRegs(const uintptr_t* addr, int n, int rw, int len) {
@@ -118,6 +123,13 @@ static void Hwbp(const char* what, const char* ms, const char* mode) {
     Log("dev: main view %p (near %.3f far %.1f), watching %p", g_mainView, g_mainNear, g_mainFar, (void*)a);
     if (!a) return;
     static PVOID veh = nullptr; if (!veh) veh = AddVectoredExceptionHandler(1, HwbpHandler);
+    if (mode && strchr(mode, 'A')) {             // "WA"/"RA": watch in the background; other commands run meanwhile
+        struct J { uintptr_t a; int ms; char mode[8]; }; J* j = new J{ a, ms ? atoi(ms) : 2000, {} }; strncpy(j->mode, mode, 7);
+        for (char* c = j->mode; *c; c++) if (*c == 'A') *c = 0;
+        CloseHandle(CreateThread(nullptr, 0, [](void* p) -> DWORD { J* j = (J*)p; char a[24], m[8]; snprintf(a, sizeof a, "%llx", (unsigned long long)j->a); snprintf(m, sizeof m, "%d", j->ms);
+            Hwbp(a, m, *j->mode ? j->mode : nullptr); delete j; return 0; }, j, 0, nullptr));
+        return;
+    }
     s_hitN = 0; s_hitTotal = 0;
     s_hwbpUntil = GetTickCount() + 600000;
     SetDebugRegs(&a, 1, mode && toupper(*mode) == 'W' ? 1 : 3, 3);
@@ -130,7 +142,8 @@ static void Hwbp(const char* what, const char* ms, const char* mode) {
         if (best < 0) break;
         uintptr_t r = s_hits[best].rip; DWORD64 ib = 0; PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(r, &ib, nullptr);
         uintptr_t base = (uintptr_t)g_exe;
-        if (r >= base && r < base + 0x6000000) Log("dev:   +0x%llx  %ld  (function +0x%llx)", (unsigned long long)(r - base), s_hits[best].n, f ? (unsigned long long)(ib + f->BeginAddress - base) : 0ull);
+        if (r >= base && r < base + 0x6000000) Log("dev:   +0x%llx  %ld  (function +0x%llx, called from +0x%llx, +0x%llx)", (unsigned long long)(r - base), s_hits[best].n, f ? (unsigned long long)(ib + f->BeginAddress - base) : 0ull,
+            (unsigned long long)(s_hits[best].caller - base), (unsigned long long)(s_hits[best].caller2 - base));
         else Log("dev:   %p  %ld", (void*)r, s_hits[best].n);
         s_hits[best].n = -s_hits[best].n;
         if (k >= 60) break;
@@ -218,6 +231,8 @@ static void Run(char* line) {
     else if (IEquals(cmd, "kbset") && a1 && a2) { extern void KeybindSet(int, int); KeybindSet(atoi(a1), atoi(a2)); Sleep(300); }
     else if (IEquals(cmd, "ftime") && a1) { extern void FrameTimesStart(); extern void FrameTimesStop(const char*); if (IEquals(a1, "start")) FrameTimesStart(); else FrameTimesStop(a2 ? a2 : "dev"); }
     else if (IEquals(cmd, "dtlog")) { extern void DevDtLog(int); DevDtLog(a1 ? atoi(a1) : 300); }
+    else if (IEquals(cmd, "vgyro") && a1 && a2) { extern void DevVirtualGyro(float, float, int); DevVirtualGyro((float)atof(a1), (float)atof(a2), a3 ? atoi(a3) : 1000); }
+    else if (IEquals(cmd, "gyrocal")) { extern void GyroCalibrate(); GyroCalibrate(); }
     else if (IEquals(cmd, "keepold") && a1) { extern void DevKeepOld(const char*); DevKeepOld(a1); }
     else if (IEquals(cmd, "savetwice")) { extern void DevSaveTwiceTest(); DevSaveTwiceTest(); }
     else if (IEquals(cmd, "oldsavesback") && a1) { extern void DevOldSavesBack(const char*, const char*); DevOldSavesBack(a1, a2); }
@@ -286,6 +301,8 @@ static void Run(char* line) {
     else if (IEquals(cmd, "launch")) { char exe[MAX_PATH]; GetModuleFileNameA(nullptr, exe, sizeof exe); char c[1024]; snprintf(c, sizeof c, "\"%s\" %s %s %s %s", exe, a1 ? a1 : "", a2 ? a2 : "", a3 ? a3 : "", a4 ? a4 : "");
         STARTUPINFOA si = { sizeof si }; PROCESS_INFORMATION pi = {}; if (CreateProcessA(exe, c, nullptr, nullptr, FALSE, 0, nullptr, GameDir(), &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); Log("dev: launched another copy"); } else Log("dev: launch failed %lu", GetLastError()); }
     else if (IEquals(cmd, "restart")) RestartGame();
+    else if (IEquals(cmd, "menulog") && a1) { extern volatile LONG g_devLookupLog; InterlockedExchange(&g_devLookupLog, atoi(a1)); Log("dev: logging the next %d text lookups", atoi(a1)); }
+    else if (IEquals(cmd, "updprompt")) { extern void DevUpdatePrompt(const char*); DevUpdatePrompt(a1); Log("dev: update question shown"); }
     else if (IEquals(cmd, "update")) {   // swap in xinput9_1_0.new.dll (a loaded DLL can be renamed, not overwritten), then restart
         char cur[MAX_PATH], nw[MAX_PATH], old[MAX_PATH];
         snprintf(cur, sizeof cur, "%s\\xinput9_1_0.dll", GameDir()); snprintf(nw, sizeof nw, "%s\\xinput9_1_0.new.dll", GameDir()); snprintf(old, sizeof old, "%s\\xinput9_1_0.old.dll", GameDir());

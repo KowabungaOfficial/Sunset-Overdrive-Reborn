@@ -177,7 +177,8 @@ static void DtSample() {
 #else
 static void DtSample() {}
 #endif
-static void Hook_Update(void* self, double dt) { s_lastGameplay = GetTickCount64(); DtSample(); RunJobs(); o_Update(self, dt); }
+void GyroApply();
+static void Hook_Update(void* self, double dt) { s_lastGameplay = GetTickCount64(); DtSample(); RunJobs(); GyroApply(); o_Update(self, dt); }
 // GameNet::Update (0x552cf0) also runs every frame, in every mode (title screen and dedicated server included).
 static const uint32_t kNetUpdate = 0x552cf0;
 static void Hook_NetUpdate() { RunJobs(); o_NetUpdate(); }
@@ -324,4 +325,5 @@ void InstallFixes() {
     extern void InstallCutsceneWatch(); InstallCutsceneWatch(); extern void InstallMissionGuard(); InstallMissionGuard(); extern void InstallPoiNames(); InstallPoiNames();
     InstallMenu();
     InstallResolution();
+    extern void InstallOptions(); InstallOptions();
 }

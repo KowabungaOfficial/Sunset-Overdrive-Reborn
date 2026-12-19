@@ -92,11 +92,18 @@ Features
 
 - **Settings in the game's own menus:** the Options menu (title screen and pause menu) gets the mod's rows in the
   game's own style:
-  - Video: **Resolution** (every resolution your monitor offers, any shape, not only the game's 16:9 list),
-    **Render Scale** (50% to 200%) and **Window Mode** (the game's own, borderless or a window).
-  - Video (Advanced): **Draw Distance** and **Level of Detail** (see below), field of view, frame rate limit, sharpening, vignette, lens dirt, lens flare, color grading,
-    enemy outlines, ultrawide full picture, frame rate counter and Vulkan or DirectX 11.
-  - Gameplay: **Button Prompts** (Automatic, Xbox, PlayStation or Nintendo), input device, extra stick deadzone, keep running and mute in the background, skip intro videos.
+  - Video: **Resolution** at the top, where the game's Display Resolution was (every resolution your monitor offers,
+    any shape, not only the game's 16:9 list), **Anti-Aliasing** (Off, FXAA, SMAA or TAA, TAA by default) with the
+    **TAA Sharpness** slider under it, **Render Scale** (50% to 200%) and **Window Mode** (the game's own, borderless or a window).
+  - Video (Advanced): **Frame Rate Limit** at the top, where the game's Frame Rate Throttle was, **Draw Distance** and
+    **Level of Detail** (see below), field of view, vignette, lens dirt, lens flare, color grading, enemy outlines,
+    ultrawide full picture, frame rate counter and Vulkan or DirectX 11.
+  - Controller: **Gyro Aiming** (off, always on, or while aiming), its sensitivity, vertical sensitivity, how it turns,
+    invert and calibration.
+  - Gameplay: **Button Prompts** (Automatic, Xbox, PlayStation or Nintendo), input device, extra stick deadzone,
+    **Screen Shake**, keep running and mute in the background, skip intro videos, **Update Notices**.
+
+  On a controller, the D-pad's left and right change the row you are on straight away (no need to press A first).
 
   Resolution, render scale and window mode are applied when you close the Options menu, as the game does with its
   own video settings. The game's files are not changed: the menus are extended in memory while the game loads them.
@@ -128,11 +135,19 @@ Features
   Cracks** off hides the cracked-glass art at the corners while keeping the health bar, gauge and minimap.
 - **Ultrawide:** on 21:9 and 32:9 screens the game drew a 16:9 picture with black bars at the sides; now the
   picture fills the screen's width and shows more at the sides, with the same height as at 16:9 (Hor+).
+- **Anti-aliasing:** TAA by default: the game's own temporal anti-aliasing (SMAA T2x) with the mod's resolve, which
+  checks the last frame against this one (no ghost trails) and keeps the smoothing while you move. **TAA Sharpness**
+  brings back the detail it softens. **FXAA** (the mod's own, at FXAA 3.11's highest quality, before the HUD is drawn)
+  and the game's **SMAA** are the other choices.
 - **Post-processing the game never offered:** vignette, color grading, lens dirt, lens flare and enemy outlines on
-  or off, contrast-adaptive sharpening, **TAA Sharpness** (its own amount while the game's TAA is on), and motion blur
-  off everywhere (cutscenes included). Presets: Clean Image and
-  Original Look. Motion blur, depth of field, film grain, bloom, SSAO, anti-aliasing and texture filtering stay in the
-  game's own Video > Advanced page.
+  or off, and motion blur off everywhere (cutscenes included). Presets: Clean Image and Original Look. Motion blur,
+  depth of field, film grain, bloom and SSAO stay in the game's own Video > Advanced page.
+- **Screen shake** on or off (explosions, landings, hits and heavy weapons).
+- **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
+  precise as a mouse, always or only while aiming. Calibration is automatic.
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once at start (2.04 --> 2.05): Yes
+  downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
+  (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
   monitor of your choice. Alt+Enter switches between them.
 - **Frame rate:** a steady cap at 30, 60, 90, 120, 144, 165 or 240, and a frame rate counter.
@@ -165,13 +180,16 @@ Options (title screen and pause menu). Every row is also in the F10 menu, with i
 
 | Page | Options |
 | --- | --- |
-| Video | Monitor, resolution (every resolution your monitor offers, any shape), render scale (50% to 200%), window mode |
-| Video (Advanced) | Field of view, draw distance, level of detail, frame rate limit, sharpening, TAA sharpness, vignette, lens dirt, lens flare, color grading, enemy outlines, ultrawide full picture, HUD at the sides, HUD screen cracks, frame rate counter, graphics API (Vulkan or DirectX 11), motion blur off everywhere |
-| Gameplay | Button prompts, input device, extra stick deadzone, keep running and mute in the background, skip intro videos, keep the mouse in the window, all controllers, high priority, co-op: follow the host, your name, how players connect, show my game on the world list, the kind of game to host, split screen players' own saves |
+| Video | Resolution (every resolution your monitor offers, any shape; in the place of the game's Display Resolution), anti-aliasing (Off, FXAA, SMAA, TAA), TAA sharpness, monitor, render scale (50% to 200%), window mode |
+| Video (Advanced) | Frame rate limit (in the place of the game's Frame Rate Throttle), field of view, draw distance, level of detail, vignette, lens dirt, lens flare, color grading, enemy outlines, ultrawide full picture, HUD at the sides, HUD screen cracks, frame rate counter, graphics API (Vulkan or DirectX 11), motion blur off everywhere |
+| Controller | Gyro aiming (off, always on, while aiming), gyro sensitivity, gyro vertical sensitivity, gyro: turn with, gyro: invert left / right and up / down, gyro calibration |
+| Gameplay | Button prompts, input device, extra stick deadzone, screen shake, keep running and mute in the background, skip intro videos, keep the mouse in the window, all controllers, high priority, update notices, co-op: follow the host, your name, how players connect, show my game on the world list, the kind of game to host, split screen players' own saves |
+
+On a controller, left and right on the D-pad change the row you are on straight away.
 
 The title screen has **MULTIPLAYER** (host or join: the world list, invite codes, an address) and **SPLIT SCREEN**
-(the join screen). Motion blur, depth of field, film grain, bloom, SSAO, anti-aliasing and texture filtering stay in
-the game's own Video (Advanced) rows. Rows marked RESTART take effect the next time the game starts; resolution, render
+(the join screen). Motion blur, depth of field, film grain, bloom and SSAO stay in the game's own Video (Advanced)
+rows. Rows marked RESTART take effect the next time the game starts; resolution, render
 scale and window mode are applied when you close the Options menu, as the game does with its own video settings.
 
 
@@ -197,9 +215,16 @@ Video (Advanced) > Graphics API, and F10 > Display. On by default.
 Controllers and button pictures
 -------
 
-- Every pad is read by SDL 2 (built into the DLL) and shown to the game as an Xbox pad: Xbox, PlayStation (DualSense,
-  DualSense Edge, DualShock 4 and 3), Switch Pro and Joy-Cons, 8BitDo, Stadia and hundreds of others, by cable or
-  Bluetooth.
+- Every pad is read by SDL 3 (built into the DLL) and shown to the game as an Xbox pad: Xbox, PlayStation (DualSense,
+  DualSense Edge, DualShock 4 and 3), Switch Pro and Joy-Cons, 8BitDo, Stadia, Steam Deck and hundreds of others, by
+  cable or Bluetooth.
+- **Gyro aiming** (Options > Controller, or F10 > Controls) with any controller SDL reads a gyro from: DualSense,
+  DualShock 4, Switch Pro, Joy-Cons, Steam Deck and others. The gyro turns the camera directly, like a mouse
+  (sensitivity 100% turns the camera as far as the controller turned), on foot and on rails, and not in menus,
+  cutscenes or the weapon wheel. Modes: always on, or only while aiming (left trigger). Player space (the default)
+  works however the controller is held; world space, local yaw and local roll are there too. Calibration is
+  automatic while the controller rests (GamepadMotionHelpers); Gyro Calibration > Calibrate Now if the camera drifts.
+  Aiming in (a narrower view) lowers the sensitivity in proportion.
 - **Vibration** on every controller with motors. The game sends its vibration to Windows' own XInput, past the mod,
   so before only Xbox controllers shook; it now goes through the mod to the controller you play with (Xbox,
   PlayStation, Nintendo, and DirectInput force feedback for others), and in split screen to each player's own.
@@ -461,8 +486,8 @@ Not there yet
 - **Names over heroes in split screen:** when several split screen heroes stand within a metre or two of each other
   (as they do just after joining), a name can show over the wrong one, and a name stays on a marker the HUD already
   named.
-- **TAA:** the game's own temporal anti-aliasing (SMAA 2x) went back to SMAA when applied on the test PC; TAA Sharpness
-  is ready for when it is on.
+- **Gyro aiming** was tested with SDL's virtual DualSense (turning and tilting moved the camera the right way), not
+  with a real controller in hand: report a controller whose gyro turns the wrong way or drifts.
 - **Flicker on Windows 7 below 1080p** is not reproduced on Windows 11 (see the table above).
 
 
@@ -473,9 +498,9 @@ Everything is in `source/`. It builds the 64-bit DLL from Linux, macOS or Window
 as the compiler.
 
 ```sh
-pip install ziglang       # Zig 0.17
+pip install ziglang       # Zig 0.17 (get-deps.sh also needs cmake and ninja to build SDL 3)
 cd source
-./get-deps.sh             # Dear ImGui, MinHook, SDL 2, DXVK
+./get-deps.sh             # Dear ImGui, MinHook, SDL 3, GamepadMotionHelpers, DXVK
 ./build.sh                # -> out/xinput9_1_0.dll and out/sor_p2p.exe
 ```
 
@@ -491,10 +516,13 @@ Credits
 -------
 
 [Dear ImGui](https://github.com/ocornut/imgui), [MinHook](https://github.com/TsudaKageyu/minhook),
-[SDL 2](https://www.libsdl.org/), [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) and
+[SDL 3](https://www.libsdl.org/), [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB),
+[GamepadMotionHelpers](https://github.com/JibbSmart/GamepadMotionHelpers) and
 [DXVK](https://github.com/doitsujin/dxvk); P2P and the world list through Iron Brigade Reborn's `ibr_net.dll`
 ([iroh](https://github.com/n0-computer/iroh) and [Nostr](https://github.com/nostr-protocol/nostr) crates); the
-sharpening follows AMD FidelityFX CAS. Licences in `THIRD-PARTY-NOTICES.txt`. Sunset Overdrive belongs to Insomniac
+TAA sharpening follows AMD FidelityFX CAS and the FXAA pass follows Timothy Lottes' FXAA 3.11. Gyro aiming found where
+the game keeps its camera's angles thanks to [Gyro4All](https://github.com/gfgerard/Gyro4All)'s research (no code from
+it is in the mod). Licences in `THIRD-PARTY-NOTICES.txt`. Sunset Overdrive belongs to Insomniac
 Games and Microsoft; this project is not affiliated with them.
 
 Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `THIRD-PARTY-NOTICES.txt`.
@@ -502,6 +530,16 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.04**
+- New: gyro aiming (Options > Controller, F10 > Controls). Turn a DualSense, DualShock 4, Switch Pro, Joy-Con, Steam Deck or any controller with a gyro to aim: always, or only while aiming with the left trigger. Sensitivity, vertical sensitivity, player / world / local space, invert, and automatic calibration.
+- New: controllers are read by SDL 3 (was SDL 2): more controllers, their gyro, and the same button pictures and vibration as before.
+- New: Anti-Aliasing in the mod's hands, TAA by default. TAA is the game's own SMAA T2x with the mod's resolve: the last frame is checked against this one (no ghost trails) and the smoothing stays while you move. FXAA (the mod's own, highest quality, drawn before the HUD) and SMAA are the other choices. (The game's TAA looked refused on PC; it only needed "keep changes" answered in time.)
+- Changed: sharpening is TAA Sharpness only, a slider under Anti-Aliasing on the Video page. The separate Sharpening option is gone.
+- Changed: Resolution is at the top of the Video page, where Display Resolution was (that row is gone; Automatic uses the screen's own resolution). Frame Rate Limit takes the place of Frame Rate Throttle on the Advanced Video page, and the game's throttle is kept off.
+- New: on a controller, left and right on the D-pad change the row you are on straight away in the Options menu, without pressing A first.
+- New: Screen Shake on or off (Options > Gameplay, F10 > General).
+- New: update notices. When a newer version is on GitHub, the game asks once at start ("2.04 --> 2.05"): Yes downloads it, puts it in place and restarts; No asks again next time; Never Show Again turns the notices off (Options > Gameplay > Update Notices turns them back on).
 
 **2.03**
 - Fixed: on 21:9 and 32:9 screens the picture stayed a 16:9 box with black bars at the sides, so "Ultrawide: keep the full picture" did nothing. The picture now fills the screen's width and the view shows more at the sides (Options, Advanced Video). Turning it off brings back the game's own 16:9 box.

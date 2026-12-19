@@ -29,8 +29,14 @@ What it does
   - Vulkan through DXVK by default (DirectX 11 one click away on the Display page)
   - Field of view slider up to 120 and an ultrawide fix (Hor+)
   - Vignette, color grading, lens dirt, lens flare and enemy outlines on or off
-  - Sharpening, TAA Sharpness (used while the game's TAA, "TAA (SMAA 2x)", is on), and motion blur off
-    everywhere
+  - Anti-aliasing: TAA by default (the game's SMAA T2x with the mod's resolve: no ghost trails,
+    smooth while you move), FXAA (the mod's own) or SMAA, with a TAA Sharpness slider
+  - Motion blur off everywhere, and screen shake on or off
+  - Gyro aiming with DualSense, DualShock 4, Switch Pro, Joy-Cons and other controllers with a gyro
+    (Options > Controller)
+  - In the Options menu, left and right on the D-pad change a row straight away (no A first)
+  - Asks at start when a newer version is out (Yes / No / Never Show Again; Options > Gameplay >
+    Update Notices)
   - Every setting of the F10 menu is also in the game's Options (Monitor, Your Name, multiplayer, split screen)
   - Borderless fullscreen or a window that fits the resolution, on the monitor you pick
   - A frame rate cap of your choice and a frame rate counter

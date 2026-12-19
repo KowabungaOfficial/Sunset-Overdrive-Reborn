@@ -5,10 +5,10 @@ static int Bits(Inf& z, int n) { while (z.cnt < n) { if (z.p >= z.n) { z.bad = t
 struct Huff { short count[16], sym[288]; };
 static void Build(Huff& h, const uint8_t* len, int n) { short of[16]; memset(h.count, 0, sizeof h.count); for (int i = 0; i < n; i++) h.count[len[i]]++; h.count[0] = 0; of[1] = 0; for (int i = 1; i < 15; i++) of[i + 1] = of[i] + h.count[i]; for (int i = 0; i < n; i++) if (len[i]) h.sym[of[len[i]]++] = (short)i; }
 static int Sym(Inf& z, const Huff& h) { int code = 0, first = 0, idx = 0; for (int l = 1; l <= 15 && !z.bad; l++) { code |= Bits(z, 1); int c = h.count[l]; if (code - c < first) return h.sym[idx + (code - first)]; idx += c; first += c; first <<= 1; code <<= 1; } z.bad = true; return 256; }
-static size_t Inflate(const uint8_t* s, size_t n, uint8_t* d, size_t cap) {      // returns the unpacked size, 0 on error
+static size_t Inflate(const uint8_t* s, size_t n, uint8_t* d, size_t cap, size_t start = 2) {      // returns the unpacked size, 0 on error (start 2: after a zlib header)
     static const short lb[] = { 3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258 }, le[] = { 0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0 };
     static const short db[] = { 1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577 }, de[] = { 0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13 };
-    Inf z = { s, n, 2, 0, 0, d, cap, 0, false }; int last;
+    Inf z = { s, n, start, 0, 0, d, cap, 0, false }; int last;
     do { last = Bits(z, 1); int t = Bits(z, 2);
         if (t == 0) { z.bits = 0; z.cnt = 0; if (z.p + 4 > n) return 0; size_t l = z.s[z.p] | z.s[z.p + 1] << 8; z.p += 4; if (z.p + l > n || z.o + l > cap) return 0; memcpy(d + z.o, s + z.p, l); z.o += l; z.p += l; continue; }
         if (t == 3) return 0;
@@ -26,3 +26,4 @@ static size_t Inflate(const uint8_t* s, size_t n, uint8_t* d, size_t cap) {     
 }
 
 size_t InflateZ(const uint8_t* s, size_t n, uint8_t* d, size_t cap) { return Inflate(s, n, d, cap); }
+size_t InflateRaw(const uint8_t* s, size_t n, uint8_t* d, size_t cap) { return Inflate(s, n, d, cap, 0); }    // raw deflate (zip files)
