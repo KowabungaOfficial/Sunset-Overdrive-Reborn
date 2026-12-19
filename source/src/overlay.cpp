@@ -5,6 +5,7 @@
 #include <d3d11.h>
 #include <shellapi.h>
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "imgui_impl_dx11.h"
 
 void RequestScreenshot();
@@ -130,22 +131,126 @@ static void FeedInput(unsigned w, unsigned h) {
 }
 
 // ------------------------------------------------------------ look
-static ImFont *s_body, *s_head, *s_big;
-static const ImVec4 kPink = ImVec4(1.00f, 0.18f, 0.53f, 1), kOrange = ImVec4(1.00f, 0.69f, 0.00f, 1), kTeal = ImVec4(0.00f, 0.90f, 0.78f, 1);
-static const ImVec4 kText = ImVec4(0.96f, 0.95f, 0.98f, 1), kDim = ImVec4(0.66f, 0.63f, 0.74f, 1), kBad = ImVec4(1.0f, 0.42f, 0.38f, 1), kGood = ImVec4(0.45f, 0.95f, 0.55f, 1);
+static ImFont *s_body, *s_head, *s_big, *s_btn;   // s_btn: Windows' own Impact, condensed and heavy like the title menu's lettering
+// The menu's colours, measured from the game's title menu: near-black, white text, and the gold of the title menu's
+// highlight paint for everything that is chosen, ticked or pointed at.
+static const ImVec4 kOrange = ImVec4(1.000f, 0.600f, 0.086f, 1);   // the frame-rate counter's middle colour and the start-up toast
+static const ImVec4 kGold = ImVec4(0.878f, 0.627f, 0.000f, 1);      // the title menu's highlight paint (#E0A000)
+static const ImVec4 kGoldDark = ImVec4(0.722f, 0.533f, 0.000f, 1);  // its darker streaks (#B88800)
+static float s_scale = 1;
+static const ImVec4 kText = ImVec4(0.97f, 0.97f, 0.97f, 1), kDim = ImVec4(0.64f, 0.64f, 0.64f, 1), kInk = ImVec4(0.04f, 0.04f, 0.04f, 1);
+static const ImVec4 kBg = ImVec4(0.035f, 0.035f, 0.035f, 0.97f), kPanel = ImVec4(0.078f, 0.078f, 0.078f, 1), kRaised = ImVec4(0.145f, 0.145f, 0.145f, 1), kHover = ImVec4(0.200f, 0.200f, 0.200f, 1);
+static const ImVec4 kBad = ImVec4(1.0f, 0.42f, 0.38f, 1), kGood = ImVec4(0.45f, 0.95f, 0.55f, 1);
 static void Style() {
     ImGuiStyle& s = ImGui::GetStyle();
-    s.WindowRounding = 14; s.ChildRounding = 10; s.FrameRounding = 8; s.GrabRounding = 8; s.PopupRounding = 10; s.TabRounding = 8; s.ScrollbarRounding = 8;
-    s.WindowPadding = ImVec2(0, 0); s.FramePadding = ImVec2(12, 7); s.ItemSpacing = ImVec2(10, 9); s.ScrollbarSize = 12; s.GrabMinSize = 14; s.WindowBorderSize = 0; s.FrameBorderSize = 0;
+    s.WindowRounding = 16; s.ChildRounding = 14; s.FrameRounding = 10; s.GrabRounding = 10; s.PopupRounding = 12; s.TabRounding = 10; s.ScrollbarRounding = 10;
+    s.WindowPadding = ImVec2(0, 0); s.FramePadding = ImVec2(14, 8); s.ItemSpacing = ImVec2(10, 9); s.ScrollbarSize = 10; s.GrabMinSize = 16; s.WindowBorderSize = 0; s.FrameBorderSize = 0;
     ImVec4* c = s.Colors;
     c[ImGuiCol_Text] = kText; c[ImGuiCol_TextDisabled] = kDim;
-    c[ImGuiCol_WindowBg] = ImVec4(0.07f, 0.05f, 0.11f, 0.97f); c[ImGuiCol_ChildBg] = ImVec4(0.11f, 0.08f, 0.17f, 1); c[ImGuiCol_PopupBg] = ImVec4(0.10f, 0.07f, 0.16f, 0.99f);
-    c[ImGuiCol_FrameBg] = ImVec4(0.18f, 0.13f, 0.27f, 1); c[ImGuiCol_FrameBgHovered] = ImVec4(0.26f, 0.17f, 0.38f, 1); c[ImGuiCol_FrameBgActive] = ImVec4(0.32f, 0.19f, 0.45f, 1);
-    c[ImGuiCol_Button] = ImVec4(0.22f, 0.14f, 0.33f, 1); c[ImGuiCol_ButtonHovered] = ImVec4(0.85f, 0.15f, 0.47f, 1); c[ImGuiCol_ButtonActive] = kPink;
-    c[ImGuiCol_Header] = ImVec4(0.85f, 0.15f, 0.47f, 0.55f); c[ImGuiCol_HeaderHovered] = ImVec4(0.85f, 0.15f, 0.47f, 0.8f); c[ImGuiCol_HeaderActive] = kPink;
-    c[ImGuiCol_CheckMark] = kOrange; c[ImGuiCol_SliderGrab] = kOrange; c[ImGuiCol_SliderGrabActive] = ImVec4(1, 0.8f, 0.3f, 1);
-    c[ImGuiCol_Separator] = ImVec4(0.30f, 0.22f, 0.42f, 1); c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0); c[ImGuiCol_ScrollbarGrab] = ImVec4(0.35f, 0.25f, 0.5f, 1);
-    c[ImGuiCol_NavHighlight] = kTeal; c[ImGuiCol_Border] = ImVec4(0.3f, 0.2f, 0.45f, 1);
+    c[ImGuiCol_WindowBg] = kBg; c[ImGuiCol_ChildBg] = kPanel; c[ImGuiCol_PopupBg] = ImVec4(0.11f, 0.11f, 0.11f, 0.99f);
+    c[ImGuiCol_FrameBg] = kRaised; c[ImGuiCol_FrameBgHovered] = kHover; c[ImGuiCol_FrameBgActive] = ImVec4(0.26f, 0.26f, 0.26f, 1);
+    c[ImGuiCol_Button] = kRaised; c[ImGuiCol_ButtonHovered] = kHover; c[ImGuiCol_ButtonActive] = kGoldDark;
+    c[ImGuiCol_Header] = ImVec4(0.878f, 0.627f, 0.000f, 0.30f); c[ImGuiCol_HeaderHovered] = ImVec4(0.878f, 0.627f, 0.000f, 0.50f); c[ImGuiCol_HeaderActive] = kGoldDark;
+    c[ImGuiCol_CheckMark] = kGold; c[ImGuiCol_SliderGrab] = kGold; c[ImGuiCol_SliderGrabActive] = kGoldDark;
+    c[ImGuiCol_Separator] = ImVec4(0.22f, 0.22f, 0.22f, 1); c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_ScrollbarGrab] = ImVec4(0.27f, 0.27f, 0.27f, 1); c[ImGuiCol_ScrollbarGrabHovered] = kGold; c[ImGuiCol_ScrollbarGrabActive] = kGoldDark;
+    c[ImGuiCol_NavHighlight] = kText; c[ImGuiCol_Border] = ImVec4(0.22f, 0.22f, 0.22f, 1); c[ImGuiCol_TextSelectedBg] = ImVec4(0.878f, 0.627f, 0.000f, 0.35f);
+}
+// ---- buttons painted like the title menu's highlight: a gold brush stroke that climbs a little to the right, with a
+// rough start and dry bristle streaks at the end. Drawn here from shapes (no game art), the same for a button every frame.
+static float Rnd(unsigned a, unsigned b) {
+    unsigned h = a * 0x9E3779B1u ^ (b + 0x7F4A7C15u) * 0x85EBCA6Bu; h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+    return (h & 0xFFFFFF) / 16777216.f;
+}
+static float BrushTail(float W, float H) { return fminf(W * 0.3f, H * 1.6f); }   // the dry end, kept clear of the text
+static void DrawBrush(ImDrawList* dl, ImVec2 a, ImVec2 b, ImVec4 col, unsigned seed) {
+    float W = b.x - a.x, H = b.y - a.y; if (W < 8 || H < 6) return;
+    float t = H * 0.80f, cy = (a.y + b.y) * 0.5f, rise = fminf(W * 0.03f, H * 0.14f), amp = t * 0.06f;
+    auto Tilt = [&](float x) { return -rise * ((x - a.x) / W - 0.5f); };
+    float ph[4]; for (int i = 0; i < 4; i++) ph[i] = Rnd(seed, i + 1) * 6.2832f;
+    auto Wave = [&](float x, int side, int i) {        // a gentle wobble plus fine grain along the top or bottom edge
+        float f = (x - a.x) / W; return sinf(f * 8.2f + ph[side * 2]) * 0.45f + sinf(f * 19.5f + ph[side * 2 + 1]) * 0.25f + (Rnd(seed + 11 + side, i) - 0.5f) * 0.5f; };
+    float xs = a.x + W * 0.008f, xe = b.x - W * 0.015f, tail = BrushTail(W, H), xd = xe - tail;   // xd: where it starts running dry
+    ImVector<ImVec2> pts;
+    int n = (int)((xd - xs) / (3 * s_scale)); if (n < 10) n = 10;
+    for (int i = 0; i <= n; i++) { float x = xs + (xd - xs) * i / n; pts.push_back(ImVec2(x, cy - t * 0.5f + Tilt(x) + Wave(x, 0, i) * amp)); }
+    const int K = 6;                                     // the dry end: clumps of bristles, the middle ones reaching furthest
+    float reachK[K], y0K[K], y1K[K];
+    for (int k = 0; k < K; k++) {
+        float y0 = cy - t * 0.5f + t * k / K, y1 = y0 + t / K, ym = (y0 + y1) * 0.5f, e = fabsf((k + 0.5f) / K - 0.5f) * 2;
+        float base = xd + tail * 0.12f * Rnd(seed, 30 + k), reach = xd + tail * (0.35f + 0.65f * (1 - 0.7f * e * e) * (0.5f + 0.5f * Rnd(seed, 20 + k)));
+        if (reach < base + tail * 0.1f) reach = base + tail * 0.1f;
+        reachK[k] = reach; y0K[k] = y0; y1K[k] = y1;
+        pts.push_back(ImVec2(base, y0 + Tilt(base)));
+        pts.push_back(ImVec2(base + (reach - base) * 0.75f, y0 + (ym - y0) * 0.30f + Tilt(reach)));
+        pts.push_back(ImVec2(reach, ym + Tilt(reach)));
+        pts.push_back(ImVec2(base + (reach - base) * 0.70f, y1 - (y1 - ym) * 0.30f + Tilt(reach)));
+    }
+    for (int i = n; i >= 0; i--) { float x = xs + (xd - xs) * i / n; pts.push_back(ImVec2(x, cy + t * 0.5f + Tilt(x) + Wave(x, 1, i) * amp)); }
+    for (int i = 1; i <= 3; i++) {                       // a rough start
+        float y = cy + t * 0.5f - t * i / 4; pts.push_back(ImVec2(xs - W * 0.008f * Rnd(seed, 40 + i), y + Tilt(xs))); }
+    ImU32 c = ImGui::GetColorU32(col);
+    dl->AddConcavePolyFilled(pts.Data, pts.Size, c);
+    ImGuiWindow* win = ImGui::GetCurrentWindow();
+    ImU32 bg = ImGui::GetColorU32((win->Flags & ImGuiWindowFlags_ChildWindow) ? ImGuiCol_ChildBg : ImGuiCol_WindowBg);
+    for (int k = 0; k < K; k++) {
+        float bh = (y1K[k] - y0K[k]), ym = (y0K[k] + y1K[k]) * 0.5f;
+        if (Rnd(seed, 50 + k) < 0.55f) {                 // a loose bristle running on past its clump
+            float x0 = reachK[k] - tail * 0.1f, x1 = fminf(reachK[k] + tail * (0.1f + 0.25f * Rnd(seed, 60 + k)), b.x - 1);
+            float yy = ym + (Rnd(seed, 65 + k) - 0.5f) * bh * 0.5f;
+            dl->AddLine(ImVec2(x0, yy + Tilt(x0)), ImVec2(x1, yy + Tilt(x1)), c, fmaxf(1.0f, bh * 0.28f));
+        }
+        for (int j = 0; j < 2; j++) if (Rnd(seed, 70 + k * 3 + j) < 0.6f) {   // dry gaps where the brush ran out of paint
+            float x0 = xd - tail * (0.35f - 0.5f * Rnd(seed, 75 + k * 3 + j)), x1 = fminf(x0 + tail * (0.2f + 0.45f * Rnd(seed, 80 + k * 3 + j)), reachK[k]);
+            float yy = y0K[k] + bh * (0.2f + 0.6f * Rnd(seed, 85 + k * 3 + j));
+            if (x1 > x0) dl->AddLine(ImVec2(x0, yy + Tilt(x0)), ImVec2(x1, yy + Tilt(x1)), bg, fmaxf(1.0f, bh * (0.15f + 0.35f * Rnd(seed, 88 + k * 3 + j))));
+        }
+    }
+    // a few darker drags of paint, kept to the upper and lower edges so they never sit under the text
+    ImU32 cd = ImGui::GetColorU32(ImVec4(col.x * 0.80f, col.y * 0.78f, col.z * 0.7f, col.w * 0.75f));
+    for (int k = 0; k < 2; k++) {
+        float fy = k == 0 ? 0.10f + 0.06f * Rnd(seed, 90) : 0.84f + 0.06f * Rnd(seed, 91);
+        float x0 = a.x + W * (0.30f + 0.3f * Rnd(seed, 92 + k)), x1 = fminf(x0 + W * (0.12f + 0.2f * Rnd(seed, 94 + k)), xd);
+        if (x1 > x0) { float y = cy - t * 0.5f + t * fy; dl->AddLine(ImVec2(x0, y + Tilt(x0)), ImVec2(x1, y + Tilt(x1)), cd, fmaxf(1.0f, t * 0.045f)); }
+    }
+    for (int k = 0; k < 2; k++)                          // flecks past the end
+        dl->AddCircleFilled(ImVec2(fminf(xe + tail * 0.08f * Rnd(seed, 96 + k), b.x - 2), cy - t * 0.3f + t * 0.6f * Rnd(seed, 98 + k) + Tilt(b.x)), fmaxf(1.0f, H * (0.02f + 0.02f * Rnd(seed, 99 + k))), c);
+}
+// the title menu's lettering: condensed capitals in light grey, a black outline and a heavy black shadow down and right
+static void BrushText(ImDrawList* dl, ImFont* f, float fs, ImVec2 p, const char* s, const char* e) {
+    ImU32 sh = ImGui::GetColorU32(ImVec4(0, 0, 0, 1));
+    float k = fmaxf(1.0f, fs * 0.045f); static const float dx[8] = { -1, 0, 1, -1, 1, -1, 0, 1 }, dy[8] = { -1, -1, -1, 0, 0, 1, 1, 1 };
+    float o = fmaxf(1.5f, fs * 0.09f);
+    for (int i = 0; i < 8; i++) dl->AddText(f, fs, ImVec2(p.x + o + dx[i] * k, p.y + o + dy[i] * k), sh, s, e);   // the shadow, outlined too
+    for (int i = 0; i < 8; i++) dl->AddText(f, fs, ImVec2(p.x + dx[i] * k, p.y + dy[i] * k), sh, s, e);
+    dl->AddText(f, fs, p, ImGui::GetColorU32(ImVec4(0.90f, 0.90f, 0.90f, 1)), s, e);
+}
+// Like the title menu: plain lettering, painted gold when highlighted. kBtnAction: gold under the pointer or pad focus.
+// kBtnChoice: one of a set, gold when chosen, a dark stroke under the pointer. kBtnTab: a page on the left, the same.
+enum { kBtnAction, kBtnChoice, kBtnTab };
+static bool Btn(const char* label, bool sel = false, ImVec2 size = ImVec2(0, 0), int kind = kBtnAction);
+static bool BtnSmall(const char* label) { return Btn(label, false, ImVec2(0, ImGui::GetFontSize() + 8 * s_scale)); }
+static bool Btn(const char* label, bool sel, ImVec2 size, int kind) {
+    const char* end = strstr(label, "##"); if (!end) end = label + strlen(label);
+    char up[128]; int n = 0; for (const char* c = label; c < end && n < 127; c++) up[n++] = (char)toupper((unsigned char)*c); up[n] = 0;
+    ImFont* f = s_btn; float fs = ImGui::GetFontSize() * (kind == kBtnTab ? 1.12f : 1.08f);
+    ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, 0, up); float padX = 16 * s_scale;
+    if (size.y == 0) size.y = fs + ImGui::GetStyle().FramePadding.y * 2 + 4 * s_scale;
+    if (size.x == 0) size.x = ts.x + padX * 2 + size.y * 1.6f; else if (size.x < 0) size.x = ImGui::GetContentRegionAvail().x;
+    ImVec2 a = ImGui::GetCursorScreenPos(), b(a.x + size.x, a.y + size.y);
+    bool pressed = ImGui::InvisibleButton(label, size);
+    ImGuiID id = ImGui::GetItemID(); ImGuiContext& g = *GImGui;
+    bool hov = ImGui::IsItemHovered(), held = ImGui::IsItemActive(), nav = g.NavId == id && g.NavCursorVisible && ImGui::IsWindowFocused();
+    ImVec4 paint(0, 0, 0, 0);
+    if (held) paint = kGoldDark;
+    else if (sel || (kind == kBtnAction && hov)) paint = kGold;
+    else if (hov) paint = ImVec4(0.24f, 0.24f, 0.24f, 1);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    if (paint.w > 0) DrawBrush(dl, a, b, paint, id);
+    if (nav && paint.w > 0 && (sel || kind == kBtnAction))   // pad/keyboard focus on a gold stroke: a white mark at its start
+        dl->AddRectFilled(ImVec2(a.x + 3 * s_scale, a.y + size.y * 0.25f), ImVec2(a.x + 6 * s_scale, b.y - size.y * 0.25f), ImGui::GetColorU32(kText), 2 * s_scale);
+    BrushText(dl, f, fs, ImVec2(a.x + padX, a.y + (size.y - ts.y) * 0.5f), up, nullptr);
+    return pressed;
 }
 static void LoadFonts() {
     ImGuiIO& io = ImGui::GetIO(); char win[MAX_PATH]; GetWindowsDirectoryA(win, sizeof win); char p[MAX_PATH];
@@ -154,6 +259,7 @@ static void LoadFonts() {
     s_body = load("segoeui.ttf", 30); if (!s_body) s_body = io.Fonts->AddFontDefault();
     s_head = load("seguisb.ttf", 34); if (!s_head) s_head = load("segoeuib.ttf", 34); if (!s_head) s_head = s_body;
     s_big = load("segoeuib.ttf", 52); if (!s_big) s_big = s_head;
+    s_btn = load("impact.ttf", 48); if (!s_btn) s_btn = s_head;
 }
 
 void OverlayInit(HWND hwnd, void* device, void* context) {
@@ -168,23 +274,27 @@ void OverlayInit(HWND hwnd, void* device, void* context) {
 void OverlayShutdown() {}
 
 // ------------------------------------------------------------ widgets
-static float s_scale = 1;
 static void Note(const char* t) { ImGui::PushStyleColor(ImGuiCol_Text, kDim); ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(t); ImGui::PopTextWrapPos(); ImGui::PopStyleColor(); }
-static void Section(const char* t) { ImGui::Dummy(ImVec2(0, 4 * s_scale)); ImGui::PushFont(s_head); ImGui::PushStyleColor(ImGuiCol_Text, kOrange); ImGui::TextUnformatted(t); ImGui::PopStyleColor(); ImGui::PopFont(); ImGui::Separator(); }
+static void Section(const char* t) {     // a white heading, like the game's, over a stripe of the buttons' gold that fades out
+    ImGui::Dummy(ImVec2(0, 6 * s_scale)); ImGui::PushFont(s_head); ImGui::TextUnformatted(t); ImGui::PopFont();
+    ImDrawList* dl = ImGui::GetWindowDrawList(); ImVec2 a = ImGui::GetCursorScreenPos(); float w = ImGui::GetContentRegionAvail().x, h = 3 * s_scale, half = w * 0.35f;
+    ImU32 o = ImGui::GetColorU32(kGold), z = ImGui::GetColorU32(ImVec4(0.878f, 0.627f, 0.000f, 0));
+    dl->AddRectFilled(a, ImVec2(a.x + half, a.y + h), o);
+    dl->AddRectFilledMultiColor(ImVec2(a.x + half, a.y), ImVec2(a.x + w, a.y + h), o, z, z, o);
+    ImGui::Dummy(ImVec2(0, h + 4 * s_scale));
+}
 static bool Toggle(const char* label, int* v, const char* help, bool restart = false) {
     bool b = *v != 0; ImGui::PushID(label);
     bool ch = ImGui::Checkbox(label, &b); if (ch) { *v = b; s_dirty = true; }
-    if (restart) { ImGui::SameLine(); ImGui::TextColored(kTeal, "(restart)"); }
+    if (restart) { ImGui::SameLine(); ImGui::TextColored(kGold, "(restart)"); }
     if (help) { ImGui::Indent(34 * s_scale); Note(help); ImGui::Unindent(34 * s_scale); }
     ImGui::PopID(); return ch;
 }
 static bool Choice(const char* label, int* v, const char* const* items, int n, const char* help, bool restart = false) {
-    ImGui::PushID(label); ImGui::TextUnformatted(label); if (restart) { ImGui::SameLine(); ImGui::TextColored(kTeal, "(restart)"); }
+    ImGui::PushID(label); ImGui::TextUnformatted(label); if (restart) { ImGui::SameLine(); ImGui::TextColored(kGold, "(restart)"); }
     bool ch = false;
-    for (int i = 0; i < n; i++) { if (i) ImGui::SameLine(); bool sel = *v == i;
-        if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.15f, 0.47f, 1));
-        if (ImGui::Button(items[i])) { *v = i; ch = true; s_dirty = true; }
-        if (sel) ImGui::PopStyleColor(); }
+    for (int i = 0; i < n; i++) { if (i) ImGui::SameLine();
+        if (Btn(items[i], *v == i, ImVec2(0, 0), kBtnChoice)) { *v = i; ch = true; s_dirty = true; } }
     if (help) Note(help);
     ImGui::PopID(); return ch;
 }
@@ -213,7 +323,7 @@ static void PageDisplay() {
     if (D3DReady() && !GameBuildKnown()) ImGui::TextColored(kBad, "This copy of Sunset.exe is not the build the mod knows: field of view and ultrawide are off.");
     { int v = cfg.fov ? cfg.fov : kGameFovDeg; char fmt[48]; snprintf(fmt, sizeof fmt, v == kGameFovDeg ? "%%d degrees (game's own)" : "%%d degrees");
       if (SliderI("Field of view", &v, 60, 120, fmt, "Horizontal, measured on a 16:9 screen. The game's own is 69. The camera still widens when you sprint and grind and narrows when you aim, in the same proportion. 90 to 100 suits a monitor close to you.")) { cfg.fov = v == kGameFovDeg ? 0 : v; UpdateGameHooks(); }
-      if (cfg.fov) { ImGui::SameLine(); if (ImGui::SmallButton("Reset")) { cfg.fov = 0; s_dirty = true; UpdateGameHooks(); } } }
+      if (cfg.fov) { ImGui::SameLine(); if (BtnSmall("Reset")) { cfg.fov = 0; s_dirty = true; UpdateGameHooks(); } } }
     if (Toggle("Ultrawide: keep the full picture", &cfg.ultrawide, "On screens wider than 16:9 (21:9, 32:9) the game draws a 16:9 picture with black bars at the sides. This fills the screen's width and shows more at the sides, with the same height as at 16:9.")) { UpdateGameHooks(); DisplayApply(); ApplyResolution(); }
     extern volatile LONG g_hudGen;
     if (Toggle("Ultrawide: HUD at the sides", &cfg.hudEdges, "On screens wider than 16:9, and in wide split screen parts, the health bar, weapon gauge, minimap and the other side parts of the HUD sit at the screen's sides instead of the middle 16:9.")) InterlockedIncrement(&g_hudGen);
@@ -223,7 +333,7 @@ static void PageDisplay() {
     static const int caps[] = { 0, 30, 60, 90, 120, 144, 165, 240 }; static const char* capNames[] = { "Off", "30", "60", "90", "120", "144", "165", "240" };
     int ci = 0; for (int i = 0; i < 8; i++) if (caps[i] == cfg.fpsCap) ci = i;
     ImGui::TextUnformatted("Frame rate limit");
-    for (int i = 0; i < 8; i++) { if (i) ImGui::SameLine(); bool sel = ci == i; if (sel) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.15f, 0.47f, 1)); if (ImGui::Button(capNames[i])) { cfg.fpsCap = caps[i]; s_dirty = true; } if (sel) ImGui::PopStyleColor(); }
+    for (int i = 0; i < 8; i++) { if (i) ImGui::SameLine(); if (Btn(capNames[i], ci == i, ImVec2(0, 0), kBtnChoice)) { cfg.fpsCap = caps[i]; s_dirty = true; } }
     Note("A steady cap of your choice. For anything above 60, set the game's own Frame Rate option to Unlimited. Off leaves the game's own 30 / 60 / unlimited.");
     static const char* fpsShow[] = { "Off", "Frame rate", "Frame rate + frame time" };
     Choice("Frame rate counter", &cfg.showFps, fpsShow, 3, nullptr);
@@ -258,15 +368,15 @@ static void PageGraphics() {
     }
     Toggle("Motion blur off everywhere", &cfg.noMotionBlur, "The game's own Motion Blur option leaves it on in some scenes; this is the engine's launch option that turns it off for everything.", true);
     Section("Presets");
-    if (ImGui::Button("Clean image")) { cfg.vignette = cfg.lensDirt = cfg.lensFlare = 0; cfg.colorGrading = 1; cfg.taaSharpen = 50; s_dirty = true; D3DSettingsChanged(); }
-    ImGui::SameLine(); if (ImGui::Button("Original look")) { cfg.vignette = cfg.lensDirt = cfg.lensFlare = cfg.colorGrading = cfg.outlines = 1; cfg.taaSharpen = 0; s_dirty = true; D3DSettingsChanged(); }
+    if (Btn("Clean image")) { cfg.vignette = cfg.lensDirt = cfg.lensFlare = 0; cfg.colorGrading = 1; cfg.taaSharpen = 50; s_dirty = true; D3DSettingsChanged(); }
+    ImGui::SameLine(); if (Btn("Original look")) { cfg.vignette = cfg.lensDirt = cfg.lensFlare = cfg.colorGrading = cfg.outlines = 1; cfg.taaSharpen = 0; s_dirty = true; D3DSettingsChanged(); }
     Note("Clean image: no vignette, lens dirt or lens flare, TAA sharpness 50. Pair it with Film Grain off in the game's own menu.");
 }
 static void PageControls() {
     Section("Controllers");
     Toggle("More controllers", &cfg.morePads, "PlayStation (DualSense, DualShock 4 and 3), Switch Pro and Joy-Cons, 8BitDo, Stadia and hundreds more, by cable or Bluetooth, shown to the game as an Xbox pad. Off: Xbox pads only.", !s_launch.morePads);
     PadInfo pads[8]; int n = PadList(pads, 8);
-    if (n) for (int i = 0; i < n; i++) ImGui::TextColored(kTeal, "   %s%s", pads[i].name, pads[i].mapped ? "" : "  (unknown layout: guessed)");
+    if (n) for (int i = 0; i < n; i++) ImGui::TextColored(kGold, "   %s%s", pads[i].name, pads[i].mapped ? "" : "  (unknown layout: guessed)");
     else if (cfg.morePads) ImGui::TextColored(kDim, "   No controller connected.");
     SliderI("Extra stick deadzone", &cfg.deadzone, 0, 40, cfg.deadzone ? "%d%%" : "Game's own", "For worn sticks that drift. Added on top of the game's own deadzone.");
     Section("Keyboard, mouse and controller together");
@@ -274,7 +384,7 @@ static void PageControls() {
     Choice("Input", &cfg.inputMode, modes, 4, "Last used wins fixes the weapon wheel, camera and button prompts fighting when both are connected: whichever you touch last is in charge, and small mouse bumps don't count. Controller only takes over once you press something on a connected controller; with no controller, the keyboard and mouse keep working.");
     Section("Gyro aiming");
     { extern bool GyroPresent(); extern const char* GyroControllerName(); extern void GyroCalibrate();
-      if (GyroPresent()) ImGui::TextColored(kTeal, "   Gyro: %s", GyroControllerName()); else ImGui::TextColored(kDim, "   No controller with a gyro seen yet (DualSense, DualShock 4, Switch Pro, Joy-Cons, Steam Deck...)");
+      if (GyroPresent()) ImGui::TextColored(kGold, "   Gyro: %s", GyroControllerName()); else ImGui::TextColored(kDim, "   No controller with a gyro seen yet (DualSense, DualShock 4, Switch Pro, Joy-Cons, Steam Deck...)");
       static const char* gm[] = { "Off", "Always on", "While aiming (left trigger)" };
       Choice("Gyro aiming", &cfg.gyroMode, gm, 3, "Turn the controller to aim, as precise as a mouse. The sticks still work as usual.");
       if (cfg.gyroMode) {
@@ -286,7 +396,7 @@ static void PageControls() {
         SliderI("Tightening", &cfg.gyroTighten, 0, 30, cfg.gyroTighten ? "%d deg/s" : "Off", "Very small, slow movements fade out: hides hand tremble. 5 or lower.");
         SliderI("Smoothing", &cfg.gyroSmooth, 0, 30, cfg.gyroSmooth ? "%d deg/s" : "Off", "Smooths slow movements only; fast turns stay sharp.");
         Toggle("Lower sensitivity when zoomed in", &cfg.gyroZoomScale, "Aiming down a narrower view turns in proportion, so targets stay as easy to follow.");
-        if (ImGui::Button("Calibrate the gyro")) GyroCalibrate();
+        if (Btn("Calibrate the gyro")) GyroCalibrate();
         Note("Calibration is automatic while the controller rests; use the button if the camera drifts.");
       } }
     Section("Keys");
@@ -307,8 +417,8 @@ static void PageGeneral() {
     Toggle("Keep running in the background", &cfg.runInBackground, "The game does not pause when you switch to another window. Useful when hosting for friends.");
     if (!cfg.muteInBackground) MuteProcess(false);
     Section("Screenshots");
-    if (ImGui::Button("Take one now")) RequestScreenshot();
-    ImGui::SameLine(); if (ImGui::Button("Open the folder")) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\Screenshots", GameDir()); CreateDirectoryA(p, nullptr); ShellExecuteA(nullptr, "open", p, nullptr, nullptr, SW_SHOWNORMAL); }
+    if (Btn("Take one now")) RequestScreenshot();
+    ImGui::SameLine(); if (Btn("Open the folder")) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\Screenshots", GameDir()); CreateDirectoryA(p, nullptr); ShellExecuteA(nullptr, "open", p, nullptr, nullptr, SW_SHOWNORMAL); }
 }
 static void CopyText(const char* t) {
     if (!OpenClipboard(nullptr)) return; EmptyClipboard(); size_t n = strlen(t) + 1;
@@ -333,7 +443,7 @@ static void PageMultiplayer() {
         ImGui::BeginDisabled(SplitGuest());
         ImGui::SetNextItemWidth(360 * s_scale);
         if (ImGui::InputTextWithHint("##name", "your Steam name", cfg.playerName, sizeof cfg.playerName)) { s_dirty = true; cfg.nameChosen = 1; extern void NameChanged(); NameChanged(); }
-        ImGui::SameLine(); if (ImGui::SmallButton("On-screen keyboard")) { s_nameInit = false; s_page = 6; }
+        ImGui::SameLine(); if (BtnSmall("On-screen keyboard")) { s_nameInit = false; s_page = 6; }
         ImGui::EndDisabled();
         ImGui::SameLine(); Note(SplitGuest() ? "Split screen: player 1 names this player (F10 in player 1's game)." :
             "What other players see over your character and in the list of games, in every kind of multiplayer. Empty: your Steam name. Takes effect from the next game you host or join.");
@@ -355,18 +465,18 @@ static void PageMultiplayer() {
              cfg.gameType == 1 ? "Up to 7 friends in your world for free roam. A story mission takes 4: with more players, you pick the 3 who come along." :
              "Host, then Continue or Load Game: your world becomes a Chaos Squad match, and your friends join it. The match never changes your story save.");
         ImGui::BeginDisabled(o.inWorld);
-        if (ImGui::Button("Host a game", ImVec2(260 * s_scale, 0))) OnlineHost();
+        if (Btn("Host a game", false, ImVec2(260 * s_scale, 0))) OnlineHost();
         ImGui::EndDisabled();
         ImGui::SameLine();
         Note(o.inWorld ? "Hosting starts from the title screen: quit to the title screen first." : "Then press Continue Game or Load Game. Friends can join while you play.");
         Section("Join a game");
         WorldListItem g[40]; int n = OnlineList(g, 40);
-        if (cfg.netMode <= 1) { if (ImGui::Button("Refresh the world list")) OnlineRefreshList(); ImGui::SameLine(); }
+        if (cfg.netMode <= 1) { if (Btn("Refresh the world list")) OnlineRefreshList(); ImGui::SameLine(); }
         if (!n) Note(cfg.netMode <= 1 ? "No games found yet. Games on your network show up by themselves; press Refresh for public games on the internet." : "No games found on this network yet. A game shows here a few seconds after someone hosts it.");
         else ImGui::NewLine();
         for (int i = 0; i < n; i++) {
             ImGui::PushID(i);
-            if (ImGui::Button("Join", ImVec2(110 * s_scale, 0))) OnlineJoinListed(g[i]);
+            if (Btn("Join", false, ImVec2(110 * s_scale, 0))) OnlineJoinListed(g[i]);
             ImGui::SameLine(); ImGui::Text("%s", g[i].name); ImGui::SameLine();
             ImGui::TextColored(kDim, "%s  %d of %d players  %s%s", g[i].lan ? "your network" : "internet", g[i].players, g[i].maxPlayers == 8 ? 8 : 4, g[i].inWorld ? (g[i].maxPlayers == 8 ? "free roam" : "story") : "at the title screen",
                                strcmp(g[i].version, SOR_VERSION) ? "  (a different mod version)" : "");
@@ -376,22 +486,22 @@ static void PageMultiplayer() {
         ImGui::TextUnformatted("Join by invite code or address");
         ImGui::SetNextItemWidth(300 * s_scale); bool enter = ImGui::InputTextWithHint("##join", "invite code, or 192.168.1.20", addr, sizeof addr, ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::SameLine();
-        if ((ImGui::Button("Join") || enter) && *addr) OnlineJoin(addr);
+        if ((Btn("Join") || enter) && *addr) OnlineJoin(addr);
     } else {
         if (o.phase == 1) {
             if (*OnlineCode()) {
-                ImGui::Text("Invite code: "); ImGui::SameLine(); ImGui::TextColored(kOrange, "%s", OnlineCode()); ImGui::SameLine();
-                if (ImGui::SmallButton("Copy")) CopyText(OnlineCode());
+                ImGui::Text("Invite code: "); ImGui::SameLine(); ImGui::TextColored(kGold, "%s", OnlineCode()); ImGui::SameLine();
+                if (BtnSmall("Copy")) CopyText(OnlineCode());
             }
             if (*OnlineHowReached()) Note(OnlineHowReached());
             ImGui::TextColored(kDim, "This PC on your network: %s", NetLocalIp());
         }
         if (o.phase == 4) {
             extern void CoopGotoHost();
-            if (ImGui::Button("Go to the host", ImVec2(260 * s_scale, 0))) CoopGotoHost();
+            if (Btn("Go to the host", false, ImVec2(260 * s_scale, 0))) CoopGotoHost();
             ImGui::SameLine(); Note("Puts you next to the host's character.");
         }
-        if (ImGui::Button(o.phase == 1 ? "Stop hosting" : "Leave", ImVec2(260 * s_scale, 0))) OnlineLeave();
+        if (Btn(o.phase == 1 ? "Stop hosting" : "Leave", false, ImVec2(260 * s_scale, 0))) OnlineLeave();
         ImGui::SameLine(); Note("Goes back to the title screen.");
     }
     Section("Split screen (one PC)");
@@ -400,12 +510,12 @@ static void PageMultiplayer() {
         if (SplitGuest()) Note("This copy of the game is another player's: split screen is run from player 1's game.");
         else if (SplitPlayers()) {
             ImGui::TextColored(kGood, "Split screen on: %d players (%d other game(s) running)", SplitPlayers(), SplitRunning());
-            if (ImGui::Button("End split screen", ImVec2(260 * s_scale, 0))) SplitStop();
+            if (Btn("End split screen", false, ImVec2(260 * s_scale, 0))) SplitStop();
             ImGui::SameLine(); Note("Closes the other players' games and gives you the whole screen back.");
         } else {
             bool locked = o.inWorld && o.phase != 1;      // a single-player game: hosting needs the title screen (a hosted one can add players)
             ImGui::BeginDisabled(locked || o.phase == 4);
-            if (ImGui::Button("Choose players", ImVec2(260 * s_scale, 0))) { SplitJoinShow(); OverlayToggle(); }
+            if (Btn("Choose players", false, ImVec2(260 * s_scale, 0))) { SplitJoinShow(); OverlayToggle(); }
             ImGui::EndDisabled();
             ImGui::SameLine();
             Note(locked ? "Starts from the title screen (or while you host): quit to the title screen first." :
@@ -468,8 +578,8 @@ static void PageName() {
         if (ImGui::IsKeyPressed(ImGuiKey_Backspace) && l) s_nameDraft[--l] = 0; }
     bool enter = s_nameEnter; s_nameEnter = false;
     {   ImVec2 p = ImGui::GetCursorScreenPos(), sz(520 * s_scale, 46 * s_scale); ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), IM_COL32(15, 8, 25, 255), 6 * s_scale);
-        dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::GetColorU32(kOrange), 6 * s_scale, 0, 2 * s_scale);
+        dl->AddRectFilled(p, ImVec2(p.x + sz.x, p.y + sz.y), IM_COL32(10, 10, 10, 255), 6 * s_scale);
+        dl->AddRect(p, ImVec2(p.x + sz.x, p.y + sz.y), ImGui::GetColorU32(kGold), 6 * s_scale, 0, 2 * s_scale);
         char shown[40]; snprintf(shown, sizeof shown, "%s%s", s_nameDraft, (GetTickCount() / 500) & 1 ? "_" : "");
         ImGui::PushFont(s_head); dl->AddText(ImVec2(p.x + 14 * s_scale, p.y + 8 * s_scale), IM_COL32(255, 255, 255, 255), shown); ImGui::PopFont();
         ImGui::Dummy(sz); }
@@ -487,9 +597,9 @@ static void PageName() {
     ImGui::SameLine(); if (ImGui::Button("Delete", ImVec2(key.x * 2 + ImGui::GetStyle().ItemSpacing.x, key.y)) && l) s_nameDraft[--l] = 0;
     ImGui::SameLine(); if (ImGui::Button("Clear", ImVec2(key.x * 3 + ImGui::GetStyle().ItemSpacing.x * 2, key.y))) *s_nameDraft = 0;
     ImGui::Dummy(ImVec2(0, 10 * s_scale));
-    if (ImGui::Button("Use this name", ImVec2(300 * s_scale, 0)) || enter) NameDone(s_nameDraft);
+    if (Btn("Use this name", false, ImVec2(300 * s_scale, 0)) || enter) NameDone(s_nameDraft);
     ImGui::SameLine(); char def[80]; snprintf(def, sizeof def, "Use the default: %s", PlayerDisplayNameDefault());
-    if (ImGui::Button(def, ImVec2(0, 0))) NameDone("");
+    if (Btn(def, false, ImVec2(0, 0))) NameDone("");
     Note("Controller: D-pad and A on the keys. Keyboard: just type, ENTER when done.");
 }
 static void PageAbout() {
@@ -501,8 +611,8 @@ static void PageAbout() {
     ImGui::Text("Shaders seen: %ld, with names: %ld", (long)g_shaderCount, (long)g_shaderReflected);
     EffectStat st[8]; int n = EffectStats(st, 8);
     for (int i = 0; i < n; i++) ImGui::TextColored(st[i].shaders ? kGood : kDim, "   %s: %d shader(s)", st[i].name, st[i].shaders);
-    if (ImGui::Button("Open the mod folder")) ShellExecuteA(nullptr, "open", ModDir(), nullptr, nullptr, SW_SHOWNORMAL);
-    ImGui::SameLine(); if (ImGui::Button("Open the log")) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\SunsetOverdriveReborn.log", ModDir()); ShellExecuteA(nullptr, "open", p, nullptr, nullptr, SW_SHOWNORMAL); }
+    if (Btn("Open the mod folder")) ShellExecuteA(nullptr, "open", ModDir(), nullptr, nullptr, SW_SHOWNORMAL);
+    ImGui::SameLine(); if (Btn("Open the log")) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\SunsetOverdriveReborn.log", ModDir()); ShellExecuteA(nullptr, "open", p, nullptr, nullptr, SW_SHOWNORMAL); }
     Section("Advanced");
     ImGui::TextUnformatted("Engine launch options (every launch)"); ImGui::SetNextItemWidth(-1);
     if (ImGui::InputText("##extra", cfg.extraArgs, sizeof cfg.extraArgs)) s_dirty = true;
@@ -517,22 +627,38 @@ static void Menu(unsigned w, unsigned h) {
     ImGui::SetNextWindowPos(ImVec2(w * 0.5f, h * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f)); ImGui::SetNextWindowSize(size, ImGuiCond_Always);
     static bool focusOnce = false; if (!s_menuShown) focusOnce = true; if (focusOnce) { ImGui::SetNextWindowFocus(); focusOnce = false; }
     ImGui::Begin("##sor", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings);
-    ImDrawList* dl = ImGui::GetWindowDrawList(); ImVec2 p0 = ImGui::GetWindowPos(); float headH = 92 * s_scale;
-    // header: a sunset stripe
-    dl->AddRectFilledMultiColor(p0, ImVec2(p0.x + size.x, p0.y + headH), ImGui::GetColorU32(ImVec4(0.55f, 0.08f, 0.42f, 1)), ImGui::GetColorU32(ImVec4(0.95f, 0.35f, 0.20f, 1)), ImGui::GetColorU32(ImVec4(0.95f, 0.35f, 0.20f, 1)), ImGui::GetColorU32(ImVec4(0.55f, 0.08f, 0.42f, 1)));
-    dl->AddRectFilled(ImVec2(p0.x, p0.y + headH - 4 * s_scale), ImVec2(p0.x + size.x, p0.y + headH), ImGui::GetColorU32(kOrange));
-    ImGui::SetCursorPos(ImVec2(28 * s_scale, 14 * s_scale)); ImGui::PushFont(s_big); ImGui::TextUnformatted("SUNSET OVERDRIVE"); ImGui::PopFont();
-    ImGui::SameLine(); ImGui::SetCursorPosY(24 * s_scale); ImGui::PushFont(s_head); ImGui::TextColored(ImVec4(1, 0.92f, 0.55f, 1), "REBORN " SOR_VERSION); ImGui::PopFont();
-    ImGui::SetCursorPos(ImVec2(size.x - 260 * s_scale, 34 * s_scale)); ImGui::TextColored(ImVec4(1, 1, 1, 0.85f), "F10 / Back+Start to close");
+    ImDrawList* dl = ImGui::GetWindowDrawList(); ImVec2 p0 = ImGui::GetWindowPos(); float headH = 92 * s_scale, u = s_scale;
+    // header: black, the title in white and the version on a slanted gold stripe, both centred on the same line as the
+    // close hint, and a gold stripe along the bottom
+    dl->AddRectFilled(p0, ImVec2(p0.x + size.x, p0.y + headH), ImGui::GetColorU32(ImVec4(0.020f, 0.020f, 0.020f, 1)), 16 * u, ImDrawFlags_RoundCornersTop);
+    dl->AddRectFilled(ImVec2(p0.x, p0.y + headH - 5 * u), ImVec2(p0.x + size.x, p0.y + headH), ImGui::GetColorU32(kGold));
+    {   auto SizeOf = [](ImFont* f) { ImGui::PushFont(f); float z = ImGui::GetFontSize(); ImGui::PopFont(); return z; };
+        auto CapMid = [](ImFont* f, float z) {          // how far below a line's top the middle of its capital letters sits
+            const ImFontGlyph* g = f->FindGlyph('H'); return g ? (g->Y0 + g->Y1) * 0.5f * z / f->FontSize : z * 0.5f; };
+        float cy = p0.y + (headH - 5 * u) * 0.5f;       // the middle of the header, above the stripe
+        const char* title = "SUNSET OVERDRIVE"; float zt = SizeOf(s_big); ImVec2 tt = s_big->CalcTextSizeA(zt, FLT_MAX, 0, title);
+        ImVec2 tp(p0.x + 30 * u, cy - CapMid(s_big, zt));
+        dl->AddText(s_big, zt, tp, ImGui::GetColorU32(kText), title);
+        char ver[32] = "REBORN " SOR_VERSION; float zv = SizeOf(s_head); ImVec2 tv = s_head->CalcTextSizeA(zv, FLT_MAX, 0, ver);
+        float x0 = tp.x + tt.x + 24 * u, x1 = x0 + tv.x + 34 * u, bh = tv.y + 10 * u, y0 = cy - bh * 0.5f, y1 = cy + bh * 0.5f, k = 10 * u;
+        dl->AddQuadFilled(ImVec2(x0 + k, y0), ImVec2(x1 + k, y0 - 2 * u), ImVec2(x1 - k, y1), ImVec2(x0 - k, y1 + 2 * u), ImGui::GetColorU32(kGold));
+        dl->AddText(s_head, zv, ImVec2(x0 + 17 * u, cy - CapMid(s_head, zv)), ImGui::GetColorU32(kInk), ver);
+        const char* hint = "F10 / Back+Start to close"; float zh = SizeOf(s_body); ImVec2 th = s_body->CalcTextSizeA(zh, FLT_MAX, 0, hint);
+        dl->AddText(s_body, zh, ImVec2(p0.x + size.x - th.x - 32 * u, cy - CapMid(s_body, zh)), ImGui::GetColorU32(kDim), hint); }
     // sidebar
     static const char* pages[] = { "Display", "Graphics", "Controls", "General", "Multiplayer", "About" };
-    ImGui::SetCursorPos(ImVec2(18 * s_scale, headH + 18 * s_scale));
-    ImGui::BeginChild("##side", ImVec2(200 * s_scale, size.y - headH - 90 * s_scale), false);
+    // the pages: the open one painted gold like the title menu's highlight
+    ImGui::SetCursorPos(ImVec2(18 * u, headH + 18 * u));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10 * u, 10 * u));
+    ImGui::BeginChild("##side", ImVec2(200 * u, size.y - headH - 90 * u), ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PushFont(s_head);
-    for (int i = 0; i < 6; i++) { bool sel = s_page == i; if (sel) ImGui::PushStyleColor(ImGuiCol_Text, kOrange);
-        if (ImGui::Selectable(pages[i], sel, 0, ImVec2(0, 44 * s_scale))) s_page = i; if (sel) ImGui::PopStyleColor(); }
-    ImGui::PopFont();
-    ImGui::EndChild();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 6 * u));
+    for (int i = 0; i < 6; i++) {
+        bool sel = s_page == i || (s_page == 6 && i == 4);       // the name editor belongs to Multiplayer
+        if (Btn(pages[i], sel, ImVec2(-1, 48 * u), kBtnTab)) s_page = i;
+    }
+    ImGui::PopStyleVar(); ImGui::PopFont();
+    ImGui::EndChild(); ImGui::PopStyleVar();
     // page
     ImGui::SetCursorPos(ImVec2(236 * s_scale, headH + 14 * s_scale));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(22 * s_scale, 14 * s_scale));
@@ -543,9 +669,9 @@ static void Menu(unsigned w, unsigned h) {
     // footer
     ImGui::SetCursorPos(ImVec2(28 * s_scale, size.y - 62 * s_scale));
     if (NeedsRestart()) {
-        ImGui::TextColored(kTeal, "Some changes take effect after a restart."); ImGui::SameLine();
+        ImGui::TextColored(kGold, "Some changes take effect after a restart."); ImGui::SameLine();
         ImGui::SetCursorPosX(size.x - 330 * s_scale);
-        if (ImGui::Button("Restart the game now", ImVec2(300 * s_scale, 0))) { SaveSettings(); RestartGame(); }
+        if (Btn("Restart the game now", true, ImVec2(300 * s_scale, 0))) { SaveSettings(); RestartGame(); }
     } else ImGui::TextColored(kDim, "Changes apply at once and are saved when this menu closes.");
     ImGui::End();
 }
@@ -575,8 +701,8 @@ static void Toast(unsigned w, unsigned h) {
     const char* t = *note ? note : s_vkFellBack ? "Vulkan did not start last time: running on DirectX 11  -  F10 for options" : "Sunset Overdrive Reborn " SOR_VERSION;
     ImDrawList* dl = ImGui::GetForegroundDrawList(); ImGui::PushFont(s_head); ImVec2 ts = ImGui::CalcTextSize(t);
     ImVec2 p((w - ts.x) * 0.5f, h - ts.y - 60 * s_scale);
-    dl->AddRectFilled(ImVec2(p.x - 18 * s_scale, p.y - 10 * s_scale), ImVec2(p.x + ts.x + 18 * s_scale, p.y + ts.y + 10 * s_scale), IM_COL32(20, 10, 30, (int)(220 * a)), 10 * s_scale);
-    dl->AddRectFilled(ImVec2(p.x - 18 * s_scale, p.y + ts.y + 7 * s_scale), ImVec2(p.x + ts.x + 18 * s_scale, p.y + ts.y + 10 * s_scale), ImGui::GetColorU32(ImVec4(1, 0.18f, 0.53f, a)));
+    dl->AddRectFilled(ImVec2(p.x - 18 * s_scale, p.y - 10 * s_scale), ImVec2(p.x + ts.x + 18 * s_scale, p.y + ts.y + 10 * s_scale), IM_COL32(8, 8, 8, (int)(220 * a)), 10 * s_scale);
+    dl->AddRectFilled(ImVec2(p.x - 18 * s_scale, p.y + ts.y + 7 * s_scale), ImVec2(p.x + ts.x + 18 * s_scale, p.y + ts.y + 10 * s_scale), ImGui::GetColorU32(ImVec4(1.000f, 0.600f, 0.086f, a)));
     dl->AddText(p, ImGui::GetColorU32(ImVec4(1, 1, 1, a)), t); ImGui::PopFont();
 }
 
