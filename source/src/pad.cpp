@@ -359,10 +359,10 @@ static DWORD WINAPI GameGetState(DWORD i, XState* s) {
         if (e == ERROR_SUCCESS && s && i == 0) { static XPad prev; if (Active(prev, s->pad)) InputSawPad(); prev = s->pad; }
     } else { e = ERROR_DEVICE_NOT_CONNECTED; if (i == 0 && s) { EnterCriticalSection(&s_cs); if (s_any) { s->packet = s_mergedPacket; s->pad = s_merged; e = ERROR_SUCCESS; } LeaveCriticalSection(&s_cs); } }
     if (VirtualPad(i, s, e)) e = ERROR_SUCCESS;
-    if (e != ERROR_SUCCESS || !s) return e;
     bool upd = UpdatePromptOpen() && !OverlayOpen(), mps = !upd && MpOpen() && !OverlayOpen();
     bool prompt = upd || mps;      // the update question and the Multiplayer screen take the game's own controller reads too (Xbox pads without SDL)
     static WORD prevB = 0; static bool wasPrompt = false;
+    if (e != ERROR_SUCCESS || !s) { if (i == 0) { wasPrompt = prompt; prevB = 0; } return e; }   // a controller connected while it is open: its first press counts
     if (prompt && i == 0) { if (!wasPrompt) prevB = s->pad.b;          // a button held when it opened (A on MULTIPLAYER) is not a press
         WORD pressed = s->pad.b & ~prevB; prevB = s->pad.b; if (pressed) { if (upd) UpdatePromptPad(pressed); else MpPad(pressed); } }
     // a button that closed the update question or the Multiplayer screen (A on CLOSE, B) stays away from the game

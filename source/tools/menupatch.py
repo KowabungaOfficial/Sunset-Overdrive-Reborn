@@ -407,6 +407,16 @@ class Patch:
         # SorPoll(e) { var a:String = ExternalInterface.call('localize', 'SOR_TITLE_POLL');
         #   if (a == 'c' && saveData.length > 0) ContinueGame(); else if (a == 'c' || a == 'n') { if (saveData.length > 0) ToNewSaveSlots(); else StartNewGameFirstTime(); } }
         D = Asm(); D.op('getlocal0'); D.op('pushscope')
+        # the main menu itself is on screen (the legal / autosave notice is gone, and it is not a save slot list):
+        #   if (m_Legal == null && mode != MODE_LOAD_GAME && mode != MODE_NEW_GAME) ExternalInterface.call('localize', 'SOR_TITLE_MENU')
+        legal = s.harvest(s.method_of(ci, 'OnLegalHide'), 'getproperty', 'm_Legal')
+        modep = s.harvest(s.method_of(ci, 'ToPlayAs'), 'getproperty', 'mode')
+        D.op('getlocal0'); D.op('getproperty', legal); D.op('iftrue', 'notmenu')
+        for md in ('loadgame', 'newgame'):
+            D.op('getlocal0'); D.op('getproperty', modep); D.op('pushstring', s.string(md)); D.op('ifeq', 'notmenu')
+        D.op('getlex', s.harvest_any('getlex', 'ExternalInterface')); D.op('pushstring', s.string('localize'))
+        D.op('pushstring', s.string('SOR_TITLE_MENU')); D.op('callpropvoid', s.harvest_any('callpropvoid', 'call'), 2)
+        D.label('notmenu')
         D.op('getlex', s.harvest_any('getlex', 'ExternalInterface')); D.op('pushstring', s.string('localize'))
         D.op('pushstring', s.string('SOR_TITLE_POLL')); D.op('callproperty', s.harvest_any('callpropvoid', 'call'), 2); D.op('coerce_s'); D.op('setlocal', 2)
         D.op('getlocal', 2); D.op('pushstring', s.string('')); D.op('ifeq', 'out')

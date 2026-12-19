@@ -35,7 +35,7 @@ What it does
   - Gyro aiming with DualSense, DualShock 4, Switch Pro, Joy-Cons and other controllers with a gyro
     (Options > Controller)
   - In the Options menu, left and right on the D-pad change a row straight away (no A first)
-  - Asks at start when a newer version is out (Yes / No / Never Show Again; Options > Gameplay >
+  - Asks on the main menu when a newer version is out (Yes / No / Never Show Again; Options > Gameplay >
     Update Notices)
   - Every setting of the F10 menu is also in the game's Options (Monitor, Your Name, multiplayer, split screen)
   - MULTIPLAYER on the title screen: a full-screen menu for the controller (mouse and keyboard too) to host,

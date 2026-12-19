@@ -15,7 +15,7 @@
 
 static const wchar_t* kRepo = L"KowabungaOfficial/Sunset-Overdrive-Reborn";
 static const char* kZipPrefix = "Sunset-Overdrive-Reborn-";
-enum { kIdle, kAsk, kDownloading, kInstalling, kFailed, kDone };
+enum { kIdle, kAsk, kDownloading, kInstalling, kFailed, kDone, kWaiting };     // kWaiting: found, asked once the main menu is up
 static volatile LONG s_state = kIdle;
 static char s_newVer[32] = "", s_zipUrl[512] = "", s_error[160] = "";
 static volatile LONG s_progress = 0;     // download, percent
@@ -93,7 +93,8 @@ static bool Check() {
     Log("Update check: the newest release is %s (this is %s)", ver, SOR_VERSION);
     if (CmpVer(ver, SOR_VERSION) <= 0) return true;
     snprintf(s_newVer, sizeof s_newVer, "%s", ver); snprintf(s_zipUrl, sizeof s_zipUrl, "%s", zip);
-    s_sel = 0; InterlockedExchange(&s_state, kAsk);
+    s_sel = 0; InterlockedExchange(&s_state, kWaiting);
+    Log("Update check: %s is out: asking on the main menu", ver);
     return true;
 }
 
@@ -167,7 +168,21 @@ static void Choose(int k) {
 }
 
 // ---- the box: input (pad.cpp, overlay.cpp) and drawing (overlay.cpp)
-bool UpdatePromptOpen() { LONG s = s_state; return s == kAsk || s == kDownloading || s == kInstalling || s == kFailed || s == kDone; }
+// The question waits for the main menu (the title screen, with nothing of the mod's on top of it): not over the intro
+// videos (whose skip key would answer it), a loading screen or a game.
+bool TitleScreenShown(); bool MpOpen(); bool SplitJoinOpen(); bool OverlayOpen();
+bool UpdatePromptOpen() {
+    LONG s = s_state;
+    if (s == kWaiting) {
+        static ULONGLONG since = 0; ULONGLONG now = GetTickCount64();
+        if (!TitleScreenShown() || MpOpen() || SplitJoinOpen() || OverlayOpen()) { since = 0; return false; }
+        if (!since) since = now;
+        if (now - since < 1000) return false;          // the main menu has been up for a second
+        if (InterlockedCompareExchange(&s_state, kAsk, kWaiting) == kWaiting) Log("Update: asking (%s --> %s)", SOR_VERSION, s_newVer);
+        s = kAsk;
+    }
+    return s == kAsk || s == kDownloading || s == kInstalling || s == kFailed || s == kDone;
+}
 void UpdatePromptPad(WORD pressed) {
     if (pressed & 0x0004) s_sel = s_sel > 0 ? s_sel - 1 : 0;              // left
     if (pressed & 0x0008) s_sel = s_sel < 2 ? s_sel + 1 : 2;              // right
