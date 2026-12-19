@@ -660,9 +660,14 @@ template <int K> static HRESULT STDMETHODCALLTYPE Hook_CS(IDXGIFactory* f, IUnkn
 }
 template <int K> static HRESULT STDMETHODCALLTYPE Hook_CSH(IDXGIFactory2* f, IUnknown* dev, HWND w, const DXGI_SWAP_CHAIN_DESC1* d, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC* fs, IDXGIOutput* o, IDXGISwapChain1** out) {
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC c; if (fs && !fs->Windowed && DisplayForceWindowed()) { c = *fs; c.Windowed = TRUE; fs = &c; o = nullptr; }
-    if (d) DisplayOnSwapChain(w, d->Width, d->Height, !fs || fs->Windowed);
     HRESULT h = o_CSH[K](f, dev, w, d, fs, o, out);
-    if (SUCCEEDED(h) && out && *out) HookSwapChain(*out); else Log("CreateSwapChainForHwnd failed: %08lx", (unsigned long)h);
+    if (d && SUCCEEDED(h) && FromGame(__builtin_return_address(0))) DisplayOnSwapChain(w, d->Width, d->Height, !fs || fs->Windowed);   // the game's own, once made
+    if (SUCCEEDED(h) && out && *out) HookSwapChain(*out);
+    else {      // something asking again and again (once a frame) is logged a few times, with who asked, then counted
+        static volatile LONG n = 0; LONG k = InterlockedIncrement(&n);
+        if (k <= 3 || (k & (k - 1)) == 0) { char who[160]; DescribeAddress(__builtin_return_address(0), who, sizeof who);
+            Log("CreateSwapChainForHwnd failed: %08lx (%s factory, asked from %s%s, %ld time(s) so far)", (unsigned long)h, K ? "DXVK" : "Windows", who, FromGame(__builtin_return_address(0)) ? ", the game" : "", (long)k); }
+    }
     return h;
 }
 static void HookFactory(IUnknown* f) {

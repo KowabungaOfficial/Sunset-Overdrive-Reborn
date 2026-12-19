@@ -126,8 +126,8 @@ Features
 - **HUD on wide screens:** the health bar, weapon gauge, minimap, objectives and style meter move out to the screen's
   sides instead of the middle 16:9 (Options, Advanced Video, **Ultrawide: HUD at the Sides**), and **HUD Screen
   Cracks** off hides the cracked-glass art at the corners while keeping the health bar, gauge and minimap.
-- **Ultrawide:** on 21:9 and 32:9 screens the game cropped the top and bottom of the picture; now it shows more at
-  the sides instead (Hor+).
+- **Ultrawide:** on 21:9 and 32:9 screens the game drew a 16:9 picture with black bars at the sides; now the
+  picture fills the screen's width and shows more at the sides, with the same height as at 16:9 (Hor+).
 - **Post-processing the game never offered:** vignette, color grading, lens dirt, lens flare and enemy outlines on
   or off, contrast-adaptive sharpening, **TAA Sharpness** (its own amount while the game's TAA is on), and motion blur
   off everywhere (cutscenes included). Presets: Clean Image and
@@ -398,7 +398,7 @@ PCGamingWiki issues
 | Blurry or wrong-sized with Windows display scaling above 100% | The game is made DPI aware: no compatibility settings needed |
 | The window does not change size with the resolution | Window mode fits the window to the resolution |
 | Only 16:9 resolutions, from a short list | Any resolution the monitor offers, plus render scale (Options > Video) |
-| Fixed 16:9: ultrawide is zoomed in | Ultrawide fix (Hor+) and FOV slider |
+| Fixed 16:9: black bars or a zoomed-in picture on ultrawide | The picture fills 21:9 and 32:9 screens and shows more at the sides (Hor+), plus the FOV slider |
 | Keyboard/mouse and controller fight (weapon wheel, camera, prompts) | Input: **Last used wins** (default), or controller only / keyboard + mouse only. **Controller only** takes over only once you press something on a connected controller, so the keyboard and mouse never stop working with no controller plugged in |
 | Stutter while moving through the city | Vulkan (DXVK), above-normal priority and no power-saving cores. Measured at a 120 fps cap: no frame over 20 ms standing still or crossing the city at 30 and 45 m/s. On an NVMe SSD (DirectX 11): 2 km at 45 m/s, 99.9% of frames under 18.6 ms, worst 22.4 ms |
 | "Install on a hard drive, not an SSD" (stutter said to be worse on NVMe; marked dubious) | Not needed: measured on an NVMe SSD, a save loads in about 2 s and the game's streaming thread almost never waits for the drive (it keeps 8 reads of up to 680 KB in flight; 0.01 s of waiting in a whole load), and moving through the city does not stutter (row above). The log says which drive the game is on (NVMe SSD, SSD or hard drive) |
@@ -502,6 +502,11 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.03**
+- Fixed: on 21:9 and 32:9 screens the picture stayed a 16:9 box with black bars at the sides, so "Ultrawide: keep the full picture" did nothing. The picture now fills the screen's width and the view shows more at the sides (Options, Advanced Video). Turning it off brings back the game's own 16:9 box.
+- Fixed: in Window mode, changing the render scale could shrink the window to a tiny size. The window's inside is the chosen resolution now, whatever the render scale.
+- The log no longer fills with hundreds of "CreateSwapChainForHwnd failed" lines when something outside the game keeps asking for a swap chain: a few, with who asked, then a count.
 
 **2.02**
 - Fixed: an endless loading screen after New Game, Continue or loading a save, when the game is on another drive than its saves (a second drive on Windows; on Linux and the Steam Deck, a game on another drive than its Proton prefix). The loading screen waits for the game's autosave, and the autosave deletes the save before it, which the mod moves into `OldSaves`. Across two drives Windows copies the file and then deletes it, and that delete came back to the mod, which waited for itself forever. Reproduced on the test PC with `OldSaves` on a second drive; the same load now finishes.
