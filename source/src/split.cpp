@@ -414,9 +414,15 @@ void SplitTick(bool inSession) {
 // The HUD (HUD.gfx, patched in menu_patch_data.h) is a 1920x1080 stage shown whole and centred, so on a window wider
 // than 16:9 the window reaches past the stage on both sides. The HUD asks this to move its side elements out there:
 // how far, in stage pixels (0 when the setting is off or the window is not wider than 16:9).
+#ifdef SOR_DEV
+int g_devHudW = 0, g_devHudH = 0;      // dev "hudsize w h": the HUD lays itself out as if the window had this size
+#endif
 const char* HudWide() {
     static char b[32]; static float last = -1; float w = 0, h = 0;
     RECT r; HWND hw = GameWindow(); if (hw && GetClientRect(hw, &r)) { w = (float)r.right; h = (float)r.bottom; }
+#ifdef SOR_DEV
+    if (g_devHudW > 0 && g_devHudH > 0) { w = (float)g_devHudW; h = (float)g_devHudH; }
+#endif
     if ((w <= 0 || h <= 0) && g_exe) { int* vp = (int*)((uint8_t*)g_exe + 0x42aeea0); if (vp[0] > 0 && vp[1] > 0) { w = (float)vp[0]; h = (float)vp[1]; } }
     float d = 0; if (cfg.hudEdges && w > 0 && h > 0) { d = (1080.f * w / h - 1920.f) * 0.5f; if (d < 1) d = 0; }
     if (d != last) { last = d; Log("HUD: %s (window %.0fx%.0f)", d > 0 ? "side elements moved out to the screen's sides" : "the 16:9 layout", w, h); if (d > 0) Log("HUD: %.0f stage pixels each side", d); }
@@ -429,6 +435,9 @@ volatile LONG g_hudGen = 0;
 const char* HudDirty() {
     static LONG seen = -1; static LONG lastW = 0, lastH = 0;
     RECT r = {}; HWND hw = GameWindow(); if (hw) GetClientRect(hw, &r);
+#ifdef SOR_DEV
+    if (g_devHudW > 0 && g_devHudH > 0) { r.right = g_devHudW; r.bottom = g_devHudH; }
+#endif
     LONG g = g_hudGen; bool changed = g != seen || r.right != lastW || r.bottom != lastH;
     seen = g; lastW = r.right; lastH = r.bottom;
     return changed ? "1" : "0";

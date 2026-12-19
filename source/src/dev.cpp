@@ -4,6 +4,7 @@
 //   key <F10|ENTER|ESC|SPACE|TAB|UP|DOWN|LEFT|RIGHT|W|A|S|D|E|Q|R|F|1-9|vk number> [ms] | shot <name> | shotui <name>
 //   set <IniKey> <value> | menu | page <n> | info | launch <arguments> | restart | kill
 #include "common.h"
+#include "MinHook.h"
 #include <psapi.h>
 volatile LONG g_devDumpMovies = 0;
 #include <tlhelp32.h>
@@ -183,8 +184,27 @@ static void Run(char* line) {
     else if (IEquals(cmd, "menu")) { OverlayToggle(); Sleep(300); }
     else if (IEquals(cmd, "page") && a1) OverlaySetPage(atoi(a1));
     else if (IEquals(cmd, "stacks")) DumpStacks();
+    else if ((IEquals(cmd, "unhook") || IEquals(cmd, "rehook")) && a1) {   // unhook <rva> [rva...]: switch the mod's hooks on game functions off (or on again)
+        bool on = IEquals(cmd, "rehook"); char done[600]; int k = 0;
+        char all[512]; snprintf(all, sizeof all, "%s %s %s %s", a1, a2 ? a2 : "", a3 ? a3 : "", a4 ? a4 : "");
+        for (char* t = all; *t; ) {
+            while (*t == ' ' || *t == '\t') t++; if (!*t) break;
+            uintptr_t rva = (uintptr_t)strtoull(t, &t, 16); if (!rva) { while (*t && *t != ' ') t++; continue; }
+            MH_STATUS r = on ? MH_EnableHook((uint8_t*)g_exe + rva) : MH_DisableHook((uint8_t*)g_exe + rva);
+            k += snprintf(done + k, sizeof done - k, " %llx:%d", (unsigned long long)rva, (int)r); if (k > 540) break;
+        }
+        Log("dev: %s%s (0 = done)", on ? "rehook" : "unhook", done);
+    }
+    else if ((IEquals(cmd, "unhookexp") || IEquals(cmd, "rehookexp")) && a1 && a2) {   // unhookexp <dll> <function>: a hook on a system function off (or on)
+        void* t = GetModuleHandleA(a1) ? (void*)GetProcAddress(GetModuleHandleA(a1), a2) : nullptr;
+        MH_STATUS r = !t ? MH_ERROR_NOT_CREATED : IEquals(cmd, "rehookexp") ? MH_EnableHook(t) : MH_DisableHook(t);
+        Log("dev: %s %s!%s -> %d (0 = done)", cmd, a1, a2, (int)r);
+    }
+    else if (IEquals(cmd, "stuckreport")) { extern void StuckReport(const char*); StuckReport("asked for (developer test)"); }
     else if (IEquals(cmd, "vklost")) { extern void DevFakeDeviceLost(); DevFakeDeviceLost(); }
     else if (IEquals(cmd, "iotrace") && a1) { extern void IoTrace(bool); IoTrace(IEquals(a1, "on")); }
+    else if (IEquals(cmd, "slowio") && a1) { extern void IoSlow(int); IoSlow(atoi(a1)); }
+    else if (IEquals(cmd, "hudsize") && a1 && a2) { extern int g_devHudW, g_devHudH; g_devHudW = atoi(a1); g_devHudH = atoi(a2); Log("dev: the HUD now lays itself out for a %dx%d window", g_devHudW, g_devHudH); }
     else if (IEquals(cmd, "hwbp") && a1) Hwbp(a1, a2, a3);
     else if (IEquals(cmd, "peek") && a1) {     // peek <rva or address> [qwords]: log memory, with module offsets for pointers
         uintptr_t a = strtoull(a1, nullptr, 16); if (a < 0x10000000) a += (uintptr_t)g_exe; int n = a2 ? atoi(a2) : 4;
