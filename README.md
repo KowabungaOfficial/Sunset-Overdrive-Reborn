@@ -148,7 +148,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.04 --> 2.05): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.05 --> 2.06): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -554,6 +554,10 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 Changelog
 -------
 
+**2.06**
+- Changed: the F10 menu has a new look in the style of the game's title menu: black, white and the gold of the title menu's highlight, with a gold stripe under the header.
+- Changed: the F10 menu's pages and buttons look like the title menu's: condensed capitals, plain until highlighted, with a gold brush stroke behind the one that is chosen or pointed at (the lettering uses Windows' own Impact font).
+
 **2.05**
 - New: the **Multiplayer screen**. MULTIPLAYER on the title screen opens a full-screen menu made for the controller (mouse and keyboard work too): Host a Game (kind of game, how players connect, world list, then Host and Continue / Load / Start a New Game, and the title screen goes on by itself), Join a Game (a list that refreshes by itself), Join with an Invite Code, Your Name.
 - New: your name is asked only the first time you choose MULTIPLAYER (no more question at the first start), with an on-screen keyboard when you use a controller; with the keyboard and mouse you just type.
@@ -562,7 +566,6 @@ Changelog
 - New: split screen's join screen works like other games' lobbies: player 1 picks CONTINUE or NEW GAME, START begins, and once every player's game is ready everyone goes on by themselves.
 - Changed: a Chaos Squad match started from the pause menu leaves your host setting as it was afterwards.
 - Changed: the update question waits for the main menu. It no longer shows over the intro videos (where skipping the intro answered it with No).
-- Changed: the F10 menu has a new look in the title menu's style: black, white and the gold of the title menu's highlight. Pages and buttons are condensed capitals with a gold brush stroke behind the one that is chosen or pointed at (the lettering uses Windows' own Impact font).
 
 **2.04**
 - New: gyro aiming (Options > Controller, F10 > Controls). Turn a DualSense, DualShock 4, Switch Pro, Joy-Con, Steam Deck or any controller with a gyro to aim: always, or only while aiming with the left trigger. Sensitivity, vertical sensitivity, player / world / local space, invert, and automatic calibration.
