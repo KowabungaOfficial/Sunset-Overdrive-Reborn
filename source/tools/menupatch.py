@@ -261,7 +261,7 @@ class Patch:
             p += n
         s.P = parse(s.abc); s.a = s.P.abc
         s.edits = []        # (abc offset, removed length, inserted bytes)
-        s.new_strs = []; s.new_mns = []; s.new_methods = []; s.new_bodies = []
+        s.new_strs = []; s.new_mns = []; s.new_methods = []; s.new_bodies = []; s.new_nss = []
 
     # constant pool additions (indices continue after the existing ones)
     def string(s, text):
@@ -270,6 +270,18 @@ class Patch:
         for i, (t, _) in enumerate(s.new_strs):
             if t == b: return base + i
         s.new_strs.append((b, u30b(len(b)) + b)); return base + len(s.new_strs) - 1
+    def pkg_qname(s, pkg, text):
+        """A class name in a package the movie's code does not use yet (a new package namespace and its QName)."""
+        key = ('pq', pkg, text)
+        for i, (k, _) in enumerate(s.new_mns):
+            if k == key: return max(s.P.mns[1], 1) + i
+        nsi = None
+        for i, (k, _) in enumerate(s.new_nss):
+            if k == pkg: nsi = max(s.P.nss[1], 1) + i
+        if nsi is None:
+            s.new_nss.append((pkg, bytes([0x16]) + u30b(s.string(pkg)))); nsi = max(s.P.nss[1], 1) + len(s.new_nss) - 1
+        s.new_mns.append((key, bytes([0x07]) + u30b(nsi) + u30b(s.string(text))))
+        return max(s.P.mns[1], 1) + len(s.new_mns) - 1
     def qname(s, text):
         base = max(s.P.mns[1], 1)
         key = ('q', text)
@@ -885,7 +897,7 @@ class Patch:
         B.op('getproperty', P('x')); B.op('pushbyte', 103); B.op('add'); B.op('setproperty', setp_('x'))
         # the MULTIPLAYER tab's icon is two people joined by a chain link with the game's own multiplayer face (the Chaos
         # Squad face) as their heads: SorTabs, each frame until it is built (on the new slot)
-        mi = s.new_method('SorTabs', 1, 20, s.P.bodies[s.method_of(ci, 'HighlightTab')])
+        mi = s.new_method('SorTabs', 1, 22, s.P.bodies[s.method_of(ci, 'HighlightTab')])
         B.op('getlocal', t1); B.op('pushstring', s.string('enterFrame')); B.op('getlocal0'); B.op('getproperty', s.qname('SorTabs'))
         B.op('callpropvoid', callpv('addEventListener'), 2)
         s.patch_body(ctor, [(ins[setp][0] + ins[setp][3], A.build()), (ret[0], B.build())], extra_stack=14, extra_locals=2)
@@ -960,13 +972,26 @@ class Patch:
         A.op('findpropstrict', MC); A.op('constructprop', MC, 0); A.op('setlocal', MP)
         A.op('getlocal', MP); A.op('pushstring', s.string('sorMp')); A.op('setproperty', setp_('name'))
         A.op('getlocal', ICON); A.op('getlocal', MP); A.op('callpropvoid', callpv('addChild'), 1)
-        A.op('getlocal', MP); A.op('getproperty', P('graphics')); A.op('setlocal', G)
+        # as bright as the game's own tab icons, in their style: those are white (0xFF) shaded with 0xCC, this one was drawn a
+        # step darker (the face's and the busts' fill 0xCC, their shading 0xA8). One colour transform over all of it moves
+        # it up that step: 0xCC -> 0xFF, 0xA8 -> 0xCC, black stays black (c * 17/12 - 34):
+        #   sorMp.transform.colorTransform = new ColorTransform(17/12, 17/12, 17/12, 1, -34, -34, -34, 0)
+        CT = s.pkg_qname('flash.geom', 'ColorTransform')
+        A.op('getlocal', MP); A.op('getproperty', P('transform')); A.op('findpropstrict', CT)
+        for _ in range(3): A.op('pushbyte', 17); A.op('pushbyte', 12); A.op('divide')
+        A.op('pushbyte', 1)
+        for _ in range(3): A.op('pushbyte', -34)
+        A.op('pushbyte', 0)
+        A.op('constructprop', CT, 8); A.op('setproperty', setp_('colorTransform'))
+        SH, BODY = 20, 21
         def v(base, *terms):        # base + sum(S * permille / 1000), each term (+/-permille)
             A.op('getlocal', base)
             for pm in terms:
                 A.op('getlocal', S_); A.op('pushshort', abs(pm)); A.op('multiply'); A.op('pushshort', 1000); A.op('divide'); A.op('add' if pm >= 0 else 'subtract')
-        def sv(pm):                  # S * permille / 1000
-            A.op('getlocal', S_); A.op('pushshort', pm); A.op('multiply'); A.op('pushshort', 1000); A.op('divide')
+        def sv(pm):                  # S * permille / 1000 (negative: 0 - that)
+            if pm < 0: A.op('pushbyte', 0)
+            A.op('getlocal', S_); A.op('pushshort', abs(pm)); A.op('multiply'); A.op('pushshort', 1000); A.op('divide')
+            if pm < 0: A.op('subtract')
         def gcall(nm, n): A.op('callpropvoid', callpv(nm), n)
         def grey(g):                 # 0xGGGGGG
             A.op('pushshort', g); A.op('pushshort', 256); A.op('multiply'); A.op('pushshort', g); A.op('add')
@@ -979,20 +1004,58 @@ class Patch:
             A.op('getlocal', G); v(PX, w2); v(CY, top); v(PX, w2); v(CY, top + r); gcall('curveTo', 4)
             A.op('getlocal', G); v(PX, w2); v(CY, bot); gcall('lineTo', 2)
             A.op('getlocal', G); v(PX, -w2); v(CY, bot); gcall('lineTo', 2)
+        def black_fill():
+            A.op('getlocal', G); A.op('pushbyte', 0); gcall('beginFill', 1)
+        def new_clip(local, parent):  # local = new MovieClip(); parent.addChild(local)
+            A.op('findpropstrict', MC); A.op('constructprop', MC, 0); A.op('setlocal', local)
+            A.op('getlocal', parent); A.op('getlocal', local); A.op('callpropvoid', callpv('addChild'), 1)
+        def link(th, col, grow):     # one chain link's outline: a stadium 300 x 144 (permille of S), grown by grow
+            A.op('getlocal', G); sv(th); A.op('pushbyte', col); A.op('pushbyte', 1); gcall('lineStyle', 3)
+            A.op('getlocal', G); sv(-150 - grow); sv(-72 - grow); sv(300 + 2 * grow); sv(144 + 2 * grow); sv(144 + 2 * grow); sv(144 + 2 * grow); gcall('drawRoundRect', 6)
+        # outlines as thick as the other tab icons' (about 40 permille of the face's width, a fifth of a head's radius; they
+        # were about half that), grown outward so the white inside stays as it was: a black bust OUT larger behind each
+        # bust, a black disc behind each head (its own outline is thin), the links' outer black wider. And a slight drop
+        # shadow down and to the right like theirs: the whole outlined picture in black, SDX, SDY along, under it all.
+        OUT, HEAD_R, HEAD_OUT, SDX, SDY = 21, 235, 25, 24, 38
+        LINKS = ((-75, 260), (75, 175))
+        BOUT = (270 + 10 + OUT, 10 - 10 - OUT, 420 + 10 + OUT, 210 + 10 + OUT)   # the outlined bust (its stroke is 19 wide)
+        # the shadow: its own clip under everything
+        new_clip(SH, MP)
+        A.op('getlocal', SH); A.op('getproperty', P('graphics')); A.op('setlocal', G)
         for side in (-1, 1):
-            # the person's shoulders: a rounded bust with a black outline as thin as the head's (the face's ring, about a
-            # third of the 60 it had), shaded like the face: a white rim inside the outline (thicker at the sides and
-            # bottom), a darker grey band, a light grey middle. Its outer edge is where it was with the thick outline.
+            v(CX, side * 255 + SDX); A.op('setlocal', PX)
+            black_fill(); w2, top, bot, r = BOUT; bust(w2, top + SDY, bot + SDY, r); A.op('getlocal', G); gcall('endFill', 0)
+            black_fill(); A.op('getlocal', G); v(PX); v(CY, -215 + SDY); sv(HEAD_R + HEAD_OUT); gcall('drawCircle', 3); A.op('getlocal', G); gcall('endFill', 0)
+        for dx, dy in LINKS:
+            new_clip(LINK, SH)
+            A.op('getlocal', LINK); A.op('getproperty', P('graphics')); A.op('setlocal', G)
+            link(96, 0, 9)
+            A.op('getlocal', LINK); v(CX, dx + SDX); A.op('setproperty', setp_('x'))
+            A.op('getlocal', LINK); v(CY, dy + SDY); A.op('setproperty', setp_('y'))
+            A.op('getlocal', LINK); A.op('pushbyte', -35); A.op('setproperty', setp_('rotation'))
+        # the shoulders and the heads' outlines: their own clip over the shadow, under the heads and the links
+        new_clip(BODY, MP)
+        A.op('getlocal', BODY); A.op('getproperty', P('graphics')); A.op('setlocal', G)
+        for side in (-1, 1):
+            # the person's shoulders: a rounded bust with a black outline, shaded like the face: a white rim inside the
+            # outline (thicker at the sides and bottom), a darker grey band, a light grey middle (white, light grey and
+            # white once the colour transform above brightens it, so the band is wide enough to read as the other icons'
+            # shading). The outline: the 19-wide stroke on a black bust OUT larger.
             v(CX, side * 255); A.op('setlocal', PX)
+            black_fill(); bust(*BOUT); A.op('getlocal', G); gcall('endFill', 0)
             A.op('getlocal', G); sv(19); A.op('pushbyte', 0); A.op('pushbyte', 1); gcall('lineStyle', 3)
             A.op('getlocal', G); A.op('pushbyte', -1); gcall('beginFill', 1)
             bust(270, 10, 420, 210)
             A.op('getlocal', G); gcall('endFill', 0)
             A.op('getlocal', G); A.op('pushbyte', 0); A.op('pushbyte', 0); A.op('pushbyte', 0); gcall('lineStyle', 3)
-            for (w2, top, bot, r), g in (((244, 28, 392, 188), 0xA8), ((230, 32, 366, 174), 0xCC)):
+            for (w2, top, bot, r), g in (((244, 28, 392, 188), 0xA8), ((222, 34, 348, 160), 0xCC)):
                 A.op('getlocal', G); grey(g); gcall('beginFill', 1)
                 bust(w2, top, bot, r)
                 A.op('getlocal', G); gcall('endFill', 0)
+        for side in (-1, 1):
+            # the head's thicker outline: a black disc behind it, HEAD_OUT wider than the face (over the shoulders' top)
+            v(CX, side * 255); A.op('setlocal', PX)
+            black_fill(); A.op('getlocal', G); v(PX); v(CY, -215); sv(HEAD_R + HEAD_OUT); gcall('drawCircle', 3); A.op('getlocal', G); gcall('endFill', 0)
         for side in (-1, 1):
             # the head: the game's own multiplayer icon (its face), smaller
             v(CX, side * 255); A.op('setlocal', PX)
@@ -1003,17 +1066,16 @@ class Patch:
             A.op('getlocal', HEAD); A.op('getlocal', PX); A.op('getlocal', CX); A.op('pushshort', 470); A.op('multiply'); A.op('pushshort', 1000); A.op('divide'); A.op('subtract'); A.op('setproperty', setp_('x'))
             A.op('getlocal', HEAD); v(CY, -215); A.op('getlocal', CY); A.op('pushshort', 470); A.op('multiply'); A.op('pushshort', 1000); A.op('divide'); A.op('subtract'); A.op('setproperty', setp_('y'))
             A.op('getlocal', MP); A.op('getlocal', HEAD); A.op('callpropvoid', callpv('addChild'), 1)
-        for k, (dx, dy) in enumerate(((-75, 260), (75, 175))):
-            # the chain: two links, black with a white inside, tilted, between the two
-            A.op('findpropstrict', MC); A.op('constructprop', MC, 0); A.op('setlocal', LINK)
+        for dx, dy in LINKS:
+            # the chain: two links, black with a white inside, tilted, between the two. The outer black is the wider
+            # stroke on a stadium grown by 9 (its inner edge, the hole, stays where it was), the white on the first.
+            new_clip(LINK, MP)
             A.op('getlocal', LINK); A.op('getproperty', P('graphics')); A.op('setlocal', G)
-            for th, col in ((80, 0), (34, -1)):
-                A.op('getlocal', G); sv(th); A.op('pushbyte', col); A.op('pushbyte', 1); gcall('lineStyle', 3)
-                A.op('getlocal', G); A.op('pushbyte', 0); sv(150); A.op('subtract'); A.op('pushbyte', 0); sv(72); A.op('subtract'); sv(300); sv(144); sv(144); sv(144); gcall('drawRoundRect', 6)
+            link(96, 0, 9)
+            link(34, -1, 0)
             A.op('getlocal', LINK); v(CX, dx); A.op('setproperty', setp_('x'))
             A.op('getlocal', LINK); v(CY, dy); A.op('setproperty', setp_('y'))
             A.op('getlocal', LINK); A.op('pushbyte', -35); A.op('setproperty', setp_('rotation'))
-            A.op('getlocal', MP); A.op('getlocal', LINK); A.op('callpropvoid', callpv('addChild'), 1)
         A.op('returnvoid')
         s.set_body(mi, A.build(), 12)
 
@@ -1635,6 +1697,7 @@ class Patch:
             E.append((tr1, 0, b''.join(traits)))
         grow(P.methods, s.new_methods)
         grow(P.bodies_hdr, s.new_bodies)
+        grow(P.nss, [b for _, b in s.new_nss])
         grow(P.mns, [b for _, b in s.new_mns])
         grow(P.strs, [b for _, b in s.new_strs])
         E.sort(key=lambda e: (e[0], e[1]))

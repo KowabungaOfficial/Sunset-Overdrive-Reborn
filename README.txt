@@ -159,6 +159,8 @@ New in 2.10
     and the auto-save notice after it is not shown.
   - The field of view slider no longer stops working after it is moved around a lot.
   - SMAA is the mod's own, at its highest quality (Ultra): the game's own barely smoothed anything.
+  - The Multiplayer tab icon in the pause menu looks like the other tab icons: as bright (white, where it was
+    grey), with outlines as thick as theirs and a slight drop shadow.
 
 New in 2.09
   - Gyro sensitivity is a number instead of a percentage (1.00 instead of 100%, 2.50 instead of 250%), the
