@@ -57,6 +57,7 @@ static SOCKET s_server = INVALID_SOCKET;
 static uint16_t s_serverPort = 0;
 static volatile LONG s_role = 0;                 // 0 off, 1 host, 2 client (connecting), 3 client (in)
 static uint32_t s_hostV = 0, s_nextId = 1;
+static volatile LONG s_hostLeft = 0;      // guests: the host ended their game on purpose (LinkStop's tLeave), not a lost connection
 static char s_refused[160];
 static char s_secret[16];                        // host: the invite code a player must know (empty: anyone)
 static std::vector<uint16_t> s_myListen;         // the game's own listening ports
@@ -201,7 +202,8 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         if (m.v == s_me) return;
         Member* have = FindMember(m.v); if (have) { have->listen = m.listen; have->steam = m.steam; if (strcmp(have->name, m.name)) { Log("Link: %s is now shown as %s", have->name, m.name); memcpy(have->name, m.name, 40); } } else { s_members.push_back(m); char ip[24]; IpText(m.v, ip, sizeof ip); Log("Link: player %s (%s) is in the game", m.name, ip); }
         break; }
-    case tLeave: if (n >= 4 && s_role >= 2) { uint32_t v = Get32(p); Member* m = FindMember(v); if (m) Log("Link: %s left", m->name); DropMember(v); } break;
+    case tLeave: if (n >= 4 && s_role >= 2) { uint32_t v = Get32(p); Member* m = FindMember(v); if (m) Log("Link: %s left", m->name);
+        if (v == s_hostV) { InterlockedExchange(&s_hostLeft, 1); Log("Link: the host ended their game"); } DropMember(v); } break;
     case tListen: {
         if (n < 6) return; uint32_t v = Get32(p); uint16_t port = Get16(p + 4);
         if (s_role == 1 && v != c.v) return;          // a player speaks only for themselves
@@ -264,6 +266,13 @@ static void SendSome(SOCKET s, std::string& out) {
 // The host's game ended while this player was in it (the host quit or lost the connection): the game says "Connection
 // to the server has been lost", and after Cancel it stayed on a loading screen for good. A few seconds later, unless the
 // game is back at the title screen by itself (or this player has joined a game again), the mod takes it there.
+// The connection to the host's game ended by itself, not by this player leaving (guest.cpp reconnects then).
+static volatile ULONGLONG s_lostAt = 0;
+bool LinkLostRecently() { return s_lostAt && GetTickCount64() - s_lostAt < 10000; }
+#ifdef SOR_DEV
+// Developer: the connection to the host breaks, as on a network failure (no goodbye).
+void LinkDevDrop() { EnterCriticalSection(&s_cs); for (auto& c : s_conns) if (c.s != INVALID_SOCKET) shutdown(c.s, SD_BOTH); LeaveCriticalSection(&s_cs); Log("dev: the link's connections are cut"); }
+#endif
 static DWORD WINAPI HostGone(void*) {
     Sleep(4000);
     extern bool TitleScreenShown(); if (s_role || TitleScreenShown()) return 0;
@@ -279,7 +288,7 @@ static void DropConn(int i, const char* why) {
         if (m) { Log("Link: %s left (%s)", m->name, why); std::string b; Put32(b, c.v); Broadcast(Frame(tLeave, b), i); DropMember(c.v); NumberNames(); OverlayNotify("A player left your game"); }
     } else {
         Log("Link: the connection to the host ended (%s)", why);
-        bool wasIn = s_role == 3;
+        bool wasIn = s_role == 3; if (wasIn) s_lostAt = GetTickCount64();
         while (s_members.size()) DropMember(s_members.back().v);
         InterlockedExchange(&s_role, 0);
         extern bool SplitGuest(); if (wasIn && !LinkKickedRecently() && !SplitGuest()) CloseHandle(CreateThread(nullptr, 0, HostGone, nullptr, 0, nullptr));
@@ -383,8 +392,11 @@ bool LinkHost(const char* secret) {
     return ok;
 }
 uint16_t LinkPort() { return s_serverPort; }
+// The host's game ended on purpose (not a lost connection): its guests are told, so they do not try to reconnect.
+bool LinkHostLeft() { return s_hostLeft != 0; }
 void LinkStop() {
     EnterCriticalSection(&s_cs);
+    if (s_role == 1) { std::string b; Put32(b, s_me); Broadcast(Frame(tLeave, b), -1); for (auto& c : s_conns) if (c.s != INVALID_SOCKET) SendSome(c.s, c.out); }
     if (s_role) {
         Log("Link: closed");
         for (int i = 0; i < (int)s_conns.size(); i++) if (s_conns[i].s != INVALID_SOCKET) { SendSome(s_conns[i].s, s_conns[i].out); CloseSock(s_conns[i].s); }
@@ -398,7 +410,7 @@ void LinkStop() {
 }
 // Connects to a host (an address and port); true once the connection is under way. LinkRole() is 3 once the host let us in.
 bool LinkJoin(const char* host, uint16_t port, const char* secret) {
-    LinkStop();
+    LinkStop(); InterlockedExchange(&s_hostLeft, 0);
     addrinfo hint = {}, *res = nullptr; hint.ai_family = AF_INET; hint.ai_socktype = SOCK_STREAM;
     char ps[8]; snprintf(ps, sizeof ps, "%u", port ? port : kLinkPort);
     if (getaddrinfo(host, ps, &hint, &res) || !res) { Log("Link: \"%s\" could not be found", host); return false; }

@@ -12,7 +12,7 @@
 #include <ws2tcpip.h>
 
 static const u_short kPort = 59011;
-struct WorldEntry { char ip[48]; char name[64]; int players; int maxPlayers; bool inWorld; char version[16]; int port; char code[16]; int mm, mmState; char hostId[20]; DWORD seen; };
+struct WorldEntry { char ip[48]; char name[64]; int players; int maxPlayers; bool inWorld; char version[16]; int port; char code[16]; int mm, mmState; char hostId[20]; char group[20]; DWORD seen; };
 static WorldEntry s_list[32]; static int s_n = 0;
 static CRITICAL_SECTION s_cs; static bool s_started = false;
 static SOCKET s_send = INVALID_SOCKET;
@@ -33,6 +33,7 @@ static DWORD WINAPI Listen(void*) {
         if (k < 6) continue;
         e.port = atoi(f[5]); if (k > 6 && f[6]) strncpy(e.code, f[6], sizeof e.code - 1); e.maxPlayers = k > 7 && f[7] ? atoi(f[7]) : 4;
         if (k > 9) { e.mm = atoi(f[8]); e.mmState = atoi(f[9]); } if (k > 10 && f[10]) strncpy(e.hostId, f[10], sizeof e.hostId - 1);
+        if (k > 11 && f[11]) strncpy(e.group, f[11], sizeof e.group - 1);
         inet_ntop(AF_INET, &from.sin_addr, e.ip, sizeof e.ip);
         strncpy(e.name, f[1], sizeof e.name - 1); e.players = atoi(f[2]); e.inWorld = atoi(f[3]) != 0; strncpy(e.version, f[4], sizeof e.version - 1);
         e.seen = GetTickCount();
@@ -52,7 +53,8 @@ static DWORD WINAPI Announce(void*) {
         if (!s_hosting || s_send == INVALID_SOCKET) continue;
         char name[64]; snprintf(name, sizeof name, "%s", PlayerDisplayName());
         for (char* p = name; *p; p++) if (*p == '|') *p = ' ';
-        char msg[240]; int n = snprintf(msg, sizeof msg, "SORGAME2|%s|%d|%d|%s|%d|%s|%d|%d|%d|%s", name, (int)s_players, s_inWorld ? 1 : 0, SOR_VERSION, (int)s_port, s_code, (int)s_max, (int)s_mm, (int)s_mmState, cfg.playerId);
+        extern const char* MmGroup();
+        char msg[260]; int n = snprintf(msg, sizeof msg, "SORGAME2|%s|%d|%d|%s|%d|%s|%d|%d|%d|%s|%s", name, (int)s_players, s_inWorld ? 1 : 0, SOR_VERSION, (int)s_port, s_code, (int)s_max, (int)s_mm, (int)s_mmState, cfg.playerId, MmGroup());
         sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_port = htons(kPort);
         a.sin_addr.s_addr = INADDR_BROADCAST; sendto(s_send, msg, n, 0, (sockaddr*)&a, sizeof a);
         // each network card's own broadcast address too (VPN adapters do not always pass 255.255.255.255)
@@ -93,7 +95,7 @@ int WorldListGet(WorldListItem* out, int max) {
         strncpy(out[k].ip, s_list[i].ip, sizeof out[k].ip); strncpy(out[k].name, s_list[i].name, sizeof out[k].name);
         out[k].players = s_list[i].players; out[k].maxPlayers = s_list[i].maxPlayers; out[k].inWorld = s_list[i].inWorld; strncpy(out[k].version, s_list[i].version, sizeof out[k].version);
         out[k].port = s_list[i].port; snprintf(out[k].code, sizeof out[k].code, "%s", s_list[i].code); out[k].peer[0] = 0; out[k].lan = true;
-        out[k].mm = s_list[i].mm; out[k].mmState = s_list[i].mmState; snprintf(out[k].hostId, sizeof out[k].hostId, "%s", s_list[i].hostId); k++;
+        out[k].mm = s_list[i].mm; out[k].mmState = s_list[i].mmState; snprintf(out[k].hostId, sizeof out[k].hostId, "%s", s_list[i].hostId); snprintf(out[k].group, sizeof out[k].group, "%s", s_list[i].group); k++;
     }
     LeaveCriticalSection(&s_cs);
     return k;

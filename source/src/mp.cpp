@@ -17,7 +17,7 @@
 #include "common.h"
 #include <stdarg.h>
 
-enum Scr { kClosed, kName, kMain, kHost, kJoin, kCode, kBusy, kGame, kTeleport, kMessage, kFind };
+enum Scr { kClosed, kName, kMain, kHost, kJoin, kCode, kBusy, kGame, kTeleport, kMessage, kFind, kFF };
 static volatile LONG s_scr = kClosed;
 static SRWLOCK s_lock = SRWLOCK_INIT;
 static int s_sel = 0, s_top = 0;                 // the row under the cursor; the first row shown (long lists)
@@ -71,11 +71,14 @@ void MpAfterSplit(char cmd, int players) { s_splitN = players; s_splitAt = GetTi
 // The main menu itself is on screen: the title screen said so in the last half second (not while its legal and
 // autosave notice is up, nor on its save slot lists).
 static volatile ULONGLONG s_menuAt = 0;
-void MpTitleMenuShown() { s_menuAt = GetTickCount64(); }
+void MpTitleMenuShown() { if (!InWorld()) s_menuAt = GetTickCount64(); }   // (the title screen's movie can keep running behind a world)
 bool TitleScreenShown() { ULONGLONG t = s_menuAt; return t && GetTickCount64() - t < 500; }
 // Each frame the title screen is shown (from menu.cpp: player 1's copy and any single game).
 const char* MpTitlePoll() {
     ULONGLONG now = GetTickCount64();
+    // the title screen's movie can keep running behind a world (after a leave, the game's own exit): what waits for
+    // the title screen waits until it is really there (2.13: a CONTINUE made in the world started a new story)
+    if (InWorld()) { s_lastPoll = 0; return ""; }
     if (LONG sc = s_splitCmd) {
         int in = LinkPlayers();
         if (in >= s_splitN || now - s_splitAt > 90000) { InterlockedExchange(&s_splitCmd, 0); Log("Split screen: %d of %d players connected: going on", in, s_splitN); TitleCommand((char)sc); }
@@ -110,7 +113,7 @@ const char* MpTitlePoll() {
         } else if (p == 'm') { InterlockedExchange(&s_pending, 0); extern void MmAtTitle(); MmAtTitle(); }
         else { InterlockedExchange(&s_pending, 0); TitleCommand((char)s_pendingCmd); }
     }
-    LONG c = s_titleCmd;
+    LONG c = s_titleCmd; now = GetTickCount64();     // (a request made just above is newer than the "now" this began with)
     if (c && now - s_titleCmdAt > 20000) { Log("Title screen: the request was not taken"); InterlockedExchange(&s_titleCmd, 0); return ""; }
     if (c && (now - s_titleSince < 1500 || now < s_titleNotBefore)) return "";
     { extern bool SavesSessionOn(); extern bool OnlineInFriendsGame();      // a session still ending: its character's save comes first
@@ -161,6 +164,7 @@ static int Rows(Row* r, int max) {
         if (s_saves > 0) { add("HOST AND CONTINUE GAME", "", false, true); add("HOST AND LOAD GAME", "", false, true); }
         add("HOST AND START A NEW GAME", "", false, true);
         add("BACK", "", false, true); break; }
+    case kFF: add("SKIP IT", "", false, true); add("PLAY IT", "", false, true); break;
     case kFind:
         add("YOUR CHARACTER", cfg.mpCharacter ? "MULTIPLAYER CHARACTER" : "STORY CHARACTER", true, true);
         add("FIND A MATCH", "", false, true);
@@ -242,6 +246,23 @@ static void LeaveThen(char what, int type) {
         else Log("Multiplayer screen: the game leaves its own way (exit to the title screen)");
         return 0; }, nullptr, 0, nullptr));
 }
+// Mission Fast-Forward (ff.cpp): a mission the player finished in a friend's game has just started in their own story.
+static char s_ffTitle[96];
+// A mission's name as the game shows it: its text key is TEXT_<area>_<id>_M_TITLE (missions) or _Q_TITLE (quests),
+// without TEXT_ in the DLC areas; failing that, the mission's own name made readable.
+bool MissionTitle(const char* mission, char* out, size_t size) {
+    extern const char* GameText(const char*); char base[64], key[96]; const char* t = nullptr; snprintf(base, sizeof base, "%s", mission);
+    char kind = 0; size_t l = strlen(base);
+    if (l > 8 && !strcmp(base + l - 8, "_MISSION")) { base[l - 8] = 0; kind = 'M'; } else if (l > 6 && !strcmp(base + l - 6, "_QUEST")) { base[l - 6] = 0; kind = 'Q'; }
+    if (kind) { snprintf(key, sizeof key, "TEXT_%s_%c_TITLE", base, kind); t = GameText(key); if (!t) { snprintf(key, sizeof key, "%s_%c_TITLE", base, kind); t = GameText(key); } }
+    if (t) { snprintf(out, size, "%s", t); return true; }
+    snprintf(out, size, "%s", base); for (char* c = out; *c; c++) if (*c == '_') *c = ' ';
+    return false;
+}
+void MpFastForward(const char* mission) {
+    MissionTitle(mission, s_ffTitle, sizeof s_ffTitle);
+    AcquireSRWLockExclusive(&s_lock); extern bool InputLastWasPad(); s_pad = InputLastWasPad(); Go(kFF); ReleaseSRWLockExclusive(&s_lock);
+}
 // Matchmade Chaos Squad (mm.cpp): back to the title screen first, then MmAtTitle; or host its lobby from there.
 void MpLeaveForMm() { LeaveThen('m', 2); }
 void MpHostForMm() { Pending('h', 'C', 2); }
@@ -258,6 +279,7 @@ static void Activate(int i) {
         else if (!strcmp(lab, "YOUR NAME")) { StartEntry(PlayerDisplayName(), kMain); Go(kName); }
         else Close();
         break;
+    case kFF: { extern void FastForwardChoose(bool); Close(); FastForwardChoose(i == 0); break; }
     case kFind:
         if (i == 0) { Change(1); break; }
         if (!strcmp(lab, "BACK")) { Go(InWorld() || LinkRole() ? kGame : kMain); break; }
@@ -375,6 +397,7 @@ static void Back() {
     case kName: if (cfg.nameChosen) Go(kMain); else Close(); break;
     case kCode: case kHost: case kJoin: Go(kMain); break;
     case kFind: Go(InWorld() || LinkRole() ? kGame : kMain); break;
+    case kFF: { extern void FastForwardChoose(bool); Close(); FastForwardChoose(false); break; }
     case kTeleport: Go(kGame); break;
     case kBusy: Go(kMain); break;
     default: Close(); break;
@@ -455,6 +478,7 @@ void MpView(MpViewData* v) {
                                               : o.phase >= 3 ? (gt == 2 ? "You are in a friend's Chaos Squad match." : "You are in a friend's game.") : "You are playing single player."); }
         if (o.phase == 1 || o.phase >= 3) { int p = LinkPlayers(); snprintf(v->status, sizeof v->status, "%d player%s in the game", p, p == 1 ? "" : "s"); }
         break;
+    case kFF: v->title = "MISSION FAST-FORWARD"; snprintf(v->sub, sizeof v->sub, "You finished \"%s\" in a friend's game. Skip it (the game completes it, rewards and all, and your story goes on), or play it yourself?", s_ffTitle); break;
     case kFind: v->title = "FIND A CHAOS SQUAD MATCH"; snprintf(v->sub, sizeof v->sub, "%s", cfg.mpCharacter ? "Your multiplayer character comes along and keeps all it earns. You join whoever is playing, or start a lobby others join."
                                                                                                            : "Your story character comes along and keeps all it earns (your story stays your own). You join whoever is playing, or start a lobby others join."); break;
     case kTeleport: v->title = "TELEPORT TO A FRIEND"; snprintf(v->sub, sizeof v->sub, "You appear next to them."); break;
@@ -480,5 +504,5 @@ void MpView(MpViewData* v) {
 }
 void MpRowRects(const float (*r)[4], int n) { AcquireSRWLockExclusive(&s_lock); s_rectN = n > 16 ? 16 : n; memcpy(s_rect, r, sizeof(float) * 4 * s_rectN); ReleaseSRWLockExclusive(&s_lock); }
 #ifdef SOR_DEV
-void DevMp(const char* what) { if (!strcmp(what, "show")) MpShow(true); else if (!strcmp(what, "close")) Close(); else if (!strcmp(what, "single")) LeaveThen('c', 0); else if (!strcmp(what, "chaos")) LeaveThen('h', 2); else if (!strcmp(what, "online")) LeaveThen('h', cfg.gameType == 2 ? 0 : cfg.gameType); else Log("dev: mp show|close|single|chaos|online"); }
+void DevMp(const char* what) { if (!strcmp(what, "show")) MpShow(true); else if (!strcmp(what, "close")) Close(); else if (!strcmp(what, "single")) LeaveThen('c', 0); else if (!strncmp(what, "key", 3)) MpKey((UINT)atoi(what + 3)); else if (!strcmp(what, "chaos")) LeaveThen('h', 2); else if (!strcmp(what, "online")) LeaveThen('h', cfg.gameType == 2 ? 0 : cfg.gameType); else Log("dev: mp show|close|single|chaos|online|key<vk>"); }
 #endif

@@ -18,6 +18,13 @@
 // three tries, or with Keyboard and Mouse Only, the host is asked to start it.
 // (Holding the riot itself back until then did not work: a riot started a minute or more into the world never put its
 // first mission up.)
+//
+// The group stays together: every matchmade game names its group (the id of the player who first hosted it), and the
+// players who join keep it. When the host leaves (or their game is lost), the others go back to the title screen, look
+// for a game of their group for a few seconds (the one whose id comes first hosts sooner; two who both host end up in
+// one lobby as above), and the new host's lobby starts after 15 seconds. The world was the old host's and is gone with
+// them, so the match starts again in the new host's world: true host migration, the same world going on without a
+// reload, is not possible here (the world lives on the host's PC). Each player keeps what they earned (saves.cpp).
 #include "common.h"
 
 int LinkRole(); int LinkPlayers(); bool InWorld(); void OverlayNotify(const char*);
@@ -26,11 +33,15 @@ void LinkSetLobby(int, int, int); int LinkLobby(int*, int*); void WorldListSetMm
 int GuestPhase(); bool CoopWarpMe(const float*); bool ObjectiveMarker(float*, ULONGLONG); bool ObjectiveMarkerAt(const float*, float, ULONGLONG); bool PadPressForGame(int, int);
 void MpLeaveForMm(); void MpHostForMm();
 
-enum { kOff, kSearch, kJoin, kLeaving, kHost, kGuest };
+enum { kOff, kSearch, kJoin, kLeaving, kHost, kGuest, kRegroup };
 static volatile LONG s_st = kOff;
 static ULONGLONG s_at = 0, s_lastLook = 0, s_alone = 0, s_count = 0, s_startAt = 0, s_stepAt = 0;
 static int s_started = 0, s_step = 0, s_joins = 0, s_presses = 0; static float s_markAt[3];
 static char s_tried[16][20]; static int s_triedN = 0;
+static char s_group[20]; static bool s_regroup = false; static ULONGLONG s_groupUntil = 0;
+static char s_hostNow[20], s_leftHost[20]; static ULONGLONG s_leftAt = 0;     // the host joined; the host who left (its old entry stays on the lists a while)
+// The group this game belongs to, for the lists ("" when it is not matchmade).
+const char* MmGroup() { return s_st == kHost ? s_group : ""; }
 static WorldListItem s_target;
 static const int kCountdown = 60, kAloneWait = 120, kMergeLook = 20;
 
@@ -42,11 +53,13 @@ int MmAnnounce(int* state) { if (state) *state = s_started; return s_st == kHost
 static bool Tried(const char* id) { for (int i = 0; i < s_triedN; i++) if (!strcmp(s_tried[i], id)) return true; return false; }
 static void Mark(const char* id) { if (s_triedN < 16) snprintf(s_tried[s_triedN++], 20, "%s", id); }
 // The best matchmade game to join (false: none). lobbyOnly: only a lobby with one player (to become one with it).
-static bool Best(WorldListItem& out, bool loneLobby) {
+static bool Best(WorldListItem& out, bool loneLobby, bool groupOnly = false) {
     static WorldListItem g[48]; int n = OnlineList(g, 48), best = -1;
     for (int i = 0; i < n; i++) {
         const WorldListItem& x = g[i]; int max = x.maxPlayers ? x.maxPlayers : 8;
         if (x.mm != 1 || strcmp(x.version, SOR_VERSION) || x.players >= max || !*x.hostId || !strcmp(x.hostId, cfg.playerId) || Tried(x.hostId)) continue;
+        if (groupOnly && (!*s_group || strcmp(x.group, s_group))) continue;
+        if (*s_leftHost && !strcmp(x.hostId, s_leftHost) && GetTickCount64() - s_leftAt < 120000) continue;     // (the online list can show it for a minute or more)
         if (loneLobby && (x.mmState != 0 || x.players != 1 || strcmp(x.hostId, cfg.playerId) > 0)) continue;   // the later id leaves for the earlier
         if (best < 0) { best = i; continue; }
         const WorldListItem& b = g[best];
@@ -56,7 +69,7 @@ static bool Best(WorldListItem& out, bool loneLobby) {
     out = g[best]; return true;
 }
 static void Join(const WorldListItem& g) {
-    Mark(g.hostId); s_joins++;
+    Mark(g.hostId); s_joins++; snprintf(s_group, sizeof s_group, "%s", *g.group ? g.group : g.hostId); snprintf(s_hostNow, sizeof s_hostNow, "%s", g.hostId);
     Log("Chaos Squad matchmaking: joining %s's %s (%d/%d players)", g.name, g.mmState ? "match" : "lobby", g.players, g.maxPlayers ? g.maxPlayers : 8);
     char note[120]; snprintf(note, sizeof note, "Joining %s's Chaos Squad match", g.name); OverlayNotify(note);
     if (OnlineJoinListed(g)) Set(kJoin);
@@ -66,10 +79,11 @@ static void Host() {
     Log("Chaos Squad matchmaking: no match to join: hosting one (others join it as they look)");
     OverlayNotify("No Chaos Squad match yet: starting a lobby for other players");
     s_started = 0; s_alone = 0; s_count = 0; s_step = 0; s_lastLook = GetTickCount64(); Set(kHost);
+    if (!s_regroup || !*s_group) snprintf(s_group, sizeof s_group, "%s", cfg.playerId);
     MpHostForMm();          // mp.cpp: host a Chaos Squad game from the title screen, then continue
 }
 static void Begin() {
-    s_triedN = 0; s_joins = 0; s_lastLook = 0; s_started = 0; Set(kSearch);
+    s_triedN = 0; s_joins = 0; s_lastLook = 0; s_started = 0; s_regroup = false; *s_group = 0; Set(kSearch);
     OnlineRefreshList();
     Log("Chaos Squad matchmaking: looking for a match (%s character)", cfg.mpCharacter ? "multiplayer" : "story");
     OverlayNotify("Finding a Chaos Squad match...");
@@ -82,8 +96,11 @@ void MmFind() {
 }
 void MmAtTitle() {
     if (s_st == kLeaving && *s_target.hostId) { Join(s_target); return; }    // becoming one lobby with another player's
+    if (s_st == kRegroup) return;                                             // MmTick looks for the group from the title screen
     Begin();
 }
+// The id's place among ids, for who of a group hosts first (0..5 seconds later than the first).
+static unsigned IdDelay() { unsigned h = 0; for (const char* c = cfg.playerId; *c; c++) h = h * 31 + (unsigned char)*c; return (h % 6) * 1000; }
 void MmCancel(const char* why) {
     if (s_st == kOff) return;
     Log("Chaos Squad matchmaking: off (%s)", why); Set(kOff); s_started = 0; WorldListSetMm(0, 0); LinkSetLobby(0, 0, 0);
@@ -105,7 +122,23 @@ void MmTick() {
         if ((LinkRole() == 0 && now - s_at > 15000) || now - s_at > 150000) { Log("Chaos Squad matchmaking: the join did not go through"); Set(kSearch); s_at -= 8000; }
         return;
     }
-    if (st == kGuest) { if (LinkRole() == 0) { OverlayNotify("The Chaos Squad match ended"); MmCancel("the host's game ended"); } return; }
+    if (st == kGuest) {
+        if (LinkRole() == 0) {        // the host left or their game was lost: the group finds each other again
+            Log("Chaos Squad matchmaking: the host's game is gone: the group looks for each other (group %s)", s_group);
+            OverlayNotify("The host left: finding your group a new host...");
+            snprintf(s_leftHost, sizeof s_leftHost, "%s", s_hostNow); s_leftAt = now;
+            s_regroup = true; s_triedN = 0; s_joins = 0; Set(kRegroup);
+        }
+        return;
+    }
+    if (st == kRegroup) {             // back at the title screen (link.cpp takes the game there), then the group's lobby or ours
+        extern bool TitleScreenShown(); extern bool SavesSessionOn();
+        if (InWorld() || !TitleScreenShown() || SavesSessionOn()) { if (now - s_at > 60000) MmCancel("the game did not get back to the title screen"); return; }
+        if (!s_groupUntil) { s_groupUntil = now + 6000 + IdDelay(); OnlineRefreshList(); s_lastLook = now; }
+        if (now - s_lastLook > 2000) { s_lastLook = now; WorldListItem g; if (Best(g, false, true)) { s_groupUntil = 0; Join(g); return; } }
+        if (now >= s_groupUntil) { s_groupUntil = 0; Log("Chaos Squad matchmaking: no game of the group yet: this player hosts it"); Host(); }
+        return;
+    }
     if (st != kHost) return;
     int role = LinkRole();
     if (role != 1) { if (now - s_at > 60000) MmCancel("hosting did not start"); return; }    // (hosting starts from the title screen)
@@ -115,10 +148,10 @@ void MmTick() {
     if (!s_started) {
         int left;
         if (n >= 8) left = 0;
-        else if (n >= 2) { s_alone = 0; if (!s_count) s_count = now; left = kCountdown - (int)((now - s_count) / 1000); }
+        else if (n >= 2) { s_alone = 0; if (!s_count) s_count = now; left = (s_regroup ? 15 : kCountdown) - (int)((now - s_count) / 1000); }
         else {
             s_count = 0; if (!s_alone) s_alone = now; left = kAloneWait - (int)((now - s_alone) / 1000);
-            if (now - s_lastLook > kMergeLook * 1000ull) {         // another lone player's lobby: one lobby for both
+            if (now - s_lastLook > (s_regroup ? 4000ull : kMergeLook * 1000ull)) {         // another lone player's lobby: one lobby for both
                 s_lastLook = now; OnlineRefreshList(); WorldListItem g;
                 if (now - s_alone > 3000 && Best(g, true)) {
                     Log("Chaos Squad matchmaking: %s is waiting alone too: joining their lobby", g.name);
@@ -157,6 +190,7 @@ void MmTick() {
 const char* MmStatus() {
     static char t[160]; LONG st = s_st; int secs = 0, players = 0, state = 0;
     if (st == kSearch) return "Chaos Squad: finding a match...";
+    if (st == kRegroup) return "Chaos Squad: the host left - finding your group a new host...";
     if (st == kJoin) { snprintf(t, sizeof t, "Chaos Squad: joining %s's match...", s_target.name); return t; }
     if (st == kLeaving) return "Chaos Squad: going to the match...";
     if (st == kHost || st == kGuest) state = LinkLobby(&secs, &players);

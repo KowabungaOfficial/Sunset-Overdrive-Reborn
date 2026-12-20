@@ -318,6 +318,8 @@ static void Run(char* line) {
         if (a1 && IEquals(a1, "find")) MmFind(); else if (a1 && IEquals(a1, "cancel")) MmCancel("asked by dev");
         else { WorldListItem g[32]; int n = OnlineList(g, 32); const char* st = MmStatus(); Log("dev: mm %s (%s); %d game(s) listed", MmOn() ? "on" : "off", st ? st : "-", n);
             for (int i = 0; i < n; i++) Log("dev:   %s %s %d/%d mm %d state %d id %s %s", g[i].name, g[i].version, g[i].players, g[i].maxPlayers, g[i].mm, g[i].mmState, g[i].hostId, g[i].lan ? "LAN" : "P2P"); } }
+    else if (IEquals(cmd, "linkdrop")) { extern void LinkDevDrop(); LinkDevDrop(); }
+    else if (IEquals(cmd, "ff")) { extern void FastForwardDev(const char*, const char*); FastForwardDev(a1, a2); }
     else if (IEquals(cmd, "chaos")) { extern void ChaosDev(const char*, const char*, const char*); ChaosDev(a1, a2, a3); Sleep(300); }
     else if (IEquals(cmd, "kick") && a1) {   // host: sends the other player with this name back to the title screen (as the story mission picker does)
         extern int LinkOthers(uint32_t*, char (*)[40], int); extern bool LinkKick(uint32_t, const char*); uint32_t v[8]; char n[8][40]; int k = LinkOthers(v, n, 8); bool done = false;

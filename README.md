@@ -406,8 +406,22 @@ MULTIPLAYER tab) chooses which one:
   `SunsetOverdriveReborn\Sessions`, and your saves stay as they were. When it ends (Back to Single Player, the host
   quits or sends you back, a match ends) the mod writes your character's save: everything your character has now,
   with the missions of the save you came with. You continue right where your story was, with the earnings. A mission
-  of your friend's that was done with you is noted in `SunsetOverdriveReborn\MissionRecords.txt` (for later), and
-  does not change your story. If the game closes during a session, the save is written the next time it starts.
+  of your friend's that was done with you does not change your story (see Mission Fast-Forward). If the game closes
+  during a session, the save is written the next time it starts.
+- **Mission Fast-Forward** (like Borderlands): a story mission or side quest finished in a friend's game is noted for
+  the character that was there (in `SunsetOverdriveReborn\MissionRecords`). When that mission starts in your own story
+  later, a screen asks: **Skip It** (the game completes it for you the way it completes any mission: your story goes
+  on, its unlocks and items are yours; its cash and Overcharge are not paid again, you got them in your friend's game)
+  or **Play It** (you play it as usual, rewards and all, and you are asked again next time it starts). Missions you
+  finish in your own story are crossed off. Your friend's story is never changed, and neither is yours until you
+  choose. Not for Chaos Squad missions, riots, collectables or repeatable missions.
+- **Reconnecting:** if the connection to the host is lost while you play in their game (not when the host quits or
+  sends you back, not when you leave), your character is saved and the game joins the same game again from the title
+  screen by itself: up to 4 tries, 15 seconds apart.
+- **When the host leaves:** the host's world is on the host's PC, so no one else can carry it on (there is no host
+  migration in this game). In a matchmade Chaos Squad match the others find each other again: back on the title
+  screen, one of them hosts a new lobby and the rest join it (15 second countdown), with everything their characters
+  earned. In story co-op and free roam everyone's character is saved and goes back to their own game.
 - **Saving:** the game saves as it always does (missions, checkpoints), and the mod saves too: every 5 minutes, when
   the connection to the host ends (the host quit, or switched to another kind of game), when the host sends you back
   to the title screen, and when you leave with Back to Single Player.
@@ -621,8 +635,13 @@ Changelog
 - New: **your story stays your own.** In a friend's game or a Chaos Squad match the game's saves go to
   `SunsetOverdriveReborn\Sessions`; when it ends, your character's save is written with everything it has and the
   missions of your own story (the save format and its checksum are the game's own). A friend's world, their missions,
-  or a match's missions never come into your story. Missions done in a friend's game are noted in
-  `SunsetOverdriveReborn\MissionRecords.txt`.
+  or a match's missions never come into your story.
+- New: **Mission Fast-Forward.** A story mission or side quest finished in a friend's game can be skipped when it
+  starts in your own story (the game completes it: unlocks and items, no second payment of its cash and Overcharge),
+  or played again. See Your character online.
+- New: **reconnecting.** A lost connection to the host's game is joined again by itself (up to 4 tries).
+- New: **the group stays together** in a matchmade Chaos Squad match when the host leaves: one of them hosts a new
+  lobby and the others join it.
 - New: **Find a Chaos Squad Match** (Multiplayer screen, pause menu): joins whoever else is playing one, or hosts a
   lobby the others join. 2 players or more: a 60 second countdown (8: at once); alone: the match starts after 2
   minutes and others can still join; players waiting alone end up in one lobby. When the countdown ends the host is
@@ -637,6 +656,15 @@ Changelog
   for good; it now reaches the title screen in a few seconds.
 - Changed: when the save the game remembers playing last is not in your save folder (it was removed, or it was your
   multiplayer character's), CONTINUE goes on from your newest save instead of starting a new story from Horror Night.
+- Fixed: after leaving an online game, CONTINUE could start a new story from Horror Night instead of loading your
+  save, and the new story's save then came first in your save folder (your other saves were still there). The game
+  checks that the save it continues exists before it reads it; that check now looks where the save is (your
+  multiplayer character's folder, or your newest save when the one it remembers was replaced by your character's
+  save).
+- Fixed: after hosting from the pause menu and leaving, joining a friend in the same run went into your story saves
+  directly (the game's saves did not go to a session).
+- Fixed: a request for the title screen (Back to Single Player, hosting from the title screen) could be dropped, or
+  carried out while the world was still being left.
 - Changed: split screen players keep what they earn in a Chaos Squad match (in their own saves, as in story co-op).
 - Changed: everyone needs 2.13 to play together (the host now tells the others who they are, for matchmaking).
 

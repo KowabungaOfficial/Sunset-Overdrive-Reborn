@@ -166,7 +166,8 @@ void NetGetStatus(NetStatus* s);
 struct OnlineInfo { bool ready, inWorld; int phase; int members; };   // phase: 0 offline, 1 hosting, 2 looking, 3 joining, 4 joined
 OnlineInfo OnlineGetInfo();
 struct WorldListItem { char ip[48]; char name[64]; int players; bool inWorld; char version[16]; int port; char code[16]; char peer[96]; bool lan; int maxPlayers;
-    int mm; int mmState; char hostId[20]; };   // mm: a matchmade Chaos Squad game (mm.cpp); mmState 0 its lobby, 1 its match is on; hostId the host's PlayerId
+    int mm; int mmState; char hostId[20]; char group[20]; };   // mm: a matchmade Chaos Squad game (mm.cpp); mmState 0 its lobby, 1 its match is on;
+                                                                   // hostId the host's PlayerId; group: the players who started it together (mm.cpp)
 const char* PlayerDisplayName();     // names.cpp: the name other players see
 int WorldListGet(WorldListItem* out, int max);      // games hosted on this network (worldlist.cpp)
 void WorldListStart();

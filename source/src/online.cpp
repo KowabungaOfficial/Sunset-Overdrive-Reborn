@@ -51,7 +51,8 @@ static void Info(void*) {
 // then wait until the world is unloaded (0x125f3e0 on 0x4203580) before creating the room.
 static const uint32_t kFlow = 0x42ac0f0, kFlowRequest = 0x18852b0, kLeaving = 0x42acb30, kTeardown = 0x552170;
 static const uint32_t kWorld = 0x4203580, kWorldIdle = 0x125f3e0, kEmptyStr = 0x2bbccb1;
-static int s_hostWait = 0;
+static int s_hostWait = 0;               // ticks waited for the offline session to close (hosting from a world)
+static volatile LONG s_hostPending = 0;  // hosting asked for, the offline session not closed yet (2.13: the count above stayed set after hosting began, so a later join in the same run was not seen as a guest's)
 static bool s_hosting = false;   // this PC started the session (never a guest)
 static bool s_stayInWorld = false;   // "hostworld": keep the loaded world (no trip back to the title screen)
 static void HostNow(void*);
@@ -60,7 +61,7 @@ static void HostWhenReady(void*) {
     bool idle = w && ((bool (*)(void*))At<void*>(kWorldIdle))(w);
     if (*At<int*>(kGameNetState) == 0 && (idle || s_stayInWorld)) { Log("net: offline session closed after %d ticks", s_hostWait); HostNow(nullptr); return; }
     if (++s_hostWait % 60 == 0) Log("net: waiting (state %d, world idle %d)", *At<int*>(kGameNetState), idle);
-    if (s_hostWait < 1800) RunOnGameThread(HostWhenReady, nullptr); else Log("net: gave up waiting");
+    if (s_hostWait < 1800) RunOnGameThread(HostWhenReady, nullptr); else { InterlockedExchange(&s_hostPending, 0); Log("net: gave up waiting"); }
 }
 static void Host(void*) {
     uint8_t* gs = *At<uint8_t**>(kGameNet); if (!gs) { Log("net: no GameNet"); return; }
@@ -70,7 +71,7 @@ static void Host(void*) {
     if (s_stayInWorld) {
         ((void (*)())At<void*>(kTeardown))();
         Log("net: offline session closed in place (state now %d)", *At<int*>(kGameNetState));
-        s_hostWait = 0; RunOnGameThread(HostWhenReady, nullptr); return;
+        s_hostWait = 0; InterlockedExchange(&s_hostPending, 1); RunOnGameThread(HostWhenReady, nullptr); return;
     }
     alignas(16) static uint8_t req[0x60]; memset(req, 0, sizeof req);
     *(const char**)(req + 0) = *(const char**)(req + 8) = At<const char*>(kEmptyStr);
@@ -79,10 +80,10 @@ static void Host(void*) {
     ((void (*)(void*, void*))At<void*>(kFlowRequest))(At<void*>(kFlow), req);
     ((void (*)())At<void*>(kTeardown))();
     Log("net: leaving the offline session (state now %d)", *At<int*>(kGameNetState));
-    s_hostWait = 0; RunOnGameThread(HostWhenReady, nullptr);
+    s_hostWait = 0; InterlockedExchange(&s_hostPending, 1); RunOnGameThread(HostWhenReady, nullptr);
 }
 static void HostNow(void*) {
-    uint8_t* gs = *At<uint8_t**>(kGameNet); s_hosting = true;
+    uint8_t* gs = *At<uint8_t**>(kGameNet); s_hosting = true; InterlockedExchange(&s_hostPending, 0);
     alignas(16) static uint8_t desc[0x100]; memset(desc, 0, sizeof desc);
     ((void (*)(void*))At<void*>(kDescInit))(desc);
     desc[0xb0] = 1;                                                     // a LAN room
@@ -137,7 +138,7 @@ OnlineInfo OnlineGetInfo() {
     uint8_t* sess = gs ? *(uint8_t**)(gs + 8) : nullptr;
     bool online = gs && sess && gs[0x3d];
     if (online && st == 9) { o.members = *(uint32_t*)(sess + 0x5a88); o.phase = ((bool (*)(void*))At<void*>(kIsHost))(gs) ? 1 : 4; }
-    else if (st >= 1 && st <= 8 || (css >= 2 && css <= 6) || s_hostWait) o.phase = 3;
+    else if (st >= 1 && st <= 8 || (css >= 2 && css <= 6) || s_hostPending) o.phase = 3;
     else if (css == 1 || s_searchTry || s_joinBusy) o.phase = 2;
     return o;
 }
@@ -155,7 +156,7 @@ static void InfoJson(std::string& j, int players) {
     char t[400]; snprintf(t, sizeof t, ",\"players\":%d,\"max\":%d,\"world\":%s,\"v\":\"%s\"", players, LinkMaxPlayers(), InWorld() ? "true" : "false", SOR_VERSION); j += t;
     if (up) { snprintf(t, sizeof t, ",\"addr\":\"%s:%d\"", pub, LinkPort()); j += t; }
     extern int MmAnnounce(int*); int st = 0; int mm = MmAnnounce(&st);      // a matchmade Chaos Squad game (mm.cpp)
-    snprintf(t, sizeof t, ",\"mm\":%d,\"st\":%d,\"id\":\"%s\"", mm, st, cfg.playerId); j += t;
+    extern const char* MmGroup(); snprintf(t, sizeof t, ",\"mm\":%d,\"st\":%d,\"id\":\"%s\",\"grp\":\"%s\"", mm, st, cfg.playerId, MmGroup()); j += t;
     j += "}";
 }
 bool g_splitHosting = false;     // split.cpp hosts for split screen (player 1 keeps their own saves)
@@ -187,7 +188,7 @@ void OnlineTick() {
     int st = *At<int*>(kGameNetState); uint8_t* cs = ((uint8_t* (*)())At<void*>(kCsMgr))(); int css = cs ? cs[0x10a0] : 0;
     uint8_t* sess = *(uint8_t**)(gs + 8); bool online = sess && gs[0x3d];
     bool host = online && st == 9 && ((bool (*)(void*))At<void*>(kIsHost))(gs);
-    if (s_hosting && !online && !s_hostWait && st != 1) {   // the session it hosted is gone: so is the link
+    if (s_hosting && !online && !s_hostPending && st != 1) {   // the session it hosted is gone: so is the link
         s_hosting = false; if (LinkRole() == 1) { LinkStop(); P2pUnhost(); *s_code = 0; *s_how = 0; Status("Stopped hosting"); } }
     extern void CoopTick(bool guest); CoopTick(online && st == 9 && !host && !s_hosting);
     extern void GuestTick(bool); GuestTick(online && st == 9 && !host && !s_hosting);
@@ -204,8 +205,8 @@ void OnlineTick() {
         if ((players != s_lastPlayers || InWorld() != s_lastWorld || mmk != s_lastMm) && now - s_lastInfo > 4000) { s_lastPlayers = players; s_lastWorld = InWorld(); s_lastMm = mmk; s_lastInfo = now; std::string info; InfoJson(info, players); P2pInfo(info.c_str()); }
     }
     bool joining = (css >= 4 && css <= 7) || (online && st >= 1 && st <= 9);
-    InterlockedExchange(&s_inFriends, !(host || s_hosting || s_hostWait) && joining ? 1 : 0);
-    if (host || s_hosting || s_hostWait) { if (SavesGuest()) SavesSetGuest(false); return; }
+    InterlockedExchange(&s_inFriends, !(host || s_hosting || s_hostPending) && joining ? 1 : 0);
+    if (host || s_hosting || s_hostPending) { if (SavesGuest()) SavesSetGuest(false); return; }
     if (joining) SavesSetGuest(true);
     else if (SavesGuest() && !online && !InWorld()) SavesSetGuest(false);
 }

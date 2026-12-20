@@ -183,6 +183,7 @@ static void Hook_StartMission(void* ms, void* def, bool flag) {
         if (!StoryMayStart(name, ms, flag)) { Log("Missions: %s held back: the host picks who comes along (called from +0x%llx)", name ? name : "?", (unsigned long long)from); return; }
     }
     o_StartMission(ms, def, flag);
+    if (gameMode != 1 && !byNetwork) { extern void FastForwardStarted(void*, const char*); FastForwardStarted(ms, name); }     // ff.cpp
 }
 static bool Matches(uint32_t rva, const char* hex) {
     uint8_t* p = (uint8_t*)g_exe + rva; MEMORY_BASIC_INFORMATION mi;
