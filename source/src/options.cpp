@@ -1,7 +1,8 @@
 // Game options the mod takes over from the game's own menu:
 //  - Anti-Aliasing. The engine reads its mode from a global (0 off, 1 SMAA, 2 SMAA T2x: SMAA with a two-frame temporal
-//    resolve, the game's TAA). The mod's own row offers Off / FXAA / SMAA / TAA, TAA by default; FXAA and SMAA are the
-//    mod's own passes (d3d.cpp) with the engine's anti-aliasing off. The profile apply (0x286db0, which copies the user preferences
+//    resolve). The mod's own row offers Off / FXAA / SMAA / SMAA T2x / TAA, TAA by default; FXAA and SMAA are the mod's
+//    own passes (d3d.cpp) with the engine's anti-aliasing off; SMAA T2x is the engine's; TAA is the mod's own on the
+//    engine's SMAA T2x passes (d3d.cpp). The profile apply (0x286db0, which copies the user preferences
 //    into the engine's globals) is followed by the mod's choice, so the game's saved choice no longer matters.
 //    (The game's TAA was thought refused on PC: it is not. Choosing it in the game's menu needs "keep changes" answered
 //    within the countdown, or the menu puts the old choice back.)
@@ -45,7 +46,7 @@ static void Hook_ApplyVideo(void* mgr, bool save) {
     static int n = 0; int was = *(int*)(Base() + kAaMode); float fi = *(float*)(Base() + kFrameInterval);
     ApplyGameVideoOptions();
     if (n++ < 6) Log("Video options applied: anti-aliasing %s (the game's choice was %d), frame interval %.0f -> none",
-                     cfg.antiAliasing == 0 ? "off" : cfg.antiAliasing == 1 ? "FXAA" : cfg.antiAliasing == 2 ? "SMAA" : "TAA", was, fi);
+                     cfg.antiAliasing == 0 ? "off" : cfg.antiAliasing == 1 ? "FXAA" : cfg.antiAliasing == 2 ? "SMAA" : cfg.antiAliasing == 3 ? "SMAA T2x" : "TAA", was, fi);
 }
 typedef uint32_t* (*AddShake_t)(void* cs, uint32_t* out, int a3, void* a4, float a5, float a6, float a7, void* a8);
 static AddShake_t o_AddShake;

@@ -56,6 +56,7 @@ ROWS_VIDEO = [      # Advanced Video page
     ('showfps',    'Frame Rate Counter',       ['Off', 'On', 'With Frame Time']),
     ('vulkan',     'Graphics API (Restart)',   ['DirectX 11', 'Vulkan']),
     ('nomblur',    'Motion Blur Off Everywhere (Restart)', ['Off', 'On']),
+    ('radialblur', 'Radial Blur',              ['Off', 'On']),
 ]
 ROWS_GAMEPLAY = [
     ('prompts',    'Button Prompts',           ['Automatic', 'Xbox', 'PlayStation', 'Nintendo']),
@@ -92,8 +93,8 @@ ROWS_CONTROLLER = [  # Controller page, after the game's rows
 # (Gameplay) the player's name: the name, the default name, and CHANGE NAME (opens the name editor).
 ROWS_DISPLAY = [
     ('resolution', 'Resolution',               None, {'replace': ('VIDEO_DISPLAY_RESOLUTION_INDEX', 'SETTINGS_DISPLAY_RESOLUTION')}),
-    ('aa',         'Anti-Aliasing',            ['Off', 'FXAA', 'SMAA', 'TAA'], {'replace': ('VIDEO_ANTI_ALIASING_INDEX', 'SETTINGS_ANTI_ALIASING')}),
-    ('taasharp',   'TAA Sharpness',            ['Off'] + [str(v) for v in range(10, 101, 10)], {'after': ('VIDEO_ANTI_ALIASING_INDEX', 'VIDEO_VSYNC_INDEX'), 'slider': True}),
+    ('aa',         'Anti-Aliasing',            ['Off', 'FXAA', 'SMAA', 'SMAA T2x', 'TAA'], {'replace': ('VIDEO_ANTI_ALIASING_INDEX', 'SETTINGS_ANTI_ALIASING')}),
+    ('taasharp',   'AA Sharpness',            ['Off'] + [str(v) for v in range(10, 101, 10)], {'after': ('VIDEO_ANTI_ALIASING_INDEX', 'VIDEO_VSYNC_INDEX'), 'slider': True}),
     ('monitor',    'Monitor',                  None),
     ('renderscale', 'Render Scale',            ['50%', '67%', '75%', '85%', '100%', '125%', '150%', '200%']),
     ('windowmode', 'Window Mode',              ['Use Display Mode', 'Borderless Fullscreen', 'Window'], {'after': ('VIDEO_DISPLAY_MODE_INDEX', 'VIDEO_ANTI_ALIASING_INDEX')}),
@@ -356,7 +357,6 @@ class Patch:
         assert n <= 1, 'pause category list itemsToShow found %d times' % n
         # every choice's text passes through the mod once when a row is set up (OptionsArrowSelectionWidget.SetPropertyData):
         #   valuesArray[i] = ExternalInterface.call('localize', 'SOR_LABEL|' + valuesData[i].label)
-        # (the game's "SMAA 2x", its temporal anti-aliasing, is shown as "TAA (SMAA 2x)")
         n = 0
         for ci, ins in enumerate(s.P.inst):
             if a.mn(ins['name']) != 'OptionsArrowSelectionWidget': continue

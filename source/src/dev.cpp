@@ -295,6 +295,10 @@ static void Run(char* line) {
         Sleep(300); Log("dev: split screen copies running: %d", SplitRunning()); }
     else if (IEquals(cmd, "gamesmaa") && a1) { extern volatile LONG g_devGameSmaa; extern void ApplyGameVideoOptions(); InterlockedExchange(&g_devGameSmaa, atoi(a1)); ApplyGameVideoOptions(); Log("dev: SMAA is the %s", atoi(a1) ? "game's own" : "mod's own"); }
     else if (IEquals(cmd, "smaastats")) { extern volatile LONG g_devSmaaStats; InterlockedExchange(&g_devSmaaStats, 1); Log("dev: SMAA stats armed"); }
+    else if (IEquals(cmd, "drawtrace")) { extern volatile LONG g_devTraceArm; InterlockedExchange(&g_devTraceArm, a1 ? atoi(a1) : 3000); Log("dev: draw trace armed"); }
+    else if (IEquals(cmd, "radialshot")) { extern volatile LONG g_devRadialShots; InterlockedExchange(&g_devRadialShots, a1 ? atoi(a1) : 1); Log("dev: radial blur shots armed"); }
+    else if (IEquals(cmd, "pshist")) { extern void DevPsHist(const char*); DevPsHist(a1); Sleep(200); }
+    else if (IEquals(cmd, "skipps")) { extern void DevSkipPS(const char*); DevSkipPS(a1); }
     else if (IEquals(cmd, "smaatrace")) { extern volatile LONG g_devSmaaTrace; InterlockedExchange(&g_devSmaaTrace, 1); Log("dev: SMAA trace armed (Anti-aliasing must be SMAA)"); }
     else if (IEquals(cmd, "viewdump")) { extern void DevViewDump(const char*); DevViewDump(a1); }
     else if (IEquals(cmd, "taadef")) { extern void DevTaaDefs(const char*); DevTaaDefs(a1 ? a1 : ""); Sleep(200); }
