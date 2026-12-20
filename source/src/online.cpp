@@ -193,6 +193,7 @@ void OnlineTick() {
     extern void CoopTick(bool guest); CoopTick(online && st == 9 && !host && !s_hosting);
     extern void GuestTick(bool); GuestTick(online && st == 9 && !host && !s_hosting);
     extern void MmTick(); MmTick();
+    { static ULONGLONG next = 0; ULONGLONG now = GetTickCount64(); if (now >= next) { next = now + 1000; extern bool PadKeepPlayerController(); PadKeepPlayerController(); } }
     bool linkHost = LinkRole() == 1; int players = linkHost ? LinkPlayers() : 0;
     extern void LinkSetInWorld(bool); if (linkHost) LinkSetInWorld(InWorld());
     {   static ULONGLONG nextPos = 0; ULONGLONG now = GetTickCount64();       // where this PC's hero is, for the names over heroes
@@ -302,7 +303,7 @@ bool OnlineJoinListed(const WorldListItem& g) {
     return StartJoin(r);
 }
 int OnlineList(WorldListItem* out, int max) {
-    int n = WorldListGet(out, max);
+    int n = cfg.netMode == 1 ? 0 : WorldListGet(out, max);     // P2P only: a game on this network is joined through P2P too (its world list entry)
     if (*s_code) { int k = 0; for (int i = 0; i < n; i++) if (_stricmp(out[i].code, s_code)) out[k++] = out[i]; n = k; }   // not this copy's own game
     if (cfg.netMode <= 1 && n < max) { char peers[32][96]; int k = P2pList(out + n, max - n > 32 ? 32 : max - n, peers);
         for (int i = 0; i < k; i++) { snprintf(out[n + i].peer, sizeof out[n + i].peer, "%s", peers[i]); out[n + i].lan = false; out[n + i].code[0] = 0; out[n + i].port = 0; } n += k; }
@@ -395,7 +396,24 @@ void NetDev(const char* what) {
     void (*fn)(void*) = s_stayInWorld ? Host : !strcmp(what, "search") ? Search : Info;
     if (!RunOnGameThread(fn, nullptr)) Log("net: the game thread is not running yet");
 }
+// The game's network events (0x5527d0, the event's number in ecx): 3, the connection to the session's host lost, sets
+// the game's online state (0xa at 0x3c46360) and puts up "Connection to the server has been lost" (ERROR_SERVERDC)
+// with a Cancel button. When the mod's own link was in use the mod takes the player on (reconnecting, the group's new
+// lobby, or the player's own game: guest.cpp, mm.cpp), and that message stayed up over all of it, the next match
+// included. So then only the state is set.
+static const uint32_t kNetEvent = 0x5527d0, kNetEventState = 0x3c46360;
+typedef void (*NetEvent_t)(int code); static NetEvent_t o_NetEvent;
+static void Hook_NetEvent(int code) {
+    extern bool LinkLostRecently(); extern bool LinkHostLeft();
+    if (code == 3 && (LinkRole() != 0 || LinkLostRecently() || LinkHostLeft())) {
+        *At<int*>(kNetEventState) = 0xa;
+        Log("Multiplayer: the game's \"connection to the server has been lost\" message is not shown (the mod takes care of it)");
+        return;
+    }
+    o_NetEvent(code);
+}
 void InstallOnline() {
+    if (GameBuildKnown() && Matches(kNetEvent, "4881ecc800000083f9020f84") && MH_CreateHook(At<void*>(kNetEvent), (void*)Hook_NetEvent, (void**)&o_NetEvent) == MH_OK) MH_EnableHook(At<void*>(kNetEvent));
     s_ok = GameBuildKnown() && Matches(kDescInit, "40534883ec2033d241b882000000488b") && Matches(kCreateSession, "48895c2418554883ec7080793c008bea") &&
            Matches(kCsMgr, "40534883ec3048c7442420feffffff8b") && Matches(kCsSearch, "48897c24204154415641574881ec9001") &&
            Matches(kFlowRequest, "48895c2408574883ec20488bdac74248") && Matches(kTeardown, "4883ec28488d0de5");

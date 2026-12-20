@@ -381,11 +381,12 @@ In a Chaos Squad match:
     the time left. With 2 players or more a 60 second countdown starts (with 8 the match starts at once). Alone, the
     match starts after 2 minutes, and others can still join it then. Two players waiting alone in two lobbies end up
     in one.
-  - **When the countdown ends** the host is taken to the first mission's marker and the mod presses Y there, which
-    starts the mission for everyone (the mission's own countdown, then its cutscene). This works with the host's game
-    in the background too. If it does not start (the hero can land beside the mission's star, or be knocked down), the
-    mod tries again, up to 3 times; after that, or with Keyboard and Mouse Only, the host is asked to stand on the star
-    and press Y. Until then the first mission waits at its marker, and the host may start it early the same way.
+  - **When the countdown ends** every player in the lobby is taken to the first mission's marker and the mod presses Y
+    there, which starts the mission for everyone (the mission's own countdown, then its cutscene). This works with the
+    game in the background too. If it does not start (the hero can land beside the mission's star, or be knocked
+    down), the mod tries again, up to 3 times; after that, or with Keyboard and Mouse Only, the host is asked to stand
+    on the star and press Y. Until then the first mission waits at its marker, and anyone may start it early the same
+    way.
   - **No idle kick:** the game's own idle check (5 minutes without moving a stick: "No player activity detected", then
     out of the game) is off, so waiting in a lobby, or with the game in the background, does not throw you out. To
     have it back, put `-enable_afk_disconnect` (or `-afk_disconnect_time <seconds>`) in `LaunchOptions=` under
@@ -501,11 +502,14 @@ What to expect:
 - It is early: the game's network code was written for 2014's Chaos Squad, not for the story, and things can go out
   of sync or crash, mostly for the players who join. The mod already fixes the crashes found so far.
 - Your own story is safe while you are a guest or in a Chaos Squad match (see Save safety under Features).
-- Chaos Squad has no matchmaking or Chaos Squad lobby (on Xbox One the servers did that): the host's world is the
-  match, and friends join it like any other game. The notes below have the details.
+- Chaos Squad's matchmaking and lobby are the mod's own (on Xbox One the servers did that): **Find a Chaos Squad
+  Match**, or host one and have friends join it like any other game. The host's world is the match. The notes below
+  have the details.
 - Tested with copies of the game on one PC (split screen copies, and test connections for players 5 to 8): joining from
   the network list, story co-op, Chaos Squad missions with 4 players, a free roam game with 7, and
-  the story mission picker. It has not yet been tried between two PCs over the internet.
+  the story mission picker. Matchmaking was tested with three copies set to P2P only, so they found and joined each
+  other through the internet's relays and P2P tunnels, also when the host left and the other two carried on in a new
+  lobby. It has not yet been tried between two PCs over the internet.
 
 How it works, with the code addresses, is in [`source/CHAOS-SQUAD-NOTES.md`](source/CHAOS-SQUAD-NOTES.md). In short:
 the PC build never calls the session's Host function, it encrypts every message with an Xbox Live key it does not
@@ -568,7 +572,7 @@ Not there yet
   buildings keep switching at the game's own distance. The code stays in the developer build, off.
 - **A few button pictures** in some pause and crafting menus (the big A/B/X/Y on splatters) are still Xbox; the
   pictures from the game's main button set (the one the Options menu and most prompts use) follow the setting.
-- **Chaos Squad:** no matchmaking and no Chaos Squad lobby (the host's world is the match). A whole match played to
+- **Chaos Squad:** the matchmaking and the lobby are the mod's own (the host's world is the match). A whole match played to
   its end (past the last mission of the last area) has not been tested, nor its end screens, nor a match with a save
   at the very start of the story (Horror Night). Between missions, friends get a short loading screen as they are
   brought to the host. On the Chaos Squad screens (the score after a mission) your own name is always right, and with
@@ -584,6 +588,8 @@ Not there yet
 - **Names over heroes in split screen:** when several split screen heroes stand within a metre or two of each other
   (as they do just after joining), a name can show over the wrong one, and a name stays on a marker the HUD already
   named.
+- **A controller plugged in after the game started** (see 2.13): the fix was tested with the mod's own virtual
+  controller, which the game handles like a real one; report a controller that still does nothing in the world.
 - **Gyro aiming** was tested with SDL's virtual DualSense (turning and tilting moved the camera the right way), not
   with a real controller in hand: report a controller whose gyro turns the wrong way or drifts.
 - **Flicker on Windows 7 below 1080p** is not reproduced on Windows 11 (see the table above).
@@ -652,9 +658,9 @@ Changelog
   lobby and the others join it.
 - New: **Find a Chaos Squad Match** (Multiplayer screen, pause menu): joins whoever else is playing one, or hosts a
   lobby the others join. 2 players or more: a 60 second countdown (8: at once); alone: the match starts after 2
-  minutes and others can still join; players waiting alone end up in one lobby. When the countdown ends the host is
-  taken to the first mission and the mod presses Y there to start it for everyone (if that does not take, the host is
-  asked to), also when the host's game is in the background. The lobby shows at the bottom of the screen.
+  minutes and others can still join; players waiting alone end up in one lobby. When the countdown ends every player
+  is taken to the first mission and the mod presses Y there to start it for everyone (if that does not take, the host
+  is asked to), also when the game is in the background. The lobby shows at the bottom of the screen.
 - Changed: the game's idle check is off (5 minutes without moving a stick: "No player activity detected", then out of
   the game). Players waiting in a Chaos Squad lobby were warned, and the warning stayed on screen after leaving the
   match until Cancel. `-enable_afk_disconnect` in `LaunchOptions=` (`[Advanced]` in `SunsetOverdriveReborn.ini`) brings
@@ -687,6 +693,20 @@ Changelog
   or when the connection ended (only the game's own saves counted then).
 - Fixed (during 2.13 testing): matchmaking could try to join a Chaos Squad game that had already ended (the online
   list keeps a game for a few minutes after its host is gone); it now only joins games heard of in the last search.
+- Fixed (during 2.13 testing): a game started with no controller plugged in gave its player no controller at all: one
+  plugged in later (or the mod's own, which presses Y at a Chaos Squad match's first mission) did nothing in the world,
+  not even Start, while the keyboard worked. The game takes a device's buttons only for the player it is bound to.
+  Now a connected controller that no player has is given to yours, in the world, within a second. A match where no
+  one's game had its controller did not start its first mission.
+- Fixed (during 2.13 testing): when the host of a matchmade Chaos Squad match left, the game's "Connection to the
+  server has been lost" message came up for the others and stayed on the new host's screen, in the way of the next
+  match's first mission. The mod already takes care of a lost host (reconnecting, your own game, or the group's new
+  lobby), so the message is not shown then.
+- Fixed (during 2.13 testing): matchmaking over the internet. With **How Players Connect** set to P2P only it picked
+  games seen on your local network, which that setting cannot join. A game it once failed to join was passed over for
+  the rest of the search, so two players waiting alone could miss each other for good; now for 90 seconds. Games on
+  the P2P list count when the last search found them (not by the local network's 12 seconds), and a group looking
+  for its new host searches the online list every 4 seconds.
 - Changed: split screen players keep what they earn in a Chaos Squad match (in their own saves, as in story co-op).
 - Changed: everyone needs 2.13 to play together (the host now tells the others who they are, for matchmaking).
 

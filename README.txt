@@ -145,8 +145,8 @@ Chaos Squad (new in 1.9)
   lobby first, the fullest first; a match already on takes players too), or you host a lobby the
   others join. 2 players or more: a 60 second countdown (8: at once). Alone: the match starts after
   2 minutes and others can still join. Players waiting alone end up in one lobby. When the
-  countdown ends the host is taken to the first mission and the mod presses Y there to start it
-  for everyone, also with the host's game in the background (if that does not take after 3 tries,
+  countdown ends every player is taken to the first mission and the mod presses Y there to start
+  it for everyone, also with the game in the background (if that does not take after 3 tries,
   the host is asked to stand on its star and press Y). The lobby shows at the bottom of the
   screen. A matchmade game is on the world list for everyone.
   The game's idle check (5 minutes without moving a stick: "No player activity detected", then out
@@ -199,7 +199,7 @@ New in 2.13
   - Your story stays your own: a friend's world or a Chaos Squad match never comes into your story
     save; your character's save is written back when the session ends.
   - Find a Chaos Squad Match: join whoever else is playing, or host a lobby the others join, with a
-    countdown; then the host is taken to the first mission to start it (game in front or not).
+    countdown; then everyone is taken to the first mission to start it (game in front or not).
   - The game's idle check is off: players waiting in a Chaos Squad lobby were warned "No player
     activity detected", and the warning stayed after leaving the match.
   - Chaos Squad matches always start with a mission up (missions left started in a save from an
@@ -219,6 +219,15 @@ New in 2.13
     loading your save.
   - Fixed: after hosting from the pause menu and leaving, joining a friend in the same run saved
     straight into your story.
+  - Fixed: a game started with no controller plugged in gave its player none: one plugged in later
+    (or the mod's own, which presses Y at a match's first mission) did nothing in the world, not even
+    Start. A connected controller no player has is now given to yours within a second.
+  - Fixed: when a matchmade match's host left, the game's "Connection to the server has been lost"
+    message stayed on the new host's screen, in the way of the next match. The mod handles a lost
+    host itself, so the message is not shown then.
+  - Fixed: matchmaking over the internet: P2P only picked games on your local network it cannot join;
+    a game it failed to join was passed over for the rest of the search (now 90 seconds); the P2P
+    list counts what the last search found.
   - Split screen players keep what they earn in Chaos Squad matches.
   - Everyone needs 2.13 to play together.
 

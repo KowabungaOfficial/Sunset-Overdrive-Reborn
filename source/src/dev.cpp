@@ -284,6 +284,7 @@ static void Run(char* line) {
     else if (IEquals(cmd, "splitpad") && a1) { extern void SplitJoinPad(const char*, const char*, int, WORD); SplitJoinPad(a1, a2 ? a2 : "Test controller", 2, (WORD)(a3 ? strtol(a3, nullptr, 16) : 0x1000)); Sleep(200); }
     else if (IEquals(cmd, "fg")) { HWND w = GameWindow(), f = GetForegroundWindow(); Log("dev: the game's window is %sin front (focus %p, game %p)", f == w ? "" : "not ", (void*)f, (void*)w); }
     else if (IEquals(cmd, "activate")) { extern void GameTellActive(); GameTellActive(); Log("dev: told the game it is active"); }
+    else if (IEquals(cmd, "users")) { extern void DevUsers(); DevUsers(); }
     else if (IEquals(cmd, "padcalls")) { extern int PadCalls(int); int a[4], b[4]; for (int i = 0; i < 4; i++) a[i] = PadCalls(i); Sleep(1000); for (int i = 0; i < 4; i++) b[i] = PadCalls(i);
         Log("dev: the game read controllers %d %d %d %d times in a second", b[0] - a[0], b[1] - a[1], b[2] - a[2], b[3] - a[3]); }
     else if (IEquals(cmd, "fakejoin") && a1) { extern void LinkFakeJoin(int); LinkFakeJoin(atoi(a1)); }

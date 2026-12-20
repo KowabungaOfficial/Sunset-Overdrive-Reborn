@@ -26,6 +26,7 @@ static P2pGame s_invite;
 static volatile LONG s_tunnelPort = 0;                     // >0 the tunnel's local port, -1 failed
 static char s_tunnelWhy[200]; static bool s_tunnelDirect = false;
 static int s_seq = 0;
+static DWORD s_searchAt = 0;          // the last search: games it did not find (ended, or gone from the relays) are not listed
 
 static void Lock() { if (!s_csInit) { InitializeCriticalSection(&s_cs); s_csInit = true; } EnterCriticalSection(&s_cs); }
 static void Unlock() { LeaveCriticalSection(&s_cs); }
@@ -129,13 +130,14 @@ void P2pUnhost() { if (s_state == 2) Send("{\"cmd\":\"unhost\"}"); }
 // The world list: starts a search; P2pList gives what has been found so far.
 void P2pSearch() {
     if (!P2pStart()) return;
-    Lock(); snprintf(s_searchId, sizeof s_searchId, "s%d", ++s_seq); std::string id = s_searchId; Unlock();
+    Lock(); snprintf(s_searchId, sizeof s_searchId, "s%d", ++s_seq); std::string id = s_searchId; s_searchAt = GetTickCount(); Unlock();
     CloseHandle(CreateThread(nullptr, 0, [](void* p) -> DWORD { std::string* id = (std::string*)p;
         if (WaitRunning(15000)) { JOut j; j.Raw("{\"cmd\":\"search\",\"id\":"); j.Str(id->c_str()); j.Raw("}"); Send(j.Text()); } delete id; return 0; }, new std::string(id), 0, nullptr));
 }
 int P2pList(WorldListItem* out, int max, char (*peers)[96]) {
     Lock(); int k = 0; DWORD now = GetTickCount();
     for (auto& g : s_games) { if (now - g.seen > 200000 || k >= max) continue;
+        if (s_searchAt && now - s_searchAt > 8000 && (int)(g.seen - s_searchAt) < 0) continue;     // not found by the last search (its answers come within a few seconds)
         memset(&out[k], 0, sizeof out[k]); snprintf(out[k].ip, sizeof out[k].ip, "%s", g.direct); snprintf(out[k].name, sizeof out[k].name, "%s", g.name);
         out[k].players = g.players; out[k].maxPlayers = g.maxPlayers; out[k].inWorld = g.inWorld; snprintf(out[k].version, sizeof out[k].version, "%s", g.version);
         out[k].mm = g.mm; out[k].mmState = g.mmState; snprintf(out[k].hostId, sizeof out[k].hostId, "%s", g.hostId); snprintf(out[k].group, sizeof out[k].group, "%s", g.group);
