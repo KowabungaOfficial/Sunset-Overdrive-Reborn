@@ -87,22 +87,65 @@ const char* LinkNameNear(const float* xyz, float maxDist);
 // The newest mission marker on the HUD (kind 3: a mission's start, "Start the ... mission"), for matchmade Chaos Squad
 // (mm.cpp: the host is taken onto it when the match starts).
 static SRWLOCK s_objLock = SRWLOCK_INIT; static float s_objAt[3]; static ULONGLONG s_objWhen = 0;
-struct ObjSeen { float at[3]; ULONGLONG when; }; static ObjSeen s_objSeen[8]; static int s_objNext = 0;
 bool ObjectiveMarker(float* at, ULONGLONG fresh) {
     AcquireSRWLockShared(&s_objLock); bool ok = s_objWhen && GetTickCount64() - s_objWhen < fresh; if (ok) memcpy(at, s_objAt, sizeof s_objAt); ReleaseSRWLockShared(&s_objLock);
     return ok;
 }
-// A mission marker is still on the HUD at this place (within r metres, seen in the last fresh ms).
-bool ObjectiveMarkerAt(const float* at, float r, ULONGLONG fresh) {
-    bool hit = false; ULONGLONG now = GetTickCount64(); AcquireSRWLockShared(&s_objLock);
-    for (const ObjSeen& o : s_objSeen) if (o.when && now - o.when < fresh) { float dx = o.at[0] - at[0], dy = o.at[1] - at[1], dz = o.at[2] - at[2]; if (dx * dx + dy * dy + dz * dz < r * r) hit = true; }
-    ReleaseSRWLockShared(&s_objLock); return hit;
+// The game puts a mission's marker up with 0x523270(poi, slot, text, ...): kind 3 in the marker's data (poi+0x50+slot*0x190).
+// The HUD is told where a marker is only when it changes on screen, so the mod keeps each marker put up here, with where
+// its owner is (0x17ecf30, asked right then, while the marker is surely there). Later only the marker's kind is read
+// (still 3: still up); the game frees the marker when its mission starts, so nothing of it is called after that.
+static const uint32_t kSetMissionMark = 0x523270, kPoiPlace = 0x17ecf30;
+typedef void (*SetMark_t)(void* poi, int slot, const char* text, int a4, uint8_t a5, int a6, int a7); static SetMark_t o_SetMark;
+struct PutUp { uint8_t* poi; int slot; ULONGLONG when; float at[3]; bool hasAt; }; static PutUp s_putUp[8]; static int s_putNext = 0;
+static void Hook_SetMark(void* poi, int slot, const char* text, int a4, uint8_t a5, int a6, int a7) {
+    o_SetMark(poi, slot, text, a4, a5, a6, a7);
+    if (!poi || slot < 0 || slot > 1) return;
+    float at[3] = {}; bool hasAt = false; uint8_t* owner = Readable(poi, 0x10) ? *(uint8_t**)((uint8_t*)poi + 8) : nullptr;
+    if (owner && Readable(owner, 0x10)) {
+        const float* p = ((const float* (*)(void*))((uint8_t*)g_exe + kPoiPlace))(poi);
+        if (p && Readable((void*)p, 12) && isfinite(p[0]) && isfinite(p[1]) && isfinite(p[2]) && (p[0] != 0 || p[1] != 0 || p[2] != 0)) { memcpy(at, p, sizeof at); hasAt = true; } }
+    AcquireSRWLockExclusive(&s_objLock);
+    int k = -1; for (int i = 0; i < 8; i++) if (s_putUp[i].poi == poi && s_putUp[i].slot == slot) k = i;
+    if (k < 0) k = s_putNext++ & 7;
+    s_putUp[k].poi = (uint8_t*)poi; s_putUp[k].slot = slot; s_putUp[k].when = GetTickCount64(); memcpy(s_putUp[k].at, at, sizeof at); s_putUp[k].hasAt = hasAt;
+    ReleaseSRWLockExclusive(&s_objLock);
+#ifdef SOR_DEV
+    Log("dev: a mission marker put up: poi %p slot %d at %.1f %.1f %.1f%s text \"%.40s\" (%d %u %d %d)", poi, slot, at[0], at[1], at[2], hasAt ? "" : " (not known)", text ? text : "", a4, a5, a6, a7);
+#endif
 }
+// The newest mission marker put up since `since` that is still up, and where it is.
+bool MissionMarkerPutUp(float* at, ULONGLONG since) {
+    if (!o_SetMark) return false;
+    PutUp best = {}; AcquireSRWLockShared(&s_objLock);
+    for (const PutUp& u : s_putUp) if (u.poi && u.hasAt && u.when >= since && u.when > best.when) best = u;
+    ReleaseSRWLockShared(&s_objLock);
+    if (!best.poi || !Readable(best.poi, 0x3a0)) return false;
+    uintptr_t vt = *(uintptr_t*)best.poi; uint32_t kind = *(uint32_t*)(best.poi + 0x50 + best.slot * 0x190);
+    if (vt < (uintptr_t)g_exe + 0x24b8000 || vt > (uintptr_t)g_exe + 0x24bb000 || kind != 3) return false;
+    memcpy(at, best.at, sizeof best.at); return true;
+}
+// When the game last put a mission's marker up somewhere other than `notAt` (0: never). The same marker is put up
+// again when the hero comes back after being knocked down; a mission that starts puts up markers of its own.
+ULONGLONG MissionMarkerPutUpElsewhere(const float* notAt) {
+    ULONGLONG t = 0; AcquireSRWLockShared(&s_objLock);
+    for (const PutUp& u : s_putUp) { if (!u.poi || u.when <= t) continue;
+        float dx = u.at[0] - notAt[0], dy = u.at[1] - notAt[1], dz = u.at[2] - notAt[2]; if (u.hasAt && dx * dx + dy * dy + dz * dz < 9.0f) continue;
+        t = u.when; }
+    ReleaseSRWLockShared(&s_objLock); return t;
+}
+#ifdef SOR_DEV
+void MarkDev() {
+    PutUp all[8]; AcquireSRWLockShared(&s_objLock); memcpy(all, s_putUp, sizeof all); ReleaseSRWLockShared(&s_objLock);
+    for (const PutUp& u : all) { if (!u.poi) continue;
+        bool rd = Readable(u.poi, 0x3a0); uint8_t* data = u.poi + 0x50 + u.slot * 0x190;
+        Log("dev: put-up marker %p slot %d %llu s ago at %.1f %.1f %.1f: vtable +0x%llx kind %u flags %08x", u.poi, u.slot, (GetTickCount64() - u.when) / 1000, u.at[0], u.at[1], u.at[2],
+            rd ? (unsigned long long)(*(uintptr_t*)u.poi - (uintptr_t)g_exe) : 0ull, rd ? *(uint32_t*)data : 0, rd ? *(uint32_t*)(data + 0x18) : 0); }
+}
+#endif
 static void Hook_PoiUpdate(void* poi, uint8_t* data, int index) {
     if (data && *(const uint32_t*)data == 3) {
         AcquireSRWLockExclusive(&s_objLock); memcpy(s_objAt, data + 0xc, sizeof s_objAt); s_objWhen = GetTickCount64();
-        int k = -1; for (int i = 0; i < 8; i++) if (!memcmp(s_objSeen[i].at, s_objAt, sizeof s_objAt)) k = i;
-        if (k < 0) k = s_objNext++ & 7; memcpy(s_objSeen[k].at, s_objAt, sizeof s_objAt); s_objSeen[k].when = s_objWhen;
         ReleaseSRWLockExclusive(&s_objLock); }
 #ifdef SOR_DEV
     { extern void CoopDumpMarker(const uint8_t*); extern bool InWorld(); if (data && InWorld()) CoopDumpMarker(data); }
@@ -168,6 +211,8 @@ void InstallNames() {
 static const uint32_t kStartMission = 0x1244e00, kCsStartLo = 0x5a5390, kCsStartHi = 0x5a54f4, kFromNetwork = 0x4d6a6;
 typedef void (*StartMission_t)(void* ms, void* def, bool flag); static StartMission_t o_StartMission;
 int LinkRole(); int LinkMaxPlayers(); int LinkPlayers();
+static volatile ULONGLONG s_chaosStartAt = 0;
+ULONGLONG ChaosMissionStartedAt() { return s_chaosStartAt; }     // the last mission this player's own game started in a Chaos Squad match
 static void Hook_StartMission(void* ms, void* def, bool flag) {
     uintptr_t from = (uintptr_t)__builtin_return_address(0) - (uintptr_t)g_exe;
     bool byNetwork = ms && ((uint8_t*)ms)[kFromNetwork];
@@ -183,6 +228,7 @@ static void Hook_StartMission(void* ms, void* def, bool flag) {
         if (!StoryMayStart(name, ms, flag)) { Log("Missions: %s held back: the host picks who comes along (called from +0x%llx)", name ? name : "?", (unsigned long long)from); return; }
     }
     o_StartMission(ms, def, flag);
+    if (gameMode == 1 && !byNetwork) s_chaosStartAt = GetTickCount64();
     if (gameMode != 1 && !byNetwork) { extern void FastForwardStarted(void*, const char*); FastForwardStarted(ms, name); }     // ff.cpp
 }
 static bool Matches(uint32_t rva, const char* hex) {
@@ -197,6 +243,10 @@ void InstallPoiNames() {
     if (MH_CreateHook(t, (void*)Hook_PoiUpdate, (void**)&o_PoiUpdate) == MH_OK && MH_CreateHook(h, (void*)Hook_HudCall, (void**)&o_HudCall) == MH_OK &&
         MH_EnableHook(t) == MH_OK && MH_EnableHook(h) == MH_OK)
         Log("Names: the names over other players' heroes follow their heroes");
+    uint8_t* m = (uint8_t*)g_exe + kSetMissionMark;
+    if (Matches(kSetMissionMark, "48895c240848896c24104889742418574883ec20") && Matches(kPoiPlace, "488b4908e9") &&
+        MH_CreateHook(m, (void*)Hook_SetMark, (void**)&o_SetMark) == MH_OK && MH_EnableHook(m) == MH_OK) {}
+    else { o_SetMark = nullptr; Log("Missions: the mission markers' code is not as expected (matchmade Chaos Squad asks the host to start the first mission)"); }
 }
 void InstallMissionGuard() {
     uint8_t* t = (uint8_t*)g_exe + kStartMission;

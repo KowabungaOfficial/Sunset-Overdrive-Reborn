@@ -328,9 +328,10 @@ bool SplitStart(int players, int layout, bool p1Keyboard) {
 // cutscene). When it is this PC's hero, player 1's copy covers the screen until the cutscene lets go of the hero.
 static const uint32_t kCineOn = 0x453430, kCineOff = 0x453690, kOwnedHere = 0x17f0d80;
 typedef void (*Cine_t)(void* actor, const uint32_t* flags); static Cine_t o_CineOn, o_CineOff;
-static volatile LONG s_cine = 0;
+static volatile LONG s_cine = 0; static volatile ULONGLONG s_cineAt = 0;
+ULONGLONG CutsceneStartedAt() { return s_cineAt; }       // mm.cpp: a mission's cutscene after the press = it started
 static bool Mine(void* actor) { return actor && ((bool (*)(void*))((uint8_t*)g_exe + kOwnedHere))(actor); }
-static void Hook_CineOn(void* actor, const uint32_t* flags) { if (flags && (*flags & 8) && Mine(actor)) { InterlockedExchange(&s_cine, 1); Log("Cutscene: started"); } o_CineOn(actor, flags); }
+static void Hook_CineOn(void* actor, const uint32_t* flags) { if (flags && (*flags & 8) && Mine(actor)) { InterlockedExchange(&s_cine, 1); s_cineAt = GetTickCount64(); Log("Cutscene: started"); } o_CineOn(actor, flags); }
 static void Hook_CineOff(void* actor, const uint32_t* flags) { if (flags && (*flags & 8) && Mine(actor)) { InterlockedExchange(&s_cine, 0); Log("Cutscene: ended"); } o_CineOff(actor, flags); }
 bool InCutscene() { return s_cine != 0; }
 void DevCutscene(bool on) { InterlockedExchange(&s_cine, on ? 1 : 0); Log("dev: cutscene %s (pretend)", on ? "on" : "off"); }

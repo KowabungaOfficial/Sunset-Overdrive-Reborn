@@ -94,7 +94,7 @@ int WorldListGet(WorldListItem* out, int max) {
     for (int i = 0; i < s_n && k < max; i++) if (now - s_list[i].seen < 6000) {
         strncpy(out[k].ip, s_list[i].ip, sizeof out[k].ip); strncpy(out[k].name, s_list[i].name, sizeof out[k].name);
         out[k].players = s_list[i].players; out[k].maxPlayers = s_list[i].maxPlayers; out[k].inWorld = s_list[i].inWorld; strncpy(out[k].version, s_list[i].version, sizeof out[k].version);
-        out[k].port = s_list[i].port; snprintf(out[k].code, sizeof out[k].code, "%s", s_list[i].code); out[k].peer[0] = 0; out[k].lan = true;
+        out[k].port = s_list[i].port; snprintf(out[k].code, sizeof out[k].code, "%s", s_list[i].code); out[k].peer[0] = 0; out[k].lan = true; out[k].age = now - s_list[i].seen;
         out[k].mm = s_list[i].mm; out[k].mmState = s_list[i].mmState; snprintf(out[k].hostId, sizeof out[k].hostId, "%s", s_list[i].hostId); snprintf(out[k].group, sizeof out[k].group, "%s", s_list[i].group); k++;
     }
     LeaveCriticalSection(&s_cs);

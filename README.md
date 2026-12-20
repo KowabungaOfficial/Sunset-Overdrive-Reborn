@@ -382,9 +382,14 @@ In a Chaos Squad match:
     match starts after 2 minutes, and others can still join it then. Two players waiting alone in two lobbies end up
     in one.
   - **When the countdown ends** the host is taken to the first mission's marker and the mod presses Y there, which
-    starts the mission for everyone (the mission's own countdown). If it does not start (the hero can land beside the
-    mission's star), or with Keyboard and Mouse Only, the host is asked to stand on the star and press Y. Until then
-    the first mission waits at its marker, and the host may start it early the same way.
+    starts the mission for everyone (the mission's own countdown, then its cutscene). This works with the host's game
+    in the background too. If it does not start (the hero can land beside the mission's star, or be knocked down), the
+    mod tries again, up to 3 times; after that, or with Keyboard and Mouse Only, the host is asked to stand on the star
+    and press Y. Until then the first mission waits at its marker, and the host may start it early the same way.
+  - **No idle kick:** the game's own idle check (5 minutes without moving a stick: "No player activity detected", then
+    out of the game) is off, so waiting in a lobby, or with the game in the background, does not throw you out. To
+    have it back, put `-enable_afk_disconnect` (or `-afk_disconnect_time <seconds>`) in `LaunchOptions=` under
+    `[Advanced]` in `SunsetOverdriveReborn.ini`.
   - A matchmade game is on the world list for everyone, whatever your World List setting.
 
 **Your character online:** your character comes with you into every online game, whoever hosts: story co-op, free roam
@@ -646,7 +651,11 @@ Changelog
   lobby the others join. 2 players or more: a 60 second countdown (8: at once); alone: the match starts after 2
   minutes and others can still join; players waiting alone end up in one lobby. When the countdown ends the host is
   taken to the first mission and the mod presses Y there to start it for everyone (if that does not take, the host is
-  asked to). The lobby shows at the bottom of the screen.
+  asked to), also when the host's game is in the background. The lobby shows at the bottom of the screen.
+- Changed: the game's idle check is off (5 minutes without moving a stick: "No player activity detected", then out of
+  the game). Players waiting in a Chaos Squad lobby were warned, and the warning stayed on screen after leaving the
+  match until Cancel. `-enable_afk_disconnect` in `LaunchOptions=` (`[Advanced]` in `SunsetOverdriveReborn.ini`) brings
+  it back.
 - New: your character is saved every 5 minutes online, when the connection to the host ends, when the host sends you
   back to the title screen, and when you leave with Back to Single Player.
 - Fixed: joining a friend in a story game could wait at the loading screen until the host's hero died and came back
@@ -665,6 +674,8 @@ Changelog
   directly (the game's saves did not go to a session).
 - Fixed: a request for the title screen (Back to Single Player, hosting from the title screen) could be dropped, or
   carried out while the world was still being left.
+- Fixed (during 2.13 testing): matchmaking could try to join a Chaos Squad game that had already ended (the online
+  list keeps a game for a few minutes after its host is gone); it now only joins games heard of in the last search.
 - Changed: split screen players keep what they earn in a Chaos Squad match (in their own saves, as in story co-op).
 - Changed: everyone needs 2.13 to play together (the host now tells the others who they are, for matchmaking).
 

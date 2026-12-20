@@ -144,8 +144,12 @@ Chaos Squad (new in 1.9)
   others join. 2 players or more: a 60 second countdown (8: at once). Alone: the match starts after
   2 minutes and others can still join. Players waiting alone end up in one lobby. When the
   countdown ends the host is taken to the first mission and the mod presses Y there to start it
-  for everyone (if that does not take, the host is asked to stand on its star and press Y). The
-  lobby shows at the bottom of the screen. A matchmade game is on the world list for everyone.
+  for everyone, also with the host's game in the background (if that does not take after 3 tries,
+  the host is asked to stand on its star and press Y). The lobby shows at the bottom of the
+  screen. A matchmade game is on the world list for everyone.
+  The game's idle check (5 minutes without moving a stick: "No player activity detected", then out
+  of the game) is off. To have it back, put -enable_afk_disconnect in LaunchOptions= under
+  [Advanced] in SunsetOverdriveReborn.ini.
   From single player: the pause menu's MULTIPLAYER tab > Play Chaos Squad hosts a match in your
   world by itself; Back to Single Player ends it.
   The score screen shows your own name, and with one friend theirs too (with 3 players or more
@@ -193,7 +197,9 @@ New in 2.13
   - Your story stays your own: a friend's world or a Chaos Squad match never comes into your story
     save; your character's save is written back when the session ends.
   - Find a Chaos Squad Match: join whoever else is playing, or host a lobby the others join, with a
-    countdown; then the host is taken to the first mission to start it.
+    countdown; then the host is taken to the first mission to start it (game in front or not).
+  - The game's idle check is off: players waiting in a Chaos Squad lobby were warned "No player
+    activity detected", and the warning stayed after leaving the match.
   - Mission Fast-Forward: skip a mission you already finished in a friend's game (no second payment of
     its cash and Overcharge), or play it again.
   - Reconnecting: a lost connection to the host is joined again by itself.

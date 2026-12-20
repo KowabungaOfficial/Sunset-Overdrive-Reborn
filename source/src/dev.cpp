@@ -315,9 +315,9 @@ static void Run(char* line) {
     else if (IEquals(cmd, "riot")) { extern void ChaosDev(const char*, const char*, const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1 ? a1 : "info", a2 ? a2 : ""); ChaosDev(w, nullptr, nullptr); Sleep(300); }
     else if (IEquals(cmd, "mm")) {     // matchmade Chaos Squad: find | cancel | info
         extern void MmFind(); extern void MmCancel(const char*); extern const char* MmStatus(); extern bool MmOn(); extern int OnlineList(WorldListItem*, int);
-        if (a1 && IEquals(a1, "find")) MmFind(); else if (a1 && IEquals(a1, "cancel")) MmCancel("asked by dev");
+        if (a1 && IEquals(a1, "find")) MmFind(); else if (a1 && IEquals(a1, "cancel")) MmCancel("asked by dev"); else if (a1 && IEquals(a1, "start")) { extern void MmDevStart(); MmDevStart(); } else if (a1 && IEquals(a1, "mark")) { extern void MarkDev(); MarkDev(); }
         else { WorldListItem g[32]; int n = OnlineList(g, 32); const char* st = MmStatus(); Log("dev: mm %s (%s); %d game(s) listed", MmOn() ? "on" : "off", st ? st : "-", n);
-            for (int i = 0; i < n; i++) Log("dev:   %s %s %d/%d mm %d state %d id %s %s", g[i].name, g[i].version, g[i].players, g[i].maxPlayers, g[i].mm, g[i].mmState, g[i].hostId, g[i].lan ? "LAN" : "P2P"); } }
+            for (int i = 0; i < n; i++) Log("dev:   %s %s %d/%d mm %d state %d id %s %s, heard of %u ms ago", g[i].name, g[i].version, g[i].players, g[i].maxPlayers, g[i].mm, g[i].mmState, g[i].hostId, g[i].lan ? "LAN" : "P2P", g[i].age); } }
     else if (IEquals(cmd, "linkdrop")) { extern void LinkDevDrop(); LinkDevDrop(); }
     else if (IEquals(cmd, "ff")) { extern void FastForwardDev(const char*, const char*); FastForwardDev(a1, a2); }
     else if (IEquals(cmd, "chaos")) { extern void ChaosDev(const char*, const char*, const char*); ChaosDev(a1, a2, a3); Sleep(300); }

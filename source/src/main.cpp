@@ -56,8 +56,18 @@ static const Field kFields[] = {
 };
 #undef I
 #undef S
+#ifdef SOR_DEV
+// Developer: "set" changes a setting for this run only. A later save of the settings (the mod saves them after some
+// changes of its own) writes the file's own value back for those keys (2.13: a test's "set Character 1" ended up in the
+// file and changed the next start).
+static char s_devSetKey[16][48]; static char s_devSetWas[16][600]; static bool s_devSetHad[16]; static int s_devSetN = 0;
+#endif
 bool SetSettingByName(const char* key, const char* val) {
     for (auto& f : kFields) if (IEquals(f.key, key)) {
+#ifdef SOR_DEV
+        { int k = 0; while (k < s_devSetN && !IEquals(s_devSetKey[k], f.key)) k++;
+          if (k == s_devSetN && k < 16) { snprintf(s_devSetKey[k], 48, "%s", f.key); s_devSetHad[k] = GetPrivateProfileStringA(f.sec, f.key, "\x01", s_devSetWas[k], 600, s_ini) && strcmp(s_devSetWas[k], "\x01"); s_devSetN++; } }
+#endif
         if (f.i) { int v = atoi(val); *f.i = v < f.lo ? f.lo : v > f.hi ? f.hi : v; } else { strncpy(f.s, val, f.len - 1); f.s[f.len - 1] = 0; }
         return true; }
     return false;
@@ -110,6 +120,9 @@ void SaveSettings() {
         WritePrivateProfileStringA(f.sec, f.key, b, s_ini);
     }
     WritePrivateProfileStringA("Graphics", "AntiAliasing", nullptr, s_ini);     // 2.11 and before (AntiAliasingMode now)
+#ifdef SOR_DEV
+    for (int k = 0; k < s_devSetN; k++) for (auto& f : kFields) if (IEquals(f.key, s_devSetKey[k])) WritePrivateProfileStringA(f.sec, f.key, s_devSetHad[k] ? s_devSetWas[k] : nullptr, s_ini);
+#endif
     cfg.gameType = playing;
 }
 
@@ -162,6 +175,11 @@ static void PrepareCommandLine() {
     // The game encrypts every multiplayer message with a key that came from Xbox Live; on PC there is no key, so each
     // message came out empty and no player could join. Without encryption ("-cryptography none") the messages go through.
     if (!wcsstr(copy, L"-cryptography") && !strstr(cfg.extraArgs, "-cryptography")) Append(add, sizeof add, "-cryptography none");
+    // The game's own idle check (5 minutes without either stick moving: "No player activity detected", 10 seconds later
+    // out of the game) is for its online play: a player waiting in a Chaos Squad lobby, or a host whose game is in the
+    // background, was warned, and the warning stayed on screen after leaving the match until Cancel. The game's own
+    // option turns it off (unless the player set one of the afk_disconnect options themselves).
+    if (!wcsstr(copy, L"afk_disconnect") && !strstr(cfg.extraArgs, "afk_disconnect") && !strstr(cfg.mpArgs, "afk_disconnect")) Append(add, sizeof add, "-disable_afk_disconnect");
     char mp[1024] = ""; BuildMultiplayerArgs(mp, sizeof mp); Append(add, sizeof add, mp);
     Append(add, sizeof add, cfg.extraArgs);
     snprintf(g_cmdline, sizeof g_cmdline, "%s", add);

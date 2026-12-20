@@ -139,6 +139,7 @@ int P2pList(WorldListItem* out, int max, char (*peers)[96]) {
         memset(&out[k], 0, sizeof out[k]); snprintf(out[k].ip, sizeof out[k].ip, "%s", g.direct); snprintf(out[k].name, sizeof out[k].name, "%s", g.name);
         out[k].players = g.players; out[k].maxPlayers = g.maxPlayers; out[k].inWorld = g.inWorld; snprintf(out[k].version, sizeof out[k].version, "%s", g.version);
         out[k].mm = g.mm; out[k].mmState = g.mmState; snprintf(out[k].hostId, sizeof out[k].hostId, "%s", g.hostId); snprintf(out[k].group, sizeof out[k].group, "%s", g.group);
+        out[k].age = now - g.seen;
         if (peers) snprintf(peers[k], 96, "%s", g.peer); k++; }
     Unlock(); return k;
 }

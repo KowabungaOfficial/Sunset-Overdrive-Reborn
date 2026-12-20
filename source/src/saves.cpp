@@ -94,7 +94,9 @@ static bool KeepOld(const wchar_t* path, const wchar_t* rel, bool move) {
     BOOL ok = move ? (o_MoveFileExW ? o_MoveFileExW(path, dst, MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH) : MoveFileExW(path, dst, MOVEFILE_COPY_ALLOWED))
                    : CopyFileW(path, dst, TRUE);
     ReleaseSRWLockExclusive(&s_oldLock);
-    if (ok) { static int shown = 0; if (shown++ < 40) Log("Saves: %ls kept in SunsetOverdriveReborn\\OldSaves (the game %ls it)", rel, move ? L"deleted" : L"wrote over"); PruneOld(); }
+    if (ok) { static int shown = 0; const wchar_t* where = wcsstr(s_old, L"SunsetOverdriveReborn\\"); wchar_t w[MAX_PATH]; _snwprintf(w, MAX_PATH, L"%ls", where ? where : L"SunsetOverdriveReborn\\OldSaves\\"); w[MAX_PATH - 1] = 0;
+        size_t wl = wcslen(w); if (wl && w[wl - 1] == L'\\') w[wl - 1] = 0;     // the folder it went to (a test copy's own one in a developer build)
+        if (shown++ < 40) Log("Saves: %ls kept in %ls (the game %ls it)", rel, w, move ? L"deleted" : L"wrote over"); PruneOld(); }
     else Log("Saves: %ls could not be kept in OldSaves (%lu)%ls", rel, GetLastError(), move ? L": it stays in the save folder" : L"");
     return ok != 0;
 }

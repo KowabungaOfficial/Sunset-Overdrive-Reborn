@@ -155,6 +155,14 @@ void FastForwardChoose(bool skip) {
 }
 void InstallFastForward() {
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
+    {   // the test builds of 2.13 kept a list of the missions changed in a friend's game in MissionRecords.txt; it is not
+        // used: it goes into the records' folder, out of the way (nothing is deleted)
+        char old[MAX_PATH], to[MAX_PATH]; snprintf(old, sizeof old, "%s\\SunsetOverdriveReborn\\MissionRecords.txt", ModDir());
+        if (GetFileAttributesA(old) != INVALID_FILE_ATTRIBUTES) {
+            snprintf(to, sizeof to, "%s\\SunsetOverdriveReborn\\MissionRecords\\Old list from a test build (not used).txt", ModDir()); MakeDirsA(to);
+            if (MoveFileExA(old, to, 0)) Log("Mission Fast-Forward: the old MissionRecords.txt (a test build's list, not used) was moved to SunsetOverdriveReborn\\MissionRecords");
+        }
+    }
     uint8_t* p = (uint8_t*)g_exe + kCompleteMission;
     static const uint8_t want[] = { 0x44, 0x88, 0x44, 0x24, 0x18, 0x48, 0x89, 0x54, 0x24, 0x10, 0x56, 0x41, 0x54, 0x41, 0x56 };
     if (memcmp(p, want, sizeof want) || MH_CreateHook(p, (void*)Hook_Complete, (void**)&o_Complete) != MH_OK || MH_EnableHook(p) != MH_OK) { o_Complete = nullptr; Log("Mission Fast-Forward: the game's mission code is not as expected: off"); return; }

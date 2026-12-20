@@ -13,9 +13,11 @@
 //     id sorts later leaves for the other's).
 // Everyone sees the lobby at the bottom of the screen (the host tells its guests through the link: LinkSetLobby).
 // When the match starts, the host is taken onto the first mission's marker and the game is pressed Y, which starts that
-// mission for everyone (the mission's own 15 second countdown). While that marker is still up 20 seconds later (the hero
-// landed beside the mission's star, or the game was not in front and read no controller), Y is pressed again; after
-// three tries, or with Keyboard and Mouse Only, the host is asked to start it.
+// mission for everyone (the mission's own 15 second countdown, then its cutscene). The marker is the one the game put
+// up in this world (players.cpp notes where, as it is put up: the HUD hears of a marker only when it changes on screen,
+// so a host whose game is in the background never heard of it). When nothing has started 40 seconds later and the
+// marker is still up (the hero landed beside the mission's star, or was knocked down), the host is taken onto it and Y
+// is pressed again; after three tries, or with Keyboard and Mouse Only, the host is asked to start it.
 // (Holding the riot itself back until then did not work: a riot started a minute or more into the world never put its
 // first mission up.)
 //
@@ -30,16 +32,18 @@
 int LinkRole(); int LinkPlayers(); bool InWorld(); void OverlayNotify(const char*);
 int OnlineList(WorldListItem*, int); void OnlineRefreshList(); bool OnlineJoinListed(const WorldListItem&);
 void LinkSetLobby(int, int, int); int LinkLobby(int*, int*); void WorldListSetMm(int, int);
-int GuestPhase(); bool CoopWarpMe(const float*); bool ObjectiveMarker(float*, ULONGLONG); bool ObjectiveMarkerAt(const float*, float, ULONGLONG); bool PadPressForGame(int, int);
+int GuestPhase(); bool CoopWarpMe(const float*); bool ObjectiveMarker(float*, ULONGLONG); bool PadPressForGame(int, int);
 void MpLeaveForMm(); void MpHostForMm();
 
 enum { kOff, kSearch, kJoin, kLeaving, kHost, kGuest, kRegroup };
 static volatile LONG s_st = kOff;
 static ULONGLONG s_at = 0, s_lastLook = 0, s_alone = 0, s_count = 0, s_startAt = 0, s_stepAt = 0;
 static int s_started = 0, s_step = 0, s_joins = 0, s_presses = 0; static float s_markAt[3];
+static ULONGLONG s_worldAt = 0, s_pressAt = 0, s_hostAt = 0;      // when the match's world was there (hosting); the last Y press
+ULONGLONG ChaosMissionStartedAt(), CutsceneStartedAt(), MissionMarkerPutUpElsewhere(const float*); bool MissionMarkerPutUp(float*, ULONGLONG);
 static char s_tried[16][20]; static int s_triedN = 0;
 static char s_group[20]; static bool s_regroup = false; static ULONGLONG s_groupUntil = 0;
-static char s_hostNow[20], s_leftHost[20]; static ULONGLONG s_leftAt = 0;     // the host joined; the host who left (its old entry stays on the lists a while)
+static char s_hostNow[20], s_leftHost[20]; static ULONGLONG s_leftAt = 0, s_lookDue = 0;     // the host joined; the host who left (its old entry stays on the lists a while)
 // The group this game belongs to, for the lists ("" when it is not matchmade).
 const char* MmGroup() { return s_st == kHost ? s_group : ""; }
 static WorldListItem s_target;
@@ -59,6 +63,7 @@ static bool Best(WorldListItem& out, bool loneLobby, bool groupOnly = false) {
         const WorldListItem& x = g[i]; int max = x.maxPlayers ? x.maxPlayers : 8;
         if (x.mm != 1 || strcmp(x.version, SOR_VERSION) || x.players >= max || !*x.hostId || !strcmp(x.hostId, cfg.playerId) || Tried(x.hostId)) continue;
         if (groupOnly && (!*s_group || strcmp(x.group, s_group))) continue;
+        if (x.age > 12000) continue;      // not in the last search: a game that has ended can stay on the online list for minutes
         if (*s_leftHost && !strcmp(x.hostId, s_leftHost) && GetTickCount64() - s_leftAt < 120000) continue;     // (the online list can show it for a minute or more)
         if (loneLobby && (x.mmState != 0 || x.players != 1 || strcmp(x.hostId, cfg.playerId) > 0)) continue;   // the later id leaves for the earlier
         if (best < 0) { best = i; continue; }
@@ -78,7 +83,7 @@ static void Join(const WorldListItem& g) {
 static void Host() {
     Log("Chaos Squad matchmaking: no match to join: hosting one (others join it as they look)");
     OverlayNotify("No Chaos Squad match yet: starting a lobby for other players");
-    s_started = 0; s_alone = 0; s_count = 0; s_step = 0; s_lastLook = GetTickCount64(); Set(kHost);
+    s_started = 0; s_alone = 0; s_count = 0; s_step = 0; s_worldAt = 0; s_lookDue = 0; s_lastLook = s_hostAt = GetTickCount64(); Set(kHost);
     if (!s_regroup || !*s_group) snprintf(s_group, sizeof s_group, "%s", cfg.playerId);
     MpHostForMm();          // mp.cpp: host a Chaos Squad game from the title screen, then continue
 }
@@ -145,14 +150,16 @@ void MmTick() {
     int n = LinkPlayers(); if (n < 1) n = 1;
     WorldListSetMm(1, s_started);
     if (!InWorld()) return;
+    if (!s_worldAt) s_worldAt = now;
     if (!s_started) {
         int left;
         if (n >= 8) left = 0;
         else if (n >= 2) { s_alone = 0; if (!s_count) s_count = now; left = (s_regroup ? 15 : kCountdown) - (int)((now - s_count) / 1000); }
         else {
             s_count = 0; if (!s_alone) s_alone = now; left = kAloneWait - (int)((now - s_alone) / 1000);
-            if (now - s_lastLook > (s_regroup ? 4000ull : kMergeLook * 1000ull)) {         // another lone player's lobby: one lobby for both
-                s_lastLook = now; OnlineRefreshList(); WorldListItem g;
+            if (!s_lookDue && now - s_lastLook > (s_regroup ? 4000ull : kMergeLook * 1000ull)) { s_lastLook = now; OnlineRefreshList(); s_lookDue = now + 3000; }
+            if (s_lookDue && now >= s_lookDue) {         // another lone player's lobby (heard of in the search just made): one lobby for both
+                s_lookDue = 0; WorldListItem g;
                 if (now - s_alone > 3000 && Best(g, true)) {
                     Log("Chaos Squad matchmaking: %s is waiting alone too: joining their lobby", g.name);
                     s_target = g; Set(kLeaving); MpLeaveForMm(); return;
@@ -169,23 +176,33 @@ void MmTick() {
     }
     LinkSetLobby(3, 0, n);
     // the first mission: the host onto its marker, then Y
+    // The mission's marker: the one the game put up in this world, else the last one the HUD was told of.
     if (s_step == 1 && now - s_startAt > 1500) {
         float at[3];
-        if (ObjectiveMarker(at, 3000)) { if (CoopWarpMe(at)) { s_step = 2; s_stepAt = now; memcpy(s_markAt, at, sizeof at); Log("Chaos Squad matchmaking: the host is at the first mission (%.0f %.0f %.0f)", at[0], at[1], at[2]); } }
+        if (MissionMarkerPutUp(at, s_hostAt) || ObjectiveMarker(at, now - s_worldAt + 1000)) { if (CoopWarpMe(at)) { s_step = 2; s_stepAt = now; s_presses = 0; memcpy(s_markAt, at, sizeof at); Log("Chaos Squad matchmaking: the host is at the first mission (%.0f %.0f %.0f)", at[0], at[1], at[2]); } }
         else if (now - s_startAt > 40000) { s_step = 0; Log("Chaos Squad matchmaking: no mission marker came: the host starts a mission themselves");
             OverlayNotify("Go to a Chaos Squad mission's marker and press Y to start the match"); }
-    } else if (s_step == 2 && now - s_stepAt > 2000) {
-        s_step = 3; s_stepAt = now; s_presses = 1;
-        if (PadPressForGame(0x8000, 400)) Log("Chaos Squad matchmaking: Y pressed at the first mission");
+    } else if (s_step == 2 && now - s_stepAt > 3000) {      // after the warp's fade
+        s_step = 3; s_stepAt = now; s_pressAt = now; if (!s_presses) s_presses = 1;
+        if (PadPressForGame(0x8000, 400)) Log("Chaos Squad matchmaking: Y pressed at the first mission (%d)", s_presses);
         else { s_step = 0; OverlayNotify("The Chaos Squad match is on: stand on the mission's star and press the interact button to start it"); }
-    } else if (s_step == 3 && now - s_stepAt > 20000) {     // the start marker stays up through the mission's 15 second countdown
-        s_stepAt = now;
-        if (!ObjectiveMarkerAt(s_markAt, 3.0f, 2000)) { s_step = 0; Log("Chaos Squad matchmaking: the first mission has started"); }
-        else if (s_presses < 3) { s_presses++; CoopWarpMe(s_markAt); PadPressForGame(0x8000, 600); Log("Chaos Squad matchmaking: the first mission's marker is still up: Y pressed again (%d)", s_presses); }
-        else { s_step = 0; Log("Chaos Squad matchmaking: the first mission did not start: the host is asked to start it");
+    } else if (s_step == 3 && now - s_stepAt > 2000) {
+        // Started: the mission's cutscene played, the game started a mission, or put up a new marker (the mission's own)
+        // after the press. Not yet: the press starts the mission's 15 second countdown, then its cutscene; up to 40 seconds.
+        bool started = CutsceneStartedAt() > s_pressAt || ChaosMissionStartedAt() > s_pressAt || MissionMarkerPutUpElsewhere(s_markAt) > s_pressAt;
+        if (started) { s_step = 0; Log("Chaos Squad matchmaking: the first mission has started"); return; }
+        if (now - s_pressAt < 40000) return;
+        float at[3]; bool up = MissionMarkerPutUp(at, s_hostAt) || ObjectiveMarker(at, 2000);
+        if (up && s_presses < 3) {         // still up (the hero landed beside it, or was knocked down): onto it again
+            s_presses++; memcpy(s_markAt, at, sizeof at); CoopWarpMe(at); s_step = 2; s_stepAt = now;
+            Log("Chaos Squad matchmaking: the first mission's marker is still up (%.0f %.0f %.0f): the host goes onto it again (%d)", at[0], at[1], at[2], s_presses); }
+        else { s_step = 0; Log("Chaos Squad matchmaking: the first mission did not start (%s): the host is asked to start it", up ? "3 tries" : "its marker is gone");
             OverlayNotify("The Chaos Squad match is on: stand on the mission's star and press Y (the interact button) to start it"); }
     }
 }
+#ifdef SOR_DEV
+void MmDevStart() { if (s_st == kHost) { s_step = 1; s_startAt = GetTickCount64() - 2000; Log("dev: the first-mission steps again"); } else Log("dev: not hosting a matchmade game"); }
+#endif
 // The lobby at the bottom of the screen (overlay.cpp); null when there is none.
 const char* MmStatus() {
     static char t[160]; LONG st = s_st; int secs = 0, players = 0, state = 0;
