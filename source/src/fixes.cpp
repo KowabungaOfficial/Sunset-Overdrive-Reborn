@@ -326,4 +326,5 @@ void InstallFixes() {
     InstallMenu();
     InstallResolution();
     extern void InstallOptions(); InstallOptions();
+    extern void InstallBootSkip(); InstallBootSkip();
 }

@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 2.09
+Sunset Overdrive Reborn 2.10
 ============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -30,7 +30,8 @@ What it does
   - Field of view slider up to 120 and an ultrawide fix (Hor+)
   - Vignette, color grading, lens dirt, lens flare and enemy outlines on or off
   - Anti-aliasing: TAA by default (the game's SMAA T2x with the mod's resolve: no ghost trails, and it
-    stays on while the camera moves), FXAA (the mod's own) or SMAA, with a TAA Sharpness slider
+    stays on while the camera moves), FXAA or SMAA (both the mod's own, at their highest quality), with a
+    TAA Sharpness slider
   - Motion blur off everywhere, and screen shake on or off
   - Gyro aiming with DualSense, DualShock 4, Switch Pro, Joy-Cons and other controllers with a gyro
     (Options > Controller)
@@ -51,7 +52,7 @@ What it does
     screen on each player's own controller
   - Keyboard/mouse and controller stop fighting each other ("Last used wins")
   - Sharp on screens with Windows scaling above 100%
-  - Skip the intro video, mute or keep running in the background, PNG screenshots with F12
+  - Skip the intro video (straight to the main menu), mute or keep running in the background, PNG screenshots with F12
   - No save is ever deleted: every save the game deletes (each autosave deletes the one before; the
     Load Game menu deletes) or writes over is kept in SunsetOverdriveReborn\OldSaves (the last 500)
   - Your saves are backed up when the game starts and they changed (SunsetOverdriveReborn\SaveBackups,
@@ -75,7 +76,7 @@ Playing together (experimental)
   guest). A friend who falls more than 75 m behind the host is brought next to them ("Follow the host"
   in F10 > Multiplayer). The pause menu's MULTIPLAYER tab > Teleport to a Friend takes you to any
   player at once, and the pause menu's map shows every player live, with their names.
-  Everyone needs this mod (2.09) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (2.10) and the same Steam version of the game. No VPN needed.
   Your name: asked the first time you choose MULTIPLAYER (type one or keep your Steam name; with a
   controller there is an on-screen keyboard: D-pad, A types, X deletes, Y done; with the keyboard and
   mouse you just type). Change it on the Multiplayer screen (Your Name), in Options > Gameplay >
@@ -151,6 +152,13 @@ Files
 
 Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.
 Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not affiliated with them.
+
+New in 2.10
+  - Skip Intro Videos goes straight to the main menu: the logo video is not played at all (the game's own
+    skip is used the moment it is queued; Esc pressed for you could be missed, and the whole video played),
+    and the auto-save notice after it is not shown.
+  - The field of view slider no longer stops working after it is moved around a lot.
+  - SMAA is the mod's own, at its highest quality (Ultra): the game's own barely smoothed anything.
 
 New in 2.09
   - Gyro sensitivity is a number instead of a percentage (1.00 instead of 100%, 2.50 instead of 250%), the

@@ -33,7 +33,7 @@ void CheckGameBuild() {
 // ------------------------------------------------------------ field of view
 typedef void (*Persp_t)(void*, void*, float, float, float, float, float, float, float, float, uint8_t);
 static Persp_t o_P1, o_P2;
-static float s_out[8]; static int s_outN = 0;
+static float s_out[8]; static int s_outN = 0; static unsigned s_outKey = 0;
 static volatile LONG s_fovHits = 0;
 float g_lastFov = 0, g_lastAspect = 0;
 void* volatile g_mainView = nullptr;      // the last view drawn at the game's resolution (the player's camera)
@@ -52,7 +52,13 @@ static float Adjust(float fov, float aspect) {
     if (w < 64 || h < 64) return fov;
     float ra = (float)w / h;
     if (aspect < 0.3f || fabsf(aspect - ra) > ra * 0.02f || fov < 0.17f || fov > 2.8f) return fov;     // not a view at the game's resolution
-    for (int i = 0; i < 8; i++) if (fabsf(s_out[i] - fov) < 1e-4f) return fov;                           // a copy of a view already adjusted
+    // A copy of a view already adjusted comes back with the angle the mod gave it: left as it is. Only angles given for the
+    // current settings count, and only ones the mod changed. (Kept regardless, the game's own angle got in whenever the
+    // setting was the game's 69 or Game Default, or passed through it on the slider: from then on every camera matched
+    // it and the field of view stayed put until a restart.)
+    unsigned key = ((unsigned)(cfg.fov * 4 + (cfg.ultrawide ? 2 : 0) + 1) * 8191u + (unsigned)w) * 8191u + (unsigned)h;   // the settings and the size
+    if (key != s_outKey) { for (float& o : s_out) o = 0; s_outKey = key; }
+    for (int i = 0; i < 8; i++) if (fabsf(s_out[i] - fov) < 1e-4f) return fov;
     float f = fov;
     float t = tanf(f * 0.5f);
     // Scaled in tangent space rather than added, so the game's own changes (wider when sprinting, narrower when aiming)
@@ -60,7 +66,8 @@ static float Adjust(float fov, float aspect) {
     if (cfg.fov) t *= tanf(cfg.fov * 0.00872664626f) / tanf(kGameFovDeg * 0.00872664626f);
     if (cfg.ultrawide && aspect > 16.0f / 9.0f + 0.01f) t *= aspect / (16.0f / 9.0f);
     float out = 2.0f * atanf(t); if (out > 2.97f) out = 2.97f;        // 170 degrees at most
-    s_out[s_outN++ & 7] = out; InterlockedIncrement(&s_fovHits); g_lastFov = out; g_lastAspect = aspect;
+    if (fabsf(out - fov) > 1e-5f) s_out[s_outN++ & 7] = out;
+    InterlockedIncrement(&s_fovHits); g_lastFov = out; g_lastAspect = aspect;
     return out;
 }
 static void Hook_P1(void* v, void* o, float n, float f, float fov, float a, float a7, float a8, float a9, float a10, uint8_t a11) { float x = Adjust(fov, a); if (x != fov || (cfg.fov == 0 && fabsf(a - g_lastAspect) < 0.01f)) { g_mainView = v; g_mainXform = o; g_mainNear = n; g_mainFar = f; } Note(__builtin_return_address(0), fov, a, x); o_P1(v, o, n, f, x, a, a7, a8, a9, a10, a11); }
