@@ -551,6 +551,11 @@ static void PageMultiplayer() {
              "Stand on a mission's marker and press Y to start it for everyone; after each mission the game shows the score and the vote for the next one. "
              "Friends join the usual way, or with split screen, and appear next to the host. Your story save never changes.");
     }
+    Section("Your character in a friend's game");
+    Note("When you join a friend's game you play your own character there, and it keeps everything you earn: weapons, amps, outfits, money and the rest. "
+         "You have one for each friend who hosts, kept in SunsetOverdriveReborn\\GuestSaves. Your own saves are never touched.");
+    {   int v = cfg.guestOwnChar; const char* ch[] = { "Make a new character", "A copy of my own save" };
+        if (Choice("New character starts as", &v, ch, 2, "The first time you join a friend's game: make a new character (the game's character creator), or start with a copy of your own newest save (your look, weapons, amps and the rest). After that you always continue the character you have with that friend.")) { cfg.guestOwnChar = v; s_dirty = true; } }
     Section("While playing together");
     Toggle("Follow the host", &cfg.coopFollow, "When you have joined a friend's game and are more than 75 m behind the host for a few seconds (a cutscene, a mission start or fast travel moved them), you are brought next to them.");
     Toggle("Keep running in the background", &cfg.runInBackground, "The game does not pause when you switch to another window, so friends are not left waiting.");

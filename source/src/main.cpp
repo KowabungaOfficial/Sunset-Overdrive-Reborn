@@ -50,6 +50,7 @@ static const Field kFields[] = {
     I("Multiplayer", "FollowHost", coopFollow, 0, 1), S("Multiplayer", "TestLaunchOptions", mpArgs),
     I("Multiplayer", "Network", netMode, 0, 2), I("Multiplayer", "PublicGame", mpPublic, 0, 1), I("Multiplayer", "UPnP", upnp, 0, 1),
     S("Multiplayer", "Name", playerName), I("Multiplayer", "GameType", gameType, 0, 2),
+    S("Multiplayer", "PlayerId", playerId), I("Multiplayer", "GuestOwnCharacter", guestOwnChar, 0, 1),
     S("SplitScreen", "Player2Name", splitName[2]), S("SplitScreen", "Player3Name", splitName[3]), S("SplitScreen", "Player4Name", splitName[4]), I("SplitScreen", "GuestsLoadOwnSave", splitOwnSave, 0, 1), I("Multiplayer", "NameChosen", nameChosen, 0, 1),
     S("Advanced", "LaunchOptions", extraArgs), I("Advanced", "VerboseLog", verbose, 0, 1),
 };
@@ -67,6 +68,11 @@ void LoadSettings() {
         else { char d[512]; strncpy(d, f.s, sizeof d - 1); d[sizeof d - 1] = 0; GetPrivateProfileStringA(f.sec, f.key, d, f.s, f.len, s_ini); }
     }
     if (cfg.fov && cfg.fov < 50) cfg.fov = kGameFovDeg + cfg.fov;      // version 1.0 stored an offset (-10..+40)
+    {   // this PC's id (16 hex digits), made once: guests keep a character for each host they play with by it
+        bool ok = strlen(cfg.playerId) == 16; for (const char* c = cfg.playerId; ok && *c; c++) ok = isxdigit((unsigned char)*c) != 0;
+        if (!ok) { LARGE_INTEGER t; QueryPerformanceCounter(&t); uint64_t v = (uint64_t)t.QuadPart * 0x9E3779B97F4A7C15ull ^ ((uint64_t)GetCurrentProcessId() << 32) ^ GetTickCount64() ^ (uint64_t)(uintptr_t)&t;
+            v ^= v >> 29; v *= 0xBF58476D1CE4E5B9ull; v ^= v >> 32; snprintf(cfg.playerId, sizeof cfg.playerId, "%016llX", (unsigned long long)v); }
+    }
     // Anti-aliasing until 2.11 (AntiAliasing): 0 off, 1 FXAA, 2 SMAA, 3 "TAA" (the game's SMAA T2x, by default with the
     // mod's eight-sample resolve). From 2.12 (AntiAliasingMode) 3 is SMAA T2x and 4 the mod's TAA, the default: what was
     // TAA is the mod's TAA now.
@@ -80,8 +86,14 @@ void SaveOneSetting(const char* sec, const char* key, int v) { char b[16]; snpri
 // Launch options for the mod itself (-sor_window, -sor_kbm) change this run only:
 // these fields keep their saved values in the file.
 static Settings s_saved; static bool s_overridden = false;
+#ifdef SOR_DEV
+bool g_testGuest = false;
+#endif
 void SaveSettings() {
-    { extern bool SplitGuest(); if (SplitGuest()) return; }    // another player's split-screen copy: player 1's settings stay as they are
+    { extern bool SplitGuest(); if (SplitGuest()) return; }
+#ifdef SOR_DEV
+    if (g_testGuest) return;
+#endif    // another player's split-screen copy: player 1's settings stay as they are
     { extern bool SplitHeld(Settings*); Settings held; if (SplitHeld(&held)) {    // player 1 during split screen: the window settings split screen changed keep their own values in the file
         Settings keep = cfg; cfg.windowMode = held.windowMode; cfg.resWidth = held.resWidth; cfg.resHeight = held.resHeight; cfg.runInBackground = held.runInBackground; cfg.renderScale = held.renderScale;
         extern void SplitHold(bool); SplitHold(false); SaveSettings(); SplitHold(true);
@@ -128,6 +140,12 @@ static void PrepareCommandLine() {
         if (sp) { const wchar_t* a = sp; while (*a == L' ') a++; int k = 0; while (a[k] && a[k] != L' ' && k < 599) { arg[k] = a[k]; k++; } arg[k] = 0; }
         if (!wcsncmp(v, L"-sor_wait ", 10)) { TakeToken(copy, m, 2); }
         else if (!wcsncmp(v, L"-sor_window", 11)) { cfg.windowMode = 2; s_overridden = true; TakeToken(copy, m, 1); }
+        else if (!wcsncmp(v, L"-sor_guestjoin", 14)) { extern bool g_guestJoinStart; g_guestJoinStart = true; TakeToken(copy, m, 1); }   // guest.cpp
+#ifdef SOR_DEV
+        // developer: a second copy that plays an online guest on this PC (a small window, its own name, never saves the settings)
+        else if (!wcsncmp(v, L"-sor_testguest", 14)) { g_testGuest = true; cfg.windowMode = 2; cfg.resWidth = 1280; cfg.resHeight = 720; cfg.renderScale = 100; cfg.runInBackground = 1;
+            snprintf(cfg.playerName, sizeof cfg.playerName, "TestGuest"); TakeToken(copy, m, 1); }
+#endif
         else if (!wcsncmp(v, L"-sor_kbm", 8)) { cfg.inputMode = 3; s_overridden = true; TakeToken(copy, m, 1); }
         else if (!wcsncmp(v, L"-sor_dx11", 9)) { cfg.vulkan = 0; s_overridden = true; TakeToken(copy, m, 1); }
         else if (!wcsncmp(v, L"-sor_vulkan", 11)) { cfg.vulkan = 1; s_overridden = true; TakeToken(copy, m, 1); }

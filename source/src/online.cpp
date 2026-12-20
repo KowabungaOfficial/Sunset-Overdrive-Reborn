@@ -174,8 +174,10 @@ static int s_lastPlayers = -1; static bool s_lastWorld = false; static ULONGLONG
 static volatile LONG s_inFriends = 0;
 // This game is joining or playing in another player's game session (the world it loads now is the host's).
 bool OnlineInFriendsGame() { return s_inFriends != 0; }
+static void LeaveWatch();
 void OnlineTick() {
     if (!s_ok) return;
+    LeaveWatch();
     uint8_t* gs = *At<uint8_t**>(kGameNet); if (!gs) return;
     int st = *At<int*>(kGameNetState); uint8_t* cs = ((uint8_t* (*)())At<void*>(kCsMgr))(); int css = cs ? cs[0x10a0] : 0;
     uint8_t* sess = *(uint8_t**)(gs + 8); bool online = sess && gs[0x3d];
@@ -183,6 +185,7 @@ void OnlineTick() {
     if (s_hosting && !online && !s_hostWait && st != 1) {   // the session it hosted is gone: so is the link
         s_hosting = false; if (LinkRole() == 1) { LinkStop(); P2pUnhost(); *s_code = 0; *s_how = 0; Status("Stopped hosting"); } }
     extern void CoopTick(bool guest); CoopTick(online && st == 9 && !host && !s_hosting);
+    extern void GuestTick(bool); GuestTick(online && st == 9 && !host && !s_hosting);
     bool linkHost = LinkRole() == 1; int players = linkHost ? LinkPlayers() : 0;
     extern void LinkSetInWorld(bool); if (linkHost) LinkSetInWorld(InWorld());
     {   static ULONGLONG nextPos = 0; ULONGLONG now = GetTickCount64();       // where this PC's hero is, for the names over heroes
@@ -255,13 +258,29 @@ static DWORD WINAPI JoinThread(void* p) {
         Status("Connecting to %s", host); ok = TryLink(host, port, r.code, 8000);
         if (!ok && !*LinkRefused()) snprintf(why, sizeof why, "no game answered at %s", host);
     }
-    if (ok) RunOnGameThread(JoinGame, nullptr);
+    // a guest plays their own character for this host: the game loads it first, then joins from it (guest.cpp)
+    if (ok) { extern bool GuestBegin(); if (!GuestBegin()) RunOnGameThread(JoinGame, nullptr); }
     else Status("Could not join: %s", *LinkRefused() ? LinkRefused() : *why ? why : "the host could not be reached");
     InterlockedExchange(&s_joinBusy, 0);
     return 0;
 }
+// The last join asked for, as text (guest.cpp: a new guest character restarts the game, which then joins again).
+static JoinReq s_lastJoin; static SRWLOCK s_lastLock = SRWLOCK_INIT;
+bool OnlineLastJoinText(char* out, size_t n) {
+    AcquireSRWLockShared(&s_lastLock); JoinReq r = s_lastJoin; ReleaseSRWLockShared(&s_lastLock);
+    if (!*r.text && !*r.peer && !*r.direct) return false;
+    snprintf(out, n, "%s\t%s\t%s\t%s", r.text, r.peer, r.direct, r.code); return true;
+}
+static bool StartJoin(JoinReq* r);
+bool OnlineJoinFromText(const char* t) {
+    JoinReq* r = new JoinReq(); char* f[4] = { r->text, r->peer, r->direct, r->code }; size_t cap[4] = { sizeof r->text, sizeof r->peer, sizeof r->direct, sizeof r->code };
+    for (int i = 0; i < 4 && t; i++) { const char* e = strchr(t, '\t'); size_t k = e ? (size_t)(e - t) : strlen(t); if (k >= cap[i]) k = cap[i] - 1; memcpy(f[i], t, k); f[i][k] = 0; t = e ? e + 1 : nullptr; }
+    Log("Multiplayer: joining again (%s%s)", *r->text ? r->text : *r->direct ? r->direct : "a game from the list", "");
+    return StartJoin(r);
+}
 static bool StartJoin(JoinReq* r) {
     if (!s_ok) { delete r; return false; }
+    AcquireSRWLockExclusive(&s_lastLock); s_lastJoin = *r; ReleaseSRWLockExclusive(&s_lastLock);
     if (InterlockedCompareExchange(&s_joinBusy, 1, 0)) { delete r; Status("Already joining a game"); return false; }
     CloseHandle(CreateThread(nullptr, 0, JoinThread, r, 0, nullptr)); return true;
 }
@@ -299,8 +318,30 @@ void OnlineDisconnect() {
     s_hosting = false;
     if (LinkRole() || *s_code) { LinkStop(); P2pUnhost(); P2pCloseTunnels(); *s_code = 0; *s_how = 0; Status("Left the game"); Log("Multiplayer: left the game (the game's own exit)"); }
 }
+// The mod's own leave from a friend's world did not reach the title screen: the game let the world go and then stayed
+// on its loading screen for good (the host sending the player back, and BACK TO SINGLE PLAYER alike); a second leave,
+// once the world is gone, takes it there at once. So once no world has been up for 1.5 seconds after a leave, and the
+// title screen is not up, the mod leaves again (and after 10 seconds in any case; twice at most).
+static volatile ULONGLONG s_leftAt = 0, s_noWorldAt = 0; static volatile LONG s_leaveTries = 0;
+static void LeaveWatch() {
+    ULONGLONG at = s_leftAt; if (!at) return;
+    extern bool TitleScreenShown(); extern int LoadStep();
+    // (only the title screen counts: the world is still up for a moment after the leave is asked for)
+    if (TitleScreenShown()) { s_leftAt = 0; s_noWorldAt = 0; InterlockedExchange(&s_leaveTries, 0); return; }
+    ULONGLONG now = GetTickCount64();
+    if (LoadStep() == 0 && !InWorld()) { if (!s_noWorldAt) s_noWorldAt = now; } else s_noWorldAt = 0;
+    bool gone = s_noWorldAt && now - s_noWorldAt >= 1500;
+    // (a guest character is put away first, so the title screen lists the player's own saves)
+    extern bool SavesProfileOn(); extern bool GuestKeepsCharacter();
+    if (gone && SavesProfileOn() && !GuestKeepsCharacter()) gone = false;
+    if (!gone && now - at < 10000) return;
+    if (InterlockedIncrement(&s_leaveTries) > 2) { s_leftAt = 0; s_noWorldAt = 0; return; }
+    Log("Multiplayer: the game did not get back to the title screen after leaving: leaving again");
+    s_leftAt = now; s_noWorldAt = 0; RunOnGameThread(LeaveJob, nullptr);
+}
 void OnlineLeave() {
     if (!s_ok) return;
+    s_leftAt = GetTickCount64();
     RunOnGameThread(LeaveJob, nullptr);
     CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(1500); LinkStop(); P2pUnhost(); P2pCloseTunnels(); return 0; }, nullptr, 0, nullptr));
     *s_code = 0; *s_how = 0; Status("Left the game");

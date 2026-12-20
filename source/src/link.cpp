@@ -64,6 +64,8 @@ static volatile LONG s_bytesIn = 0, s_bytesOut = 0;
 static volatile LONG s_mail = 0;                 // packets waiting for the game (a quick check without the lock)
 static volatile LONG s_hostType = 0;     // guests: the host's kind of game
 static volatile LONG s_hostInWorld = 0;          // client: the host is playing in the world (split screen joins then)
+static CRITICAL_SECTION s_idLock; static char s_hostId[17], s_hostName[41];   // client: the host's id and name (tWelcome)
+static struct IdLockInit { IdLockInit() { InitializeCriticalSection(&s_idLock); } } s_idLockInit;
 static volatile LONG s_max = 4;                  // host: players allowed (4 story co-op; 8 free roam or Chaos Squad)
 static volatile LONG s_cap = 0;                  // host: 4 while a story mission runs in a free roam game (story.cpp), else 0
 int LinkMaxPlayers() { return s_role == 1 ? (int)s_max : cfg.gameType ? 8 : 4; }
@@ -175,14 +177,19 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         c.hello = true; c.v = v;
         Member m = {}; m.v = v; strncpy(m.name, name, 39); m.conn = ci; if (n >= 90) memcpy(&m.steam, p + 82, 8); s_members.push_back(m);
         NumberNames();
-        std::string w; Put32(w, s_me); Queue(ci, Frame(tWelcome, w));
+        std::string w; Put32(w, s_me);
+        { std::string id(cfg.playerId); id.resize(16); w += id; extern const char* PlayerDisplayName(); std::string hn(PlayerDisplayName()); hn.resize(40); w += hn; }   // who the host is (guest characters, guest.cpp)
+        Queue(ci, Frame(tWelcome, w));
         { std::string st; st.push_back(s_hostInWorld ? 1 : 0); st.push_back((char)cfg.gameType); Queue(ci, Frame(tState, st)); }
         for (auto& x : s_members) Queue(ci, Frame(tMember, MemberBody(x)));
         Broadcast(Frame(tMember, MemberBody(s_members.back())), ci);
         char ip[24]; IpText(v, ip, sizeof ip); Log("Link: %s joined (as %s), %d player(s)", name, ip, (int)s_members.size());
         OverlayNotify("A player joined your game");
         break; }
-    case tWelcome: if (s_role == 2 && n >= 4) { s_hostV = Get32(p); c.hello = true; InterlockedExchange(&s_role, 3); Log("Link: in the host's game"); } break;
+    case tWelcome: if (s_role == 2 && n >= 4) {
+        s_hostV = Get32(p);
+        if (n >= 4 + 16 + 40) { EnterCriticalSection(&s_idLock); memcpy(s_hostId, p + 4, 16); s_hostId[16] = 0; memcpy(s_hostName, p + 20, 40); s_hostName[40] = 0; LeaveCriticalSection(&s_idLock); }
+        c.hello = true; InterlockedExchange(&s_role, 3); Log("Link: in the host's game"); } break;
     case tRefuse: { char why[129] = {}; memcpy(why, p, n < 128 ? n : 128); snprintf(s_refused, sizeof s_refused, "%s", why); Log("Link: the host turned us away: %s", why); c.lastIn = 1; break; }
     case tMember: {
         if (n < 45) return; Member m = {}; m.v = Get32(p); memcpy(m.name, p + 4, 39); int k = (uint8_t)p[44]; m.conn = 0;
@@ -237,7 +244,9 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         if (s_role == 1) break;
         static char why[129]; memset(why, 0, sizeof why); memcpy(why, p, n < 128 ? n : 128);
         Log("Link: the host sent this player back to the title screen: %s", why); s_kickedAt = GetTickCount64();
-        CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { extern void OnlineLeave(); OverlayNotify(why); OnlineLeave(); return 0; }, nullptr, 0, nullptr));
+        CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { extern void OnlineLeave(); extern void GuestSaveNow(const char*); extern bool SavesProfileOn();
+            if (SavesProfileOn()) { GuestSaveNow("the host sent you back to the title screen"); Sleep(1500); }     // a guest's character keeps what was earned (before the host closes the connection, 3 s after)
+            extern void GuestLeaving(); GuestLeaving(); OverlayNotify(why); OnlineLeave(); return 0; }, nullptr, 0, nullptr));
         break; }
     case tPong: break;
     }
@@ -255,7 +264,7 @@ static DWORD WINAPI HostGone(void*) {
     Sleep(4000);
     extern bool TitleScreenShown(); if (s_role || TitleScreenShown()) return 0;
     Log("Link: the host's game is gone: back to the title screen");
-    OverlayNotify("The host's game ended"); extern void OnlineLeave(); OnlineLeave();
+    OverlayNotify("The host's game ended"); extern void OnlineLeave(); extern void GuestLeaving(); GuestLeaving(); OnlineLeave();
     return 0;
 }
 static void DropConn(int i, const char* why) {
@@ -411,6 +420,10 @@ void LinkSetInWorld(bool on) {
     EnterCriticalSection(&s_cs); InterlockedExchange(&s_hostInWorld, on ? 1 : 0); std::string st; st.push_back(on ? 1 : 0); st.push_back((char)cfg.gameType); Broadcast(Frame(tState, st), -1); LeaveCriticalSection(&s_cs);
 }
 bool LinkHostInWorld() { return s_hostInWorld != 0; }
+// The host this client is linked to: its id and its name (empty until the host has let us in).
+void LinkHostIdentity(char* id, size_t idn, char* name, size_t nn) {
+    EnterCriticalSection(&s_idLock); snprintf(id, idn, "%s", s_role == 3 ? s_hostId : ""); snprintf(name, nn, "%s", s_role == 3 ? s_hostName : ""); LeaveCriticalSection(&s_idLock);
+}
 // The kind of game: the host's own setting, or what the host told this player (0 story co-op, 1 free roam, 2 Chaos Squad).
 int LinkHostGameType() { return s_role == 1 ? cfg.gameType : (int)s_hostType; }
 // This PC's hero's position, every half second while playing (OnlineTick).

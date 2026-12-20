@@ -84,13 +84,18 @@ bool CoopOtherHeroPos(float* xyz); bool LinkHostPos(float* xyz); bool CoopMyHero
 // looked up with 0x287440 by +0x18350), and the load then waits (state 12) for every zone the game state wants, which
 // in a friend's game are the zones around the host. In a Chaos Squad match the start place is not the host's, so the
 // zones around the host are never asked for and the friend's load never ends: there the start place is the host's hero.
+// In a story game the start place is where the host's world load began; once the host's hero has moved away from it
+// (a fight, a fall: an idle host gets knocked about), a friend's load waited at the loading screen until the host's hero
+// came back to life somewhere (mod 2.13). There too the start place is the host's hero, where the host's game says it is.
 bool ChaosWanted();
 typedef void* (*MapFind_t)(void*, uint32_t); static MapFind_t o_MapFind;
 static float s_startAt[3];
 static void* Hook_MapFind(void* map, uint32_t key) {
     void* r = o_MapFind(map, key);
-    if ((uint8_t*)__builtin_return_address(0) == B() + kStartPlaceCall + 5 && LinkRole() >= 2 && ChaosWanted() && LinkHostPos(s_startAt)) {
-        Log("Chaos Squad: the world loads around the host's hero (%.0f %.0f %.0f)", s_startAt[0], s_startAt[1], s_startAt[2]);
+    if ((uint8_t*)__builtin_return_address(0) == B() + kStartPlaceCall + 5 && LinkRole() >= 2 && (ChaosWanted() || OnlineInFriendsGame()) && LinkHostPos(s_startAt)) {
+        const float* was = (const float*)r; bool ok = was && Readable(was, 12);
+        Log("%s: the world loads around the host's hero (%.0f %.0f %.0f; the game's start place %.0f %.0f %.0f)", ChaosWanted() ? "Chaos Squad" : "Multiplayer",
+            s_startAt[0], s_startAt[1], s_startAt[2], ok ? was[0] : 0, ok ? was[1] : 0, ok ? was[2] : 0);
         return s_startAt;
     }
     return r;
@@ -129,6 +134,13 @@ static bool Hook_Focus(void* self, float* out) {
     bool got = o_Focus(self, out);
     if (LinkRole() < 2 || !OnlineInFriendsGame()) return got;
     float host[3], mine[3];
+#ifdef SOR_DEV
+    {   static ULONGLONG dl = 0; ULONGLONG t = GetTickCount64();
+        if (t - dl > 5000) { dl = t; float h[3] = {}, me[3] = {}, o[3] = {}; bool hp = LinkHostPos(h), mp = CoopMyHeroPos(me), op = CoopOtherHeroPos(o);
+            Log("dev: focus: game %d (%.0f %.0f %.0f), host told %d (%.0f %.0f %.0f), my hero %d (%.0f %.0f %.0f), other hero %d (%.0f %.0f %.0f), mode %d",
+                got, got ? out[0] : 0, got ? out[1] : 0, got ? out[2] : 0, hp, h[0], h[1], h[2], mp, me[0], me[1], me[2], op, o[0], o[1], o[2],
+                Readable((uint8_t*)self + 0x610, 4) ? *(int*)((uint8_t*)self + 0x610) : -1); } }
+#endif
     if (got && !LinkHostPos(host)) return true;
     if (got) { float dx = out[0] - host[0], dz = out[2] - host[2]; if (dx * dx + dz * dz < 200.0f * 200.0f || CoopMyHeroPos(mine)) return true; }
     else if (!LinkHostPos(host) && !CoopOtherHeroPos(host)) return false;
