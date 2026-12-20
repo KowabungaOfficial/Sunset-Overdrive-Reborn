@@ -477,7 +477,7 @@ static void PageMultiplayer() {
         if (ImGui::Combo("##type", &cfg.gameType, types, 3)) { s_dirty = true; extern void MpGameTypeChosen(); MpGameTypeChosen(); }
         Note(cfg.gameType == 0 ? "You play your story with every cutscene; up to 3 friends tag along." :
              cfg.gameType == 1 ? "Up to 7 friends in your world for free roam. A story mission takes 4: with more players, you pick the 3 who come along." :
-             "Host, then Continue or Load Game: your world becomes a Chaos Squad match, and your friends join it. The match never changes your story save.");
+             "Host, then Continue or Load Game: your world becomes a Chaos Squad match, and your friends join it. What you earn stays with your character.");
         ImGui::BeginDisabled(o.inWorld);
         if (Btn("Host a game", false, ImVec2(260 * s_scale, 0))) OnlineHost();
         ImGui::EndDisabled();
@@ -546,16 +546,27 @@ static void PageMultiplayer() {
     Section("Chaos Squad");
     {
         extern bool ChaosMatch();
-        if (ChaosMatch()) ImGui::TextColored(kGood, "A Chaos Squad match is on: its saves go to SunsetOverdriveReborn\\ChaosSquadSaves");
+        if (ChaosMatch()) ImGui::TextColored(kGood, "A Chaos Squad match is on: what you earn stays with your character");
+        { extern bool MmOn(); extern void MmFind(); OnlineInfo oi = OnlineGetInfo();
+          if (!MmOn()) {
+              ImGui::BeginDisabled(oi.inWorld);
+              if (Btn("Find a Chaos Squad match", false, ImVec2(360 * s_scale, 0))) { s_dirty = false; SaveSettings(); MmFind(); }
+              ImGui::EndDisabled(); ImGui::SameLine();
+              Note(oi.inWorld ? "In a game: the pause menu's MULTIPLAYER tab > Find a Chaos Squad Match." : "Joins whoever else is looking, or starts a lobby the others join (with your character, below).");
+          } }
         Note("To play a match: Game type Chaos Squad above, host, then Continue Game or Load Game with a save out in the city. "
              "Stand on a mission's marker and press Y to start it for everyone; after each mission the game shows the score and the vote for the next one. "
-             "Friends join the usual way, or with split screen, and appear next to the host. Your story save never changes.");
+             "Friends join the usual way, or with split screen, and appear next to the host. What you earn in the match stays with your character.");
     }
-    Section("Your character in a friend's game");
-    Note("When you join a friend's game you play your own character there, and it keeps everything you earn: weapons, amps, outfits, money and the rest. "
-         "You have one for each friend who hosts, kept in SunsetOverdriveReborn\\GuestSaves. Your own saves are never touched.");
-    {   int v = cfg.guestOwnChar; const char* ch[] = { "Make a new character", "A copy of my own save" };
-        if (Choice("New character starts as", &v, ch, 2, "The first time you join a friend's game: make a new character (the game's character creator), or start with a copy of your own newest save (your look, weapons, amps and the rest). After that you always continue the character you have with that friend.")) { cfg.guestOwnChar = v; s_dirty = true; } }
+    Section("Your character");
+    Note("Your character comes with you into every online game, whoever hosts: story co-op, free roam and Chaos Squad. "
+         "It keeps everything it earns there (weapons, amps, outfits, money, levels and the rest), and the host's story stays the host's.");
+    {   int v = cfg.mpCharacter; const char* ch[] = { "My story character", "A multiplayer character" };
+        if (Choice("Character", &v, ch, 2, "My story character: the hero from your own saves; what it earns online is saved in your own saves, so it carries over to single player and back. "
+                   "A multiplayer character: one character for every online game, kept apart from your story in SunsetOverdriveReborn\\MultiplayerCharacter (single player still plays your story saves).")) { cfg.mpCharacter = v; s_dirty = true; } }
+    if (cfg.mpCharacter == 1) {
+        int v = cfg.guestOwnChar; const char* ch[] = { "Make a new character", "A copy of my story save" };
+        if (Choice("Multiplayer character starts as", &v, ch, 2, "The first time you play online with it: make a new character (the game's character creator), or start with a copy of your newest story save (your look, weapons, amps and the rest). After that you always continue it.")) { cfg.guestOwnChar = v; s_dirty = true; } }
     Section("While playing together");
     Toggle("Follow the host", &cfg.coopFollow, "When you have joined a friend's game and are more than 75 m behind the host for a few seconds (a cutscene, a mission start or fast travel moved them), you are brought next to them.");
     Toggle("Keep running in the background", &cfg.runInBackground, "The game does not pause when you switch to another window, so friends are not left waiting.");
@@ -710,7 +721,8 @@ void OverlayNotify(const char* text) {
 static bool NoteShown() { return s_noteTick && GetTickCount() - (DWORD)s_noteTick < 5000; }
 static void Toast(unsigned w, unsigned h) {
     char note[160] = ""; DWORD age;
-    extern const char* SplitGuestStatus(); const char* wait = NoteShown() ? nullptr : SplitGuestStatus();
+    extern const char* SplitGuestStatus(); extern const char* MmStatus(); const char* wait = NoteShown() ? nullptr : SplitGuestStatus();
+    if (!wait && !NoteShown()) wait = MmStatus();
     if (wait) { snprintf(note, sizeof note, "%s", wait); age = 4000; }
     else if (NoteShown()) { EnterCriticalSection(s_noteCs); memcpy(note, s_note, sizeof note); LeaveCriticalSection(s_noteCs); age = GetTickCount() - (DWORD)s_noteTick + 4000; }
     else age = GetTickCount() - s_startTick;
@@ -961,7 +973,7 @@ void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     if (open != s_wasOpen) { s_wasOpen = open;
         if (open) { ClipCursor(nullptr); }
         else { if (s_dirty) { SaveSettings(); s_dirty = false; } D3DSettingsChanged(); } }
-    extern const char* SplitGuestStatus(); bool toast = GetTickCount() - s_startTick < 9000 || NoteShown() || SplitGuestStatus();
+    extern const char* SplitGuestStatus(); extern const char* MmStatus(); bool toast = GetTickCount() - s_startTick < 9000 || NoteShown() || SplitGuestStatus() || MmStatus();
     extern bool SplitJoinOpen(); bool join = SplitJoinOpen() && !open;
     extern bool StoryPickOpen(); bool pick = StoryPickOpen() && !open && !join;
     extern bool SplitReadyBoard(int*, int*, int*); int rt, rm, rme; bool board = SplitReadyBoard(&rt, &rm, &rme);

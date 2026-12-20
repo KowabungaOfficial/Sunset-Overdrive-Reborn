@@ -179,9 +179,10 @@ Features
 - **Save safety:** the game never deletes a save: every save it deletes (each autosave deletes the one before, and
   the Load Game menu deletes) or writes over is moved or copied to `SunsetOverdriveReborn\OldSaves` (the last 500).
   Your saves are backed up when the game starts and they changed since the last backup (the last 10, in
-  `SunsetOverdriveReborn\SaveBackups`; a save found only in a backup about to go is kept in OldSaves). While you are a guest in a friend's game the game's saves go to
-  your character for that friend in `SunsetOverdriveReborn\GuestSaves` (see Your character in a friend's game; when you host a Chaos Squad match, to `SunsetOverdriveReborn\ChaosSquadSaves`), so their
-  world can never overwrite your story. Files in the save folder that are
+  `SunsetOverdriveReborn\SaveBackups`; a save found only in a backup about to go is kept in OldSaves). In a friend's game
+  or a Chaos Squad match the game's saves go to `SunsetOverdriveReborn\Sessions` while it lasts, and your character's
+  save is written back when it ends, with your own story (see Your character online), so a friend's world or a match
+  can never overwrite your story. Files in the save folder that are
   not saves (Steam Cloud's `steam_autocloud.vdf`) no longer make the game say your saves are corrupted.
 
 
@@ -195,7 +196,7 @@ Options (title screen and pause menu). Every row is also in the F10 menu, with i
 | Video | Resolution (every resolution your monitor offers, any shape; in the place of the game's Display Resolution), anti-aliasing (Off, FXAA, SMAA, SMAA T2x, TAA), TAA sharpness, monitor, render scale (50% to 200%), window mode |
 | Video (Advanced) | Frame rate limit (in the place of the game's Frame Rate Throttle), field of view, draw distance, level of detail, vignette, lens dirt, lens flare, color grading, enemy outlines, ultrawide full picture, HUD at the sides, HUD screen cracks, frame rate counter, graphics API (Vulkan or DirectX 11), motion blur off everywhere, radial blur |
 | Controller | Gyro aiming (off, always on, while aiming), gyro sensitivity, gyro vertical sensitivity, gyro: turn with, gyro: invert left / right and up / down, gyro calibration |
-| Gameplay | Button prompts, input device, extra stick deadzone, screen shake, keep running and mute in the background, skip intro videos, keep the mouse in the window, all controllers, high priority, update notices, co-op: follow the host, your name, how players connect, show my game on the world list, the kind of game to host, your first character as a guest, split screen players' own saves |
+| Gameplay | Button prompts, input device, extra stick deadzone, screen shake, keep running and mute in the background, skip intro videos, keep the mouse in the window, all controllers, high priority, update notices, co-op: follow the host, your name, how players connect, show my game on the world list, the kind of game to host, your character online and how a multiplayer character starts, split screen players' own saves |
 
 On a controller, left and right on the D-pad change the row you are on straight away.
 
@@ -366,30 +367,50 @@ In a Chaos Squad match:
 - **Friends** join the usual way (world list, invite code, or split screen with the Game Type set to Chaos Squad) and
   appear next to the host. When the next mission starts they first come back where the host was and are brought along
   to the host a few seconds later, with a loading screen.
-- **Saves:** while the match is on, the host's saves go to `SunsetOverdriveReborn\ChaosSquadSaves`, so the host's
-  story save never changes. Friends keep what they earn in the match: online friends in their character for that
-  host (see below), split screen players in their own saves. Going back to the title screen ends the match; **Back to Single Player** (pause menu, Options >
+- **What you earn stays with your character,** host and friends alike (see Your character online): weapons, amps,
+  outfits, money, levels. The match's missions stay out of your story. Split screen players keep what they earn in
+  their own saves. Going back to the title screen ends the match; **Back to Single Player** (pause menu, Options >
   MULTIPLAYER) ends it and continues your own game.
+- **Find a Chaos Squad Match** (the Multiplayer screen on the title screen, or the pause menu's MULTIPLAYER tab) puts
+  you in a match with whoever else is looking, like the big multiplayer modes of other games. First pick the character
+  you bring (your story character or your multiplayer character; the choice is remembered), then the mod looks at the
+  world list and your network for a matchmade Chaos Squad game of the same version with room, and joins it (one that
+  is still in its lobby first, the fullest first; a match already on takes players too). With none, you host one, and
+  the others who look join you:
+  - **The lobby:** you are in the city with whoever has joined, and the bottom of the screen shows the players and
+    the time left. With 2 players or more a 60 second countdown starts (with 8 the match starts at once). Alone, the
+    match starts after 2 minutes, and others can still join it then. Two players waiting alone in two lobbies end up
+    in one.
+  - **When the countdown ends** the host is taken to the first mission's marker and the mod presses Y there, which
+    starts the mission for everyone (the mission's own countdown). If it does not start (the hero can land beside the
+    mission's star), or with Keyboard and Mouse Only, the host is asked to stand on the star and press Y. Until then
+    the first mission waits at its marker, and the host may start it early the same way.
+  - A matchmade game is on the world list for everyone, whatever your World List setting.
 
-**Your character in a friend's game:** when you join a friend's game (story co-op, free roam or Chaos Squad) you play
-your own character there, and it keeps everything you earn with them: weapons and their levels, amps, traits, outfits,
-money and the rest, and your look. You have one character for each friend who hosts (as many friends as you like, and
-a host can have any number of guests over time), kept on your PC in
-`SunsetOverdriveReborn\GuestSaves\<host's name> (<host's id>)\<your name>`. Your own saves are never read for it nor
-written, and the host's story stays the host's.
+**Your character online:** your character comes with you into every online game, whoever hosts: story co-op, free roam
+and Chaos Squad, as a guest or as the host. It keeps everything it earns there (weapons and their levels, amps, traits,
+outfits, money, levels and the rest, and your look), and it is saved on your own PC. **Multiplayer: Your Character**
+(Options, Gameplay; F10, Multiplayer; the Host a Game and Find a Chaos Squad Match screens; the pause menu's
+MULTIPLAYER tab) chooses which one:
 
-- **The first time** you join a friend: **Multiplayer: Your First Character as a Guest** (Options, Gameplay, or F10,
-  Multiplayer) decides how your character starts. **New Character** (the default): the game restarts once (about half
-  a minute), you make your hero in the game's character creator, and the game then joins your friend by itself.
-  **Copy of Your Own Save**: your character starts as a copy of your own newest save (your look, weapons, amps and the
-  rest), and you join at once.
-- **Every time after that** you continue the character you have with that friend: your game loads it first, then
-  joins (a few seconds longer than before).
-- **Saving:** the game saves your character as it always does (missions, checkpoints), and the mod saves it too: every
-  5 minutes, when the connection to the host ends (the host quit, or switched to another kind of game), when the host
-  sends you back to the title screen, and when you leave with Back to Single Player.
-- Your character goes with your name: with another name you get another character (it is a folder name, so the old
-  one is still there under the old name).
+- **Story Character** (the default): the hero from your own saves. Joining a friend, your game loads your newest save
+  first, then joins (a few seconds longer than before). What it earns online carries over to single player, and what
+  it earns in single player comes along online.
+- **Multiplayer Character:** one character for every online game, kept apart from your story in
+  `SunsetOverdriveReborn\MultiplayerCharacter`; single player still plays your story saves. Hosting with it, your world
+  is its world. **Multiplayer Character: Starts As** decides how it begins: **New Character** (the game restarts once,
+  about half a minute, you make your hero in the game's character creator, and the game then joins or hosts by itself)
+  or **Copy of Your Story Save** (your look, weapons, amps and the rest). With no story save yet, you play it anyway.
+- **Your story stays your own.** The game saves the world it is in, and in a friend's game that is your friend's
+  world, with their missions on; in a Chaos Squad match, the match's. So while you are in one, the game's saves go to
+  `SunsetOverdriveReborn\Sessions`, and your saves stay as they were. When it ends (Back to Single Player, the host
+  quits or sends you back, a match ends) the mod writes your character's save: everything your character has now,
+  with the missions of the save you came with. You continue right where your story was, with the earnings. A mission
+  of your friend's that was done with you is noted in `SunsetOverdriveReborn\MissionRecords.txt` (for later), and
+  does not change your story. If the game closes during a session, the save is written the next time it starts.
+- **Saving:** the game saves as it always does (missions, checkpoints), and the mod saves too: every 5 minutes, when
+  the connection to the host ends (the host quit, or switched to another kind of game), when the host sends you back
+  to the title screen, and when you leave with Back to Single Player.
 
 Everyone needs the same version of Sunset Overdrive Reborn (2.0 or later, the same for everyone) and the same Steam version of the game.
 
@@ -420,7 +441,8 @@ Game**, **New Game** and **Load Game** are single player, and **MULTIPLAYER** op
 
 In a game, the pause menu has a **MULTIPLAYER** tab after OPTIONS, with the game's own multiplayer icon and the game's
 own multiplayer page from the console version (the one that offered Chaos Squad). The mod fills its list: **Teleport
-to** each of the other players, **Play Chaos Squad** and **Play Online: Host This World** (from single player), **Switch
+to** each of the other players, **Find a Chaos Squad Match**, **Your Character Online** (story or multiplayer
+character), **Play Chaos Squad** and **Play Online: Host This World** (from single player), **Switch
 to Chaos Squad** and **Copy Invite Code** (while you host), and **Back to Single Player** (leaves the game the game's own
 way and continues your own save). Up and down choose, A (or a click) does it. The pause menu's **map**
 shows the other players where they are now, with their names, and moves them as they move.
@@ -587,26 +609,36 @@ Changelog
 -------
 
 **2.13**
-- New: **your own character in a friend's game.** A guest no longer joins as the game's default hero with what they
-  earn thrown away: each guest has a character of their own for each host (no limit on guests or hosts), in story
-  co-op, free roam and Chaos Squad alike, and it keeps everything they earn there (weapons, amps, traits, outfits,
-  money, their look) for the next time they join that friend. It lives on the guest's PC
-  (`SunsetOverdriveReborn\GuestSaves\<host> (<host id>)\<your name>`), separate from their own saves, which are never
-  touched; the host's world and story stay the host's.
-- New: **Multiplayer: Your First Character as a Guest** (Options, Gameplay, and F10): a new character (made in the
-  game's character creator; the game restarts once for it) or a copy of your own newest save (your look, weapons and
-  amps).
-- New: a guest's character is saved every 5 minutes, when the connection to the host ends, when the host sends them
-  back to the title screen, and when they leave with Back to Single Player.
+- New: **your character comes with you online.** Story co-op, free roam and Chaos Squad, as a guest or as the host:
+  your own hero, with everything it has, and everything it earns there stays with it (weapons, amps, traits, outfits,
+  money, levels, its look), saved on your own PC. Before, a guest joined as the game's default hero and what they
+  earned was thrown away.
+- New: **Multiplayer: Your Character** (Options, Gameplay; F10; the Host a Game and Find a Chaos Squad Match screens;
+  the pause menu's MULTIPLAYER tab): your **Story Character** (the default: what it earns online carries over to single
+  player and back) or a **Multiplayer Character** (one for every online game, kept apart from your story in
+  `SunsetOverdriveReborn\MultiplayerCharacter`). **Multiplayer Character: Starts As**: a new character (made in the
+  game's character creator; the game restarts once for it) or a copy of your story save.
+- New: **your story stays your own.** In a friend's game or a Chaos Squad match the game's saves go to
+  `SunsetOverdriveReborn\Sessions`; when it ends, your character's save is written with everything it has and the
+  missions of your own story (the save format and its checksum are the game's own). A friend's world, their missions,
+  or a match's missions never come into your story. Missions done in a friend's game are noted in
+  `SunsetOverdriveReborn\MissionRecords.txt`.
+- New: **Find a Chaos Squad Match** (Multiplayer screen, pause menu): joins whoever else is playing one, or hosts a
+  lobby the others join. 2 players or more: a 60 second countdown (8: at once); alone: the match starts after 2
+  minutes and others can still join; players waiting alone end up in one lobby. When the countdown ends the host is
+  taken to the first mission and the mod presses Y there to start it for everyone (if that does not take, the host is
+  asked to). The lobby shows at the bottom of the screen.
+- New: your character is saved every 5 minutes online, when the connection to the host ends, when the host sends you
+  back to the title screen, and when you leave with Back to Single Player.
 - Fixed: joining a friend in a story game could wait at the loading screen until the host's hero died and came back
   (a friend's world loaded around the place the host's own load began; a host who had moved away from it, even only
   by being knocked about while waiting, was never reached). It now loads around the host's hero, where the host is.
 - Fixed: leaving a friend's game (sent back by the host, or Back to Single Player) could stay on the loading screen
   for good; it now reaches the title screen in a few seconds.
-- Changed: when the save the game remembers playing last is not in your save folder (it was your guest character's,
-  or it was removed), CONTINUE goes on from your newest save instead of starting a new story from Horror Night.
+- Changed: when the save the game remembers playing last is not in your save folder (it was removed, or it was your
+  multiplayer character's), CONTINUE goes on from your newest save instead of starting a new story from Horror Night.
 - Changed: split screen players keep what they earn in a Chaos Squad match (in their own saves, as in story co-op).
-- Changed: everyone needs 2.13 to play together (the host now tells guests who they are, for their characters).
+- Changed: everyone needs 2.13 to play together (the host now tells the others who they are, for matchmaking).
 
 **2.12**
 - Fixed: **Lens Flare** off left the sun's lens flare on: its starburst, ghosts and rings, which the game draws as sprites over the picture while the sun is on screen. Only the flare from bright lights went. Now both go. Reported in #38.

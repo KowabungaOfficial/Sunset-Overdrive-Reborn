@@ -265,7 +265,7 @@ static bool StartSeats() {
         int want = cfg.gameType == 2 ? 2 : n > 4 ? 1 : 0;     // a Chaos Squad match as chosen; more than 4 (developer tests): free roam for up to 8
         if (cfg.gameType != want) { cfg.gameType = want; Log("Split screen: hosting %s", want ? "a free roam game (up to 8 players)" : "a story co-op game (up to 4 players)"); }
         if (want == 2) Log("Split screen: hosting a Chaos Squad match");
-        OnlineHost(); for (int t = 0; t < 40 && LinkRole() != 1; t++) Sleep(50);
+        extern bool g_splitHosting; g_splitHosting = true; OnlineHost(); g_splitHosting = false; for (int t = 0; t < 40 && LinkRole() != 1; t++) Sleep(50);
     }
     if (LinkRole() != 1) { snprintf(s_joinNote, sizeof s_joinNote, "Could not start: the game other players join could not be hosted (see the log)."); Log("Split screen: could not host the game the other players join"); return false; }
     RECT scr = ScreenOf(); SplitTiles(n, scr, s_tiles);
@@ -552,7 +552,34 @@ static HANDLE WINAPI Hook_CreateMutexW(LPSECURITY_ATTRIBUTES sa, BOOL own, LPCWS
     }
     return o_CreateMutexW(sa, own, name);
 }
+#ifdef SOR_DEV
+// Developer: with SunsetOverdriveReborn_testsaves.txt next to the game saying 1, every copy keeps its saves in
+// SunsetOverdriveReborn\TestSaves\Copy <n> (n: the copy's instance), first a copy of the player's own saves: tests that
+// play with "your own saves" never touch the real ones.
+static bool s_testSaves = false;
+bool TestSavesOn() { return s_testSaves; }
+static bool TestSavesWanted() {
+    char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\SunsetOverdriveReborn_testsaves.txt", ModDir());
+    FILE* f = fopen(p, "rb"); if (!f) return false; int c = fgetc(f); fclose(f); return c == '1';
+}
+#else
+bool TestSavesOn() { return false; }
+#endif
 void InstallSplit() {
+#ifdef SOR_DEV
+    if (!SplitGuest() && TestSavesWanted()) {
+        wchar_t mod[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, ModDir(), -1, mod, MAX_PATH);
+        _snwprintf(s_appData, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\TestSaves\\Copy %d", mod, g_instance);
+        wchar_t mine[MAX_PATH]; _snwprintf(mine, MAX_PATH, L"%ls\\Sunset\\Saves", s_appData);
+        if (GetFileAttributesW(mine) == INVALID_FILE_ATTRIBUTES) {
+            wchar_t la[MAX_PATH], theirs[MAX_PATH]; GetEnvironmentVariableW(L"LOCALAPPDATA", la, MAX_PATH); _snwprintf(theirs, MAX_PATH, L"%ls\\Sunset\\Saves", la);
+            MakeDirsW(mine); int n = CopySaves(theirs, mine); Log("dev: test saves: copy %d starts with a copy of the player's saves (%d file(s))", g_instance, n);
+        }
+        s_testSaves = true; Log("dev: test saves: this copy's saves are in %ls", mine);
+        HookExport("shell32.dll", "SHGetFolderPathW", (void*)Hook_SHGFP, (void**)&o_SHGFP);
+        return;
+    }
+#endif
     if (!SplitGuest()) return;
     PrepareSaves();
     MuteProcess(true);

@@ -76,14 +76,22 @@ Playing together (experimental)
   in F10 > Multiplayer). The pause menu's MULTIPLAYER tab > Teleport to a Friend takes you to any
   player at once, and the pause menu's map shows every player live, with their names.
   Everyone needs this mod (2.13) and the same Steam version of the game. No VPN needed.
-  Your character in a friend's game: you play your own character there (story co-op, free roam and
-  Chaos Squad), and it keeps everything you earn with that friend (weapons, amps, traits, outfits,
-  money, your look) for the next time. One character per friend who hosts, kept in
-  SunsetOverdriveReborn\GuestSaves\<host> (<id>)\<your name>; your own saves are never touched.
-  The first time: a new character (the game restarts once and you make your hero in the character
-  creator) or a copy of your own newest save: "Multiplayer: Your First Character as a Guest"
-  (Options, Gameplay, or F10). It is saved every 5 minutes, when the connection to the host ends,
-  when the host sends you back to the title screen and when you leave with Back to Single Player.
+  Your character online: your character comes with you into every online game, whoever hosts
+  (story co-op, free roam, Chaos Squad), and keeps everything it earns there (weapons, amps,
+  traits, outfits, money, levels, your look), saved on your own PC. "Multiplayer: Your Character"
+  (Options, Gameplay; F10; the Host a Game and Find a Chaos Squad Match screens; the pause menu's
+  MULTIPLAYER tab): Story Character (the default: what it earns online carries over to single
+  player and back) or Multiplayer Character (one for every online game, kept apart from your
+  story in SunsetOverdriveReborn\MultiplayerCharacter; it starts as a new character made in the
+  character creator, the game restarting once, or as a copy of your story save: "Multiplayer
+  Character: Starts As").
+  Your story stays your own: in a friend's game or a Chaos Squad match the game's saves go to
+  SunsetOverdriveReborn\Sessions; when it ends, your character's save is written with everything
+  it has now and the missions of your own story. A friend's missions done with you are noted in
+  SunsetOverdriveReborn\MissionRecords.txt (for later). If the game closes during a session, the
+  save is written the next time it starts. The mod also saves every 5 minutes online, when the
+  connection to the host ends, when the host sends you back to the title screen and when you
+  leave with Back to Single Player.
   Your name: asked the first time you choose MULTIPLAYER (type one or keep your Steam name; with a
   controller there is an on-screen keyboard: D-pad, A types, X deletes, Y done; with the keyboard and
   mouse you just type). Change it on the Multiplayer screen (Your Name), in Options > Gameplay >
@@ -119,8 +127,16 @@ Chaos Squad (new in 1.9)
   marker and press Y: after a countdown the mission starts for every player. At the end the game
   shows the score and the vote for the next mission, then starts it. Friends join the usual way
   (or with SPLIT SCREEN while the Game Type is Chaos Squad) and appear next to the host.
-  While a match is on, the game's saves go to SunsetOverdriveReborn\ChaosSquadSaves: your story
-  save never changes. Back on the title screen the match is over.
+  What you earn in the match stays with your character; the match's missions stay out of your
+  story. Back on the title screen the match is over.
+  Find a Chaos Squad Match (the Multiplayer screen, or the pause menu's MULTIPLAYER tab): pick the
+  character you bring (remembered), then you join whoever else is playing a matchmade match (a
+  lobby first, the fullest first; a match already on takes players too), or you host a lobby the
+  others join. 2 players or more: a 60 second countdown (8: at once). Alone: the match starts after
+  2 minutes and others can still join. Players waiting alone end up in one lobby. When the
+  countdown ends the host is taken to the first mission and the mod presses Y there to start it
+  for everyone (if that does not take, the host is asked to stand on its star and press Y). The
+  lobby shows at the bottom of the screen. A matchmade game is on the world list for everyone.
   From single player: the pause menu's MULTIPLAYER tab > Play Chaos Squad hosts a match in your
   world by itself; Back to Single Player ends it.
   The score screen shows your own name, and with one friend theirs too (with 3 players or more
@@ -161,11 +177,15 @@ Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.
 Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not affiliated with them.
 
 New in 2.13
-  - Your own character in a friend's game, one for each friend who hosts: it keeps everything you
-    earn there (weapons, amps, traits, outfits, money, your look) in story co-op, free roam and
-    Chaos Squad. Your own saves are never touched. New option: your first character as a guest (a
-    new character made in the character creator, or a copy of your own newest save).
-  - A guest's character is saved every 5 minutes and whenever the game with the host ends.
+  - Your character comes with you online (story co-op, free roam, Chaos Squad; guest or host) and
+    keeps everything it earns. New option "Multiplayer: Your Character": your story character (what
+    it earns carries over to single player and back) or a multiplayer character for every online
+    game (a new one from the character creator, or a copy of your story save).
+  - Your story stays your own: a friend's world or a Chaos Squad match never comes into your story
+    save; your character's save is written back when the session ends.
+  - Find a Chaos Squad Match: join whoever else is playing, or host a lobby the others join, with a
+    countdown; then the host is taken to the first mission to start it.
+  - Your character is saved every 5 minutes online and whenever a game with a host ends.
   - Fixed: joining a friend in a story game could wait at the loading screen until the host's hero
     died and came back. It now loads around the host's hero.
   - Fixed: leaving a friend's game (sent back by the host, or Back to Single Player) could stay on the

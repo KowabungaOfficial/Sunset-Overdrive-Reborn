@@ -6,35 +6,45 @@
 // 0. The game never deletes a save. Each time it saves, it writes a new file (a new date in its name) and deletes the
 //    one before; the Load Game menu deletes too. Every save the game deletes, or writes over, is moved (or copied) to
 //    SunsetOverdriveReborn\OldSaves\ instead, the last 500 kept there, so no save is ever lost to a bug or a mistake.
-// 2. A player who joins someone else's game is a guest in the host's world, and the game would save that world over the
-//    guest's own story. While a guest, every save the game writes, renames or deletes goes to
-//    SunsetOverdriveReborn\GuestSaves\ instead, so the guest's own progress is never touched.
-// 3. Guest characters (2.13): a player in someone else's game plays their own character there, kept in a save of
-//    their own for that host (GuestSaves\<host> (<host id>)\<player>\, guest.cpp). While it is in use the game
-//    sees only that folder: its save list, the save it loads, every save it writes and every one it deletes, so the
-//    player's own saves are never read for it nor written. A save the game deletes there goes to its Old folder.
+// 2. Sessions (2.13): a friend's game and a Chaos Squad match. The game saves the world it is in, and that world is the
+//    host's (or the match's), so while a session is on the game's saves go to SunsetOverdriveReborn\Sessions\. When it
+//    ends, the player's character gets its save back in its own folder: everything the character has from the
+//    session's last save, with the story (the missions) of the save it started from. See "sessions" below.
+// 3. The multiplayer character (2.13, guest.cpp): its own folder, SunsetOverdriveReborn\MultiplayerCharacter\. While it
+//    is in use the game sees only that folder: its save list, the save it loads, every save it writes and every one it
+//    deletes (a deleted one goes to its Old folder, the last 20 kept), so the player's story saves are left alone.
 #include "common.h"
+#include <string>
+#include <vector>
 
 static wchar_t s_root[MAX_PATH];    // the game's Saves folder under AppData Local, with the trailing backslash
 static size_t s_rootLen = 0;
-static wchar_t s_guest[MAX_PATH];   // the GuestSaves folder in the mod folder, with the trailing backslash
-static volatile LONG s_isGuest = 0;
-static wchar_t s_chaosDir[MAX_PATH];  // ChaosSquadSaves\Copy N in the mod folder, with the trailing backslash
-static volatile LONG s_chaos = 0;     // a Chaos Squad match is on: its saves go to s_chaosDir
-static wchar_t s_prof[MAX_PATH];      // a guest character's folder (with the trailing backslash), while s_profOn
-static volatile LONG s_profOn = 0;    // a guest character is in use: it comes before GuestSaves and ChaosSquadSaves
-static inline bool Redirected() { return s_profOn || s_isGuest || s_chaos; }
-static inline const wchar_t* RedirectBase() { return s_profOn ? s_prof : s_isGuest ? s_guest : s_chaosDir; }
-static inline const wchar_t* RedirectName() { return s_profOn ? L"your guest character" : s_isGuest ? L"GuestSaves" : L"ChaosSquadSaves"; }
+static volatile LONG s_isGuest = 0;  // in a friend's game: a session (below)
+static volatile LONG s_chaos = 0;     // a Chaos Squad match is on: a session too
+static bool s_sessChaos = false;      // the session had a Chaos Squad match in it
+static wchar_t s_prof[MAX_PATH];      // the multiplayer character's folder (with the trailing backslash), while s_profOn
+static volatile LONG s_profOn = 0;    // the multiplayer character is in use (guest.cpp)
+static wchar_t s_sess[MAX_PATH];      // the session folder: the game's saves while in a friend's game or a Chaos Squad match
+// A session (a friend's game, a Chaos Squad match) comes first: its saves go to the session folder, and when it ends the
+// character's save is written back where it came from (SessionEnd, below). Otherwise the multiplayer character's folder.
+static inline bool Session() { return s_isGuest || s_chaos; }
+static inline bool ProfMode() { return s_profOn && !Session(); }
+static inline bool Redirected() { return s_profOn || Session(); }
+static inline const wchar_t* RedirectBase() { return Session() ? s_sess : s_prof; }
+static inline const wchar_t* RedirectName() { return Session() ? L"this game's session saves" : L"your multiplayer character"; }
+static void SessionStart(); static void SessionEnd();
+bool SavesSessionOn() { return Session(); }
 
 bool SavesGuest() { return s_isGuest != 0; }
 bool SplitGuest();
 void SavesSetGuest(bool on) {
     if (SplitGuest()) return;     // split screen: this copy's saves are its own already
-    if (InterlockedExchange(&s_isGuest, on ? 1 : 0) != (on ? 1 : 0))
-        Log(on ? (s_profOn ? "Saves: you are a guest in a friend's game: the game's saves go to your guest character, your own are left alone"
-                           : "Saves: you are a guest in a friend's game: the game's saves now go to GuestSaves, your own are left alone")
-               : "Saves: back to your own game: saves go to your own save folder again");
+    bool was = Session();
+    if (InterlockedExchange(&s_isGuest, on ? 1 : 0) != (on ? 1 : 0)) {
+        Log(on ? "Saves: you are a guest in a friend's game: what your character earns is kept, the host's story and world are not"
+               : "Saves: back to your own game");
+        if (!was && Session()) SessionStart(); else if (was && !Session()) SessionEnd();
+    }
 }
 
 static void MakeDirs(const wchar_t* path) {     // every folder in path up to its last backslash
@@ -91,7 +101,9 @@ static bool KeepOld(const wchar_t* path, const wchar_t* rel, bool move) {
 // The game's own settings (Sunset_userprefs.save: brightness, display mode, controls, sound) are the player's in every
 // game, and stay in the player's own folder: before 2.07 a change made in a Chaos Squad match or as a guest went to the
 // copy, and the game was back to the old settings after it.
-static bool GuestPath(const wchar_t* in, wchar_t* out) {
+static bool MapTo(const wchar_t* base, const wchar_t* in, wchar_t* out);
+static bool GuestPath(const wchar_t* in, wchar_t* out) { return MapTo(RedirectBase(), in, out); }
+static bool MapTo(const wchar_t* base, const wchar_t* in, wchar_t* out) {
     if (!in || !s_rootLen) return false;
     if (in[0] == L'\\' && in[1] == L'\\' && (in[2] == L'?' || in[2] == L'.') && in[3] == L'\\') in += 4;
     size_t n = wcslen(in); if (n <= s_rootLen || n >= MAX_PATH) return false;
@@ -100,7 +112,7 @@ static bool GuestPath(const wchar_t* in, wchar_t* out) {
         wchar_t a = in[i] == L'/' ? L'\\' : in[i], b = s_root[i];
         if (towlower(a) != towlower(b)) return false;
     }
-    _snwprintf(out, MAX_PATH, L"%ls%ls", RedirectBase(), in + s_rootLen); out[MAX_PATH - 1] = 0;
+    _snwprintf(out, MAX_PATH, L"%ls%ls", base, in + s_rootLen); out[MAX_PATH - 1] = 0;
     for (wchar_t* c = out; *c; c++) if (*c == L'/') *c = L'\\';
     return true;
 }
@@ -109,10 +121,13 @@ static bool GuestPath(const wchar_t* in, wchar_t* out) {
 void SavesSetChaos(bool on) {
     // a split screen player's copy keeps its own saves in a match too (2.13): what they earn there stays with them
     if (SplitGuest()) { static bool told = false; if (on && !told) { told = true; Log("Saves: a Chaos Squad match: this split screen player's saves stay their own"); } return; }
-    if (InterlockedExchange(&s_chaos, on ? 1 : 0) != (on ? 1 : 0))
-        Log(on ? (s_profOn ? "Saves: a Chaos Squad match: the game's saves go to your guest character, your story saves are left alone"
-                           : "Saves: a Chaos Squad match: the game's saves now go to ChaosSquadSaves, your story saves are left alone")
-               : "Saves: the Chaos Squad match is over: saves go to your own save folder again");
+    bool was = Session();
+    if (InterlockedExchange(&s_chaos, on ? 1 : 0) != (on ? 1 : 0)) {
+        Log(on ? "Saves: a Chaos Squad match: what your character earns is kept, the match's missions stay out of your story"
+               : "Saves: the Chaos Squad match is over");
+        if (on) s_sessChaos = true;
+        if (!was && Session()) SessionStart(); else if (was && !Session()) SessionEnd();
+    }
 }
 
 #ifdef SOR_DEV
@@ -179,7 +194,9 @@ static bool StaleSave(const wchar_t* path, wchar_t* newest) {
 }
 // A save the game deletes in a guest character's folder (each autosave deletes the one before) goes to its Old folder,
 // the last 20 kept there.
-static void ProfileKeepOld(const wchar_t* path) {
+static void ProfileKeepOldIn(const wchar_t* prof, const wchar_t* path);
+static void ProfileKeepOld(const wchar_t* path) { ProfileKeepOldIn(s_prof, path); }
+static void ProfileKeepOldIn(const wchar_t* s_prof, const wchar_t* path) {
     const wchar_t* base = wcsrchr(path, L'\\'); base = base ? base + 1 : path;
     if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return;
     wchar_t old[MAX_PATH]; _snwprintf(old, MAX_PATH, L"%lsOld\\%ls", s_prof, base); old[MAX_PATH - 1] = 0; MakeDirs(old);
@@ -192,15 +209,191 @@ static void ProfileKeepOld(const wchar_t* path) {
     while (k > 20) { int o = 0; for (int i = 1; i < k; i++) if (CompareFileTime(&f[i].t, &f[o].t) < 0) o = i;
         wchar_t p[MAX_PATH]; _snwprintf(p, MAX_PATH, L"%lsOld\\%ls", s_prof, f[o].n); t_keeping++; DeleteFileW(p); t_keeping--; f[o] = f[--k]; }
 }
+// ------------------------------------------------------------ sessions: a friend's game, a Chaos Squad match
+// The game saves the world it is in. In a friend's game that world is the host's, with the host's missions on, and in a
+// Chaos Squad match the match's riot missions are on: a save of it, played later in single player, came back with the
+// match's mission as the one to do ("Raise flags in the Harbor District") and the riot missions in its mission table.
+// So while a session is on, the game's saves go to the session folder (Sessions\Copy <n>), the character's own saves
+// are left as they were, and when the session ends the mod writes the character's save: the session's last save (the
+// look, the outfits, the weapons and amps, money, levels, everything the character has now) with the story of the save
+// the session started from (its mission table, and the mission it shows as the one to do). That save gets the name of
+// the session's last save, which is the save the game remembers playing last, so CONTINUE goes on from it. The save the
+// session started from goes to OldSaves (the game had deleted it when it first saved in the session), and so do the
+// session's saves. A game that closes during a session gets its save written at the next start (Sessions\...\from.txt).
+//
+// The save format (Insomniac's DAT1): "1TAD", 6, the size, the number of sections, then for each section its id, offset
+// and size; names; the sections (16-byte aligned); zeros to 16 bytes; and a CRC-64 of everything before it (the game's
+// own, Sunset.exe +0x1e41f90: the reflected ECMA-182 table, starting from 0xC96C5795D7870F42, no final xor). The mission
+// table is the section "M9SN" (id 0xeb364589); the mission shown as the one to do is in the section "GAME" (0xd436a987).
+static const uint32_t kMissionSec = 0xeb364589, kGameSec = 0xd436a987;
+static uint64_t SaveCrc(const uint8_t* b, size_t n) {
+    static uint64_t T[256]; static bool ready = false;
+    if (!ready) { for (int i = 0; i < 256; i++) { uint64_t c = (uint64_t)i; for (int j = 0; j < 8; j++) c = (c & 1) ? (c >> 1) ^ 0xC96C5795D7870F42ULL : c >> 1; T[i] = c; } ready = true; }
+    uint64_t c = 0xC96C5795D7870F42ULL; for (size_t i = 0; i < n; i++) c = T[(c ^ b[i]) & 0xff] ^ (c >> 8); return c;
+}
+struct SaveSec { uint32_t id, off, size; };
+static bool ParseSave(const std::string& d, std::vector<SaveSec>& out) {
+    out.clear();
+    if (d.size() < 40 || memcmp(d.data(), "1TAD", 4)) return false;
+    uint64_t crc; memcpy(&crc, d.data() + d.size() - 8, 8); if (crc != SaveCrc((const uint8_t*)d.data(), d.size() - 8)) return false;
+    uint32_t n; memcpy(&n, d.data() + 12, 4); if (!n || n > 64 || 16 + 12ull * n > d.size()) return false;
+    for (uint32_t i = 0; i < n; i++) { SaveSec x; memcpy(&x, d.data() + 16 + 12 * i, 12); if ((uint64_t)x.off + x.size > d.size() - 8 || x.off < 16 + 12 * n) return false; out.push_back(x); }
+    return true;
+}
+static const SaveSec* FindSec(const std::vector<SaveSec>& v, uint32_t id) { for (const SaveSec& x : v) if (x.id == id) return &x; return nullptr; }
+// The character's save: the session's last save (s) with the mission table and the mission to do of the save it started
+// from (p). changed: missions whose state differs between the two (what the session did).
+static bool MergeStory(const std::string& s, const std::string& p, std::string& out, int* changed) {
+    std::vector<SaveSec> ss, ps; if (!ParseSave(s, ss) || !ParseSave(p, ps)) return false;
+    const SaveSec* pm = FindSec(ps, kMissionSec); if (!pm || !FindSec(ss, kMissionSec)) return false;
+    std::vector<SaveSec> order = ss; for (size_t i = 0; i < order.size(); i++) for (size_t j = i + 1; j < order.size(); j++) if (order[j].off < order[i].off) std::swap(order[i], order[j]);
+    out.assign(s.data(), order[0].off);
+    std::vector<SaveSec> placed = ss;
+    for (const SaveSec& x : order) {
+        while (out.size() % 16) out.push_back(0);
+        std::string data = x.id == kMissionSec ? p.substr(pm->off, pm->size) : s.substr(x.off, x.size);
+        if (x.id == kGameSec) {     // the mission shown as the one to do: a mission id after the same fields in both
+            const SaveSec* pg = FindSec(ps, kGameSec); static const char mid[8] = { 0, 0, 0, 0, 3, 0, 0, 0 };
+            if (pg && pg->size >= 0x7c && data.size() >= 0x7c && !memcmp(data.data(), p.data() + pg->off, 0x60) && !memcmp(data.data() + 0x70, mid, 8) && !memcmp(p.data() + pg->off + 0x70, mid, 8))
+                memcpy(&data[0x78], p.data() + pg->off + 0x78, 4);
+            else Log("Saves: the save's GAME section is not laid out as expected: its mission to do is left as the session's");
+        }
+        for (SaveSec& y : placed) if (y.id == x.id) { y.off = (uint32_t)out.size(); y.size = (uint32_t)data.size(); }
+        out += data;
+    }
+    uint32_t size = (uint32_t)out.size(); memcpy(&out[8], &size, 4);
+    for (size_t i = 0; i < placed.size(); i++) memcpy(&out[16 + 12 * i], &placed[i], 12);
+    while (out.size() % 16) out.push_back(0);
+    out.append(8, '\0'); uint64_t crc = SaveCrc((const uint8_t*)out.data(), out.size() - 8); memcpy(&out[out.size() - 8], &crc, 8);
+    if (changed) {      // the mission table: "M9SN", the number of missions, then 13 bytes each (id, state, ...)
+        *changed = 0; const SaveSec* sm = FindSec(ss, kMissionSec); uint32_t n1, n2; memcpy(&n1, s.data() + sm->off + 4, 4); memcpy(&n2, p.data() + pm->off + 4, 4);
+        if (n1 == n2 && 8 + 13ull * n1 <= sm->size && 8 + 13ull * n2 <= pm->size)
+            for (uint32_t i = 0; i < n1; i++) if (memcmp(s.data() + sm->off + 8 + 13 * i, p.data() + pm->off + 8 + 13 * i, 5)) (*changed)++;
+    }
+    return true;
+}
+static bool ReadAll(const wchar_t* path, std::string& out) {
+    t_keeping++; HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); t_keeping--;
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz; bool ok = GetFileSizeEx(h, &sz) && sz.QuadPart > 0 && sz.QuadPart < (32 << 20);
+    if (ok) { out.resize((size_t)sz.QuadPart); DWORD got = 0; ok = ReadFile(h, &out[0], (DWORD)out.size(), &got, nullptr) && got == out.size(); }
+    CloseHandle(h); return ok;
+}
+static bool WriteAll(const wchar_t* path, const std::string& d) {
+    t_keeping++; HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr); t_keeping--;
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD put = 0; bool ok = WriteFile(h, d.data(), (DWORD)d.size(), &put, nullptr) && put == d.size(); FlushFileBuffers(h); CloseHandle(h);
+    if (!ok) { t_keeping++; DeleteFileW(path); t_keeping--; }
+    return ok;
+}
+// The newest save one folder down (base\<id>\*.save): its full path (false: none).
+static bool NewestUnder(const wchar_t* base, wchar_t* out) {
+    wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", base); WIN32_FIND_DATAW d; FILETIME bt = {}; bool any = false;
+    t_keeping++; HANDLE h = FindFirstFileW(pat, &d);
+    if (h != INVALID_HANDLE_VALUE) {
+        do if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && d.cFileName[0] != L'.' && _wcsicmp(d.cFileName, L"Old")) {
+            wchar_t sub[MAX_PATH], one[MAX_PATH]; _snwprintf(sub, MAX_PATH, L"%ls%ls\\", base, d.cFileName);
+            wchar_t p2[MAX_PATH]; _snwprintf(p2, MAX_PATH, L"%ls*.save", sub); WIN32_FIND_DATAW e; HANDLE g = FindFirstFileW(p2, &e);
+            if (g != INVALID_HANDLE_VALUE) { do if (!(e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !IsPrefs(e.cFileName) && CompareFileTime(&e.ftLastWriteTime, &bt) > 0) {
+                bt = e.ftLastWriteTime; _snwprintf(one, MAX_PATH, L"%ls%ls", sub, e.cFileName); wcscpy(out, one); any = true; } while (FindNextFileW(g, &e)); FindClose(g); }
+        } while (FindNextFileW(h, &d));
+        FindClose(h);
+    }
+    t_keeping--; return any;
+}
+static void FromFile(wchar_t* out) { _snwprintf(out, MAX_PATH, L"%lsfrom.txt", s_sess); }
+// The session's saves go to OldSaves\Sessions (the last 500 saves are kept there with the others).
+static void SessionToOld() {
+    wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", s_sess); WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW(pat, &d);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && d.cFileName[0] != L'.') {
+        wchar_t p2[MAX_PATH]; _snwprintf(p2, MAX_PATH, L"%ls%ls\\*.save", s_sess, d.cFileName); WIN32_FIND_DATAW e; HANDLE g = FindFirstFileW(p2, &e);
+        if (g != INVALID_HANDLE_VALUE) { do if (!(e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+            wchar_t full[MAX_PATH], rel[MAX_PATH]; _snwprintf(full, MAX_PATH, L"%ls%ls\\%ls", s_sess, d.cFileName, e.cFileName); _snwprintf(rel, MAX_PATH, L"Sessions\\%ls\\%ls", d.cFileName, e.cFileName);
+            if (!KeepOld(full, rel, true)) { t_keeping++; DeleteFileW(full); t_keeping--; } } while (FindNextFileW(g, &e)); FindClose(g); }
+    } while (FindNextFileW(h, &d));
+    FindClose(h);
+}
+// The game records what the session did to the story: missions whose state changed, one line each, for later (a friend's
+// mission that was done with them).
+static void RecordMissions(const std::string& s, const std::string& p, bool chaos, const wchar_t* who) {
+    std::vector<SaveSec> ss, ps; if (!ParseSave(s, ss) || !ParseSave(p, ps)) return;
+    const SaveSec* sm = FindSec(ss, kMissionSec); const SaveSec* pm = FindSec(ps, kMissionSec); if (!sm || !pm) return;
+    uint32_t n1, n2; memcpy(&n1, s.data() + sm->off + 4, 4); memcpy(&n2, p.data() + pm->off + 4, 4);
+    if (n1 != n2 || 8 + 13ull * n1 > sm->size || 8 + 13ull * n2 > pm->size) return;
+    char path[MAX_PATH]; extern bool TestSavesOn();
+    if (TestSavesOn()) snprintf(path, sizeof path, "%s\\SunsetOverdriveReborn\\TestSaves\\MissionRecords %d.txt", ModDir(), g_instance);     // developer test copies
+    else snprintf(path, sizeof path, "%s\\SunsetOverdriveReborn\\MissionRecords.txt", ModDir());
+    FILE* f = nullptr; SYSTEMTIME t; GetLocalTime(&t);
+    for (uint32_t i = 0; i < n1; i++) {
+        const uint8_t* a = (const uint8_t*)s.data() + sm->off + 8 + 13 * i; const uint8_t* b = (const uint8_t*)p.data() + pm->off + 8 + 13 * i;
+        if (!memcmp(a, b, 5)) continue;
+        if (!f) f = fopen(path, "ab"); if (!f) return;
+        uint32_t id; memcpy(&id, a, 4);
+        fprintf(f, "%04d-%02d-%02d %02d:%02d\t%s\t%s\tmission %08x\t%u -> %u\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, chaos ? "Chaos Squad" : "a friend's game", who[0] == L'm' ? "multiplayer character" : "story character", id, b[4], a[4]);
+    }
+    if (f) fclose(f);
+}
+static wchar_t s_from[MAX_PATH];        // the save the session started from
+static void SessionStart() {
+    const wchar_t* base = s_profOn ? s_prof : s_root; *s_from = 0; s_sessChaos = s_chaos != 0;
+    SessionToOld();                      // what an earlier session left
+    if (!NewestUnder(base, s_from)) { Log("Saves: a session starts, and your character has no save yet: its saves stay in the session"); return; }
+    MakeDirs(s_sess); wchar_t ff[MAX_PATH]; FromFile(ff);
+    if (FILE* f = _wfopen(ff, L"wb")) { char u[MAX_PATH * 3]; WideCharToMultiByte(CP_UTF8, 0, s_from, -1, u, sizeof u, nullptr, nullptr); fprintf(f, "%s\n%d\n", u, s_chaos ? 1 : 0); fclose(f); }
+    Log("Saves: a session starts from %ls: the game's saves go to the session; your saves are left as they are until it ends", wcsrchr(s_from, L'\\') + 1);
+}
+// Writes the character's save from the session (from: the save it started from). True: done, or nothing to do.
+static bool WriteCharacterSave(const wchar_t* from, bool chaos) {
+    wchar_t last[MAX_PATH];
+    if (!*from || !NewestUnder(s_sess, last)) { Log("Saves: the session wrote no save: your saves stay as they were"); return true; }
+    std::string s, p, m; int changed = 0;
+    for (int k = 0; k < 20; k++) { if (ReadAll(last, s)) { std::vector<SaveSec> v; if (ParseSave(s, v)) break; } s.clear(); Sleep(100); }      // the game may still be writing it
+    if (s.empty()) { Log("Saves: the session's last save could not be read: your saves stay as they were (the session's are in %ls)", s_sess); return false; }
+    if (!ReadAll(from, p)) { Log("Saves: the save the session started from is gone: your saves stay as they were (the session's are in %ls)", s_sess); return false; }
+    if (!MergeStory(s, p, m, &changed)) { Log("Saves: the saves are not laid out as expected: your saves stay as they were (the session's are in %ls)", s_sess); return false; }
+    const wchar_t* name = wcsrchr(last, L'\\') + 1;
+    wchar_t dir[MAX_PATH]; wcsncpy(dir, from, MAX_PATH - 1); dir[MAX_PATH - 1] = 0; wchar_t* sl = wcsrchr(dir, L'\\'); if (!sl) return false; sl[1] = 0;
+    wchar_t to[MAX_PATH]; _snwprintf(to, MAX_PATH, L"%ls%ls", dir, name); to[MAX_PATH - 1] = 0;
+    if (GetFileAttributesW(to) != INVALID_FILE_ATTRIBUTES) { Log("Saves: %ls is in your saves already: left as it is", name); return false; }
+    if (!WriteAll(to, m)) { Log("Saves: your character's save could not be written (%lu): your saves stay as they were", GetLastError()); return false; }
+    RecordMissions(s, p, chaos, s_rootLen && !_wcsnicmp(from, s_root, s_rootLen) ? L"story" : L"mp");
+    Log("Saves: your character's save from the %s: %ls (everything it has now, with your own story: %d mission(s) the %s changed were left as they were)",
+        chaos ? "Chaos Squad match" : "friend's game", name, changed, chaos ? "match" : "friend's game");
+    // the save it started from: the game deleted it when it first saved in the session
+    if (_wcsicmp(from, to)) {
+        if (s_rootLen && !_wcsnicmp(from, s_root, s_rootLen)) KeepOld(from, from + s_rootLen, true);
+        else { wchar_t prof[MAX_PATH]; wcscpy(prof, dir); prof[wcslen(prof) - 1] = 0; wchar_t* up = wcsrchr(prof, L'\\'); if (up) { up[1] = 0; ProfileKeepOldIn(prof, from); } }   // the multiplayer character's Old folder
+    }
+    return true;
+}
+static void SessionEnd() {
+    wchar_t ff[MAX_PATH]; FromFile(ff);
+    if (WriteCharacterSave(s_from, s_sessChaos)) { SessionToOld(); t_keeping++; DeleteFileW(ff); t_keeping--; }
+    *s_from = 0; s_sessChaos = false;
+}
+// At the start: a session that did not end (the game closed in it) gets the character's save written now.
+static void SessionLeftover() {
+    wchar_t ff[MAX_PATH]; FromFile(ff); FILE* f = _wfopen(ff, L"rb"); if (!f) return;
+    char u[MAX_PATH * 3] = ""; int chaos = 0; if (fgets(u, sizeof u, f)) { size_t l = strlen(u); while (l && (u[l - 1] == '\n' || u[l - 1] == '\r')) u[--l] = 0; } if (fscanf(f, "%d", &chaos) != 1) chaos = 0; fclose(f);
+    wchar_t from[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, u, -1, from, MAX_PATH);
+    Log("Saves: the game closed during a session last time: your character's save is written now");
+    if (WriteCharacterSave(from, chaos != 0)) { SessionToOld(); t_keeping++; DeleteFileW(ff); t_keeping--; }
+}
+
 static HANDLE WINAPI Hook_CreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags, HANDLE tmpl) {
     if (t_keeping) return o_CreateFileW(name, access, share, sa, disp, flags, tmpl);
     wchar_t g[MAX_PATH];
     if (Redirected() && GuestPath(name, g)) {
         bool writes = (access & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE)) || disp == CREATE_ALWAYS || disp == CREATE_NEW || disp == TRUNCATE_EXISTING;
-        // reads go to the guest copy once there is one; a guest character's folder is the only one the game sees
-        if (writes || s_profOn || GetFileAttributesW(g) != INVALID_FILE_ATTRIBUTES) {
+        // in a session: writes, and reads of what it wrote, go to the session folder; other reads are the character's own
+        // save (in the multiplayer character's folder when it is in use). Otherwise the multiplayer character's folder is
+        // the only one the game sees.
+        if (Session() && !writes && GetFileAttributesW(g) == INVALID_FILE_ATTRIBUTES) {
+            if (s_profOn && MapTo(s_prof, name, g)) { wchar_t nw[MAX_PATH]; if (StaleSave(g, nw)) wcscpy(g, nw); return o_CreateFileW(g, access, share, sa, disp, flags, tmpl); }
+        } else if (writes || s_profOn || GetFileAttributesW(g) != INVALID_FILE_ATTRIBUTES) {
             if (writes) MakeDirs(g);
-            wchar_t nw[MAX_PATH]; if (!writes && s_profOn && StaleSave(g, nw)) wcscpy(g, nw);
+            wchar_t nw[MAX_PATH]; if (!writes && ProfMode() && StaleSave(g, nw)) wcscpy(g, nw);
             static int shown = 0; if ((writes || s_profOn) && shown++ < 40) Log("Saves: save %s %ls (%ls)", writes ? "written to" : "read from", RedirectName(), g + wcslen(RedirectBase()));
             return o_CreateFileW(g, access, share, sa, disp, flags, tmpl);
         }
@@ -226,8 +419,9 @@ static BOOL WINAPI Hook_DeleteFileW(LPCWSTR name) {
     FTRACE("delete", name, nullptr, 0);
     wchar_t g[MAX_PATH];
     if (Redirected() && GuestPath(name, g)) {
-        if (s_profOn) { ProfileKeepOld(g); return TRUE; }
-        Log("Saves: the game deleted a save while you were a guest or in a Chaos Squad match: only the copy in %ls was removed (%ls)", RedirectName(), g + wcslen(RedirectBase())); o_DeleteFileW(g); return TRUE; }
+        if (ProfMode()) { ProfileKeepOld(g); return TRUE; }
+        static int told = 0; if (told++ < 12) Log("Saves: the game deleted a save in a session: only the copy in %ls was removed (%ls)", RedirectName(), g + wcslen(RedirectBase()));
+        o_DeleteFileW(g); return TRUE; }
     if (const wchar_t* rel = SaveRel(name)) {
         if (WrittenJustNow(rel) && GetFileAttributesW(name) != INVALID_FILE_ATTRIBUTES) {
             static int told = 0; if (told++ < 8) Log("Saves: the game saved twice in one second and went to delete the save it had just written (%ls): it stays", rel);
@@ -244,7 +438,7 @@ static BOOL WINAPI Hook_MoveFileExW(LPCWSTR from, LPCWSTR to, DWORD fl) {
     wchar_t a[MAX_PATH], b[MAX_PATH];
     if (Redirected() && (GuestPath(from, a) || GuestPath(to, b))) {
         const wchar_t* f = GuestPath(from, a) ? a : from; const wchar_t* t = to && GuestPath(to, b) ? b : to;
-        if (!to && s_profOn) { ProfileKeepOld(f); return TRUE; }      // a delete
+        if (!to && ProfMode()) { ProfileKeepOld(f); return TRUE; }      // a delete
         if (t) MakeDirs(t);
         return o_MoveFileExW(f, t, fl);
     }
@@ -525,9 +719,11 @@ void InstallSaves() {
     if (split) { _snwprintf(s_root, MAX_PATH, L"%ls\\Sunset\\Saves\\", split); s_rootLen = wcslen(s_root); }
     else if (GetEnvironmentVariableW(L"LOCALAPPDATA", la, MAX_PATH)) { _snwprintf(s_root, MAX_PATH, L"%ls\\Sunset\\Saves\\", la); s_rootLen = wcslen(s_root); }
     wchar_t mod[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, ModDir(), -1, mod, MAX_PATH);
-    _snwprintf(s_guest, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\GuestSaves\\", mod);
-    _snwprintf(s_chaosDir, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\ChaosSquadSaves\\Copy %d\\", mod, g_instance);
-    if (split) _snwprintf(s_old, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\OldSaves\\Split screen copy %d\\", mod, g_instance);
+    extern bool TestSavesOn();
+    if (split && TestSavesOn()) _snwprintf(s_sess, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\TestSaves\\Sessions %d\\", mod, g_instance);
+    else _snwprintf(s_sess, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\Sessions\\Copy %d\\", mod, g_instance);
+    if (split && TestSavesOn()) _snwprintf(s_old, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\TestSaves\\OldSaves %d\\", mod, g_instance);   // developer test copies
+    else if (split) _snwprintf(s_old, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\OldSaves\\Split screen copy %d\\", mod, g_instance);
     else _snwprintf(s_old, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\OldSaves\\", mod);
     if (!s_rootLen) { Log("Saves: the save folder was not found"); return; }
     const char* kb = GetModuleHandleA("kernelbase.dll") ? "kernelbase.dll" : "kernel32.dll";
@@ -539,7 +735,8 @@ void InstallSaves() {
     HookExport(kb, "FindFirstFileW", (void*)Hook_FindFirstFileW, (void**)&o_FindFirstFileW);
     HookExport(kb, "FindNextFileW", (void*)Hook_FindNextFileW, (void**)&o_FindNextFileW);
     HookExport(kb, "FindClose", (void*)Hook_FindClose, (void**)&o_FindClose);
-    if (g_instance == 1) CloseHandle(CreateThread(nullptr, 0, BackupThread, nullptr, 0, nullptr));
+    SessionLeftover();
+    if (g_instance == 1 && !TestSavesOn()) CloseHandle(CreateThread(nullptr, 0, BackupThread, nullptr, 0, nullptr));
 }
 
 // How many saves the title screen can show (every .save but the settings, in the save folder's account folders).
@@ -566,16 +763,18 @@ bool SavesProfileOn() { return s_profOn != 0; }
 const wchar_t* SavesProfileDir() { return s_profOn ? s_prof : L""; }
 // dir: the character's folder (with or without the trailing backslash), or null to stop using it.
 void SavesSetProfile(const wchar_t* dir) {
-    if (!dir || !*dir) { if (InterlockedExchange(&s_profOn, 0)) { InterlockedExchange(&s_afterProfile, 1); Log("Saves: your guest character is put away: the game sees your own saves again"); } return; }
+    if (!dir || !*dir) { if (InterlockedExchange(&s_profOn, 0)) { InterlockedExchange(&s_afterProfile, 1); Log("Saves: your multiplayer character is put away: the game sees your own saves again"); } return; }
     if (s_profOn && !_wcsicmp(dir, s_prof)) return;
     InterlockedExchange(&s_profOn, 0);
     _snwprintf(s_prof, MAX_PATH - 1, L"%ls", dir); size_t l = wcslen(s_prof); if (l && s_prof[l - 1] != L'\\') wcscat(s_prof, L"\\");
     MakeDirs(s_prof);
     InterlockedExchange(&s_profOn, 1);
-    Log("Saves: your guest character is in use (%ls): the game sees only its saves, yours are left alone", s_prof);
+    Log("Saves: your multiplayer character is in use (%ls): the game sees only its saves, your story saves are left alone", s_prof);
 }
 // Saves the character has (its folder must be in use).
 int SavesProfileCount() { return s_profOn ? CountIn(s_prof) : 0; }
+// The player's own (story) saves, whatever folder is in use.
+int SavesOwnCount() { return s_rootLen ? CountIn(s_root) : 0; }
 // The guest character starts as a copy of the player's own newest save (their look, weapons, amps and the rest).
 // The player's own save is only read.
 bool SavesCopyOwnNewest() {

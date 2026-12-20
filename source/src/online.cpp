@@ -154,16 +154,21 @@ static void InfoJson(std::string& j, int players) {
     JOut o; o.Raw("{\"name\":"); o.Str(PlayerDisplayName()); j = o.Text();
     char t[400]; snprintf(t, sizeof t, ",\"players\":%d,\"max\":%d,\"world\":%s,\"v\":\"%s\"", players, LinkMaxPlayers(), InWorld() ? "true" : "false", SOR_VERSION); j += t;
     if (up) { snprintf(t, sizeof t, ",\"addr\":\"%s:%d\"", pub, LinkPort()); j += t; }
+    extern int MmAnnounce(int*); int st = 0; int mm = MmAnnounce(&st);      // a matchmade Chaos Squad game (mm.cpp)
+    snprintf(t, sizeof t, ",\"mm\":%d,\"st\":%d,\"id\":\"%s\"", mm, st, cfg.playerId); j += t;
     j += "}";
 }
+bool g_splitHosting = false;     // split.cpp hosts for split screen (player 1 keeps their own saves)
 void OnlineHost() {
     s_stayInWorld = false; if (!s_ok) return;
+    extern bool GuestForHosting(); if (!g_splitHosting && !GuestForHosting()) return;     // the multiplayer character, when chosen
     MakeCode(s_code);
-    if (!LinkHost(cfg.mpPublic ? "" : s_code)) { Status("Could not host: the mod's port (%d) is in use by another program", 39750); *s_code = 0; return; }
+    extern bool MmHosting(); bool pub = cfg.mpPublic || MmHosting();      // a matchmade lobby is on the world list for everyone
+    if (!LinkHost(pub ? "" : s_code)) { Status("Could not host: the mod's port (%d) is in use by another program", 39750); *s_code = 0; return; }
     if (cfg.netMode == 0) { NetOpenPort(LinkPort()); snprintf(s_how, sizeof s_how, "Internet: players connect to this PC (port %d, opened on your router if it allows), or through P2P", LinkPort()); }
     else if (cfg.netMode == 1) snprintf(s_how, sizeof s_how, "P2P: players connect through both routers, or a relay");
     else snprintf(s_how, sizeof s_how, "Your network only: players on this network see the game in their list");
-    if (cfg.netMode <= 1) { std::string info; InfoJson(info, 1); P2pHost(cfg.mpPublic != 0, s_code, LinkPort(), info.c_str()); }
+    if (cfg.netMode <= 1) { std::string info; InfoJson(info, 1); P2pHost(pub, s_code, LinkPort(), info.c_str()); }
     Status("Hosting: invite code %s", s_code);
     RunOnGameThread(Host, nullptr);
 }
@@ -186,6 +191,7 @@ void OnlineTick() {
         s_hosting = false; if (LinkRole() == 1) { LinkStop(); P2pUnhost(); *s_code = 0; *s_how = 0; Status("Stopped hosting"); } }
     extern void CoopTick(bool guest); CoopTick(online && st == 9 && !host && !s_hosting);
     extern void GuestTick(bool); GuestTick(online && st == 9 && !host && !s_hosting);
+    extern void MmTick(); MmTick();
     bool linkHost = LinkRole() == 1; int players = linkHost ? LinkPlayers() : 0;
     extern void LinkSetInWorld(bool); if (linkHost) LinkSetInWorld(InWorld());
     {   static ULONGLONG nextPos = 0; ULONGLONG now = GetTickCount64();       // where this PC's hero is, for the names over heroes
@@ -194,7 +200,8 @@ void OnlineTick() {
     extern void WorldListTick(bool, int, bool, int, const char*); WorldListTick(linkHost, players, InWorld(), linkHost ? LinkPort() : 0, cfg.mpPublic ? "" : s_code);
     if (linkHost && cfg.netMode <= 1) {          // keep the world list entry up to date
         ULONGLONG now = GetTickCount64();
-        if ((players != s_lastPlayers || InWorld() != s_lastWorld) && now - s_lastInfo > 10000) { s_lastPlayers = players; s_lastWorld = InWorld(); s_lastInfo = now; std::string info; InfoJson(info, players); P2pInfo(info.c_str()); }
+        extern int MmAnnounce(int*); int mst = 0; int mmk = MmAnnounce(&mst) * 2 + mst; static int s_lastMm = -1;
+        if ((players != s_lastPlayers || InWorld() != s_lastWorld || mmk != s_lastMm) && now - s_lastInfo > 4000) { s_lastPlayers = players; s_lastWorld = InWorld(); s_lastMm = mmk; s_lastInfo = now; std::string info; InfoJson(info, players); P2pInfo(info.c_str()); }
     }
     bool joining = (css >= 4 && css <= 7) || (online && st >= 1 && st <= 9);
     InterlockedExchange(&s_inFriends, !(host || s_hosting || s_hostWait) && joining ? 1 : 0);
@@ -298,6 +305,7 @@ int OnlineList(WorldListItem* out, int max) {
     if (*s_code) { int k = 0; for (int i = 0; i < n; i++) if (_stricmp(out[i].code, s_code)) out[k++] = out[i]; n = k; }   // not this copy's own game
     if (cfg.netMode <= 1 && n < max) { char peers[32][96]; int k = P2pList(out + n, max - n > 32 ? 32 : max - n, peers);
         for (int i = 0; i < k; i++) { snprintf(out[n + i].peer, sizeof out[n + i].peer, "%s", peers[i]); out[n + i].lan = false; out[n + i].code[0] = 0; out[n + i].port = 0; } n += k; }
+    if (LinkRole() == 1) { int k = 0; for (int i = 0; i < n; i++) if (strcmp(out[i].hostId, cfg.playerId)) out[k++] = out[i]; n = k; }     // this copy's own game, from the world list
     return n;
 }
 void OnlineRefreshList() { if (cfg.netMode <= 1) P2pSearch(); }

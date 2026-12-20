@@ -324,13 +324,36 @@ void DevPadConnect() {
     struct { DWORD size, type, reserved; GUID cls; wchar_t name[2]; } static dev = { sizeof dev, 5 /* DBT_DEVTYP_DEVICEINTERFACE */, 0,
         { 0x4D1E55B2, 0xF16F, 0x11CF, { 0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30 } }, { 0 } };
     if (HWND w = GameWindow()) { PostMessageW(w, WM_DEVICECHANGE, 0x8000 /* DBT_DEVICEARRIVAL */, (LPARAM)&dev); PostMessageW(w, WM_DEVICECHANGE, 0x0007 /* DBT_DEVNODES_CHANGED */, 0); }
-    Log("dev: virtual controller connected");
+    Log("Controllers: a virtual controller is connected (for the mod's own button press)");
 }
 // Any controller plugged in (for "Controller only": without one, the keyboard and mouse must keep working).
 bool PadConnected() { for (int i = 0; i < kMax; i++) if (s_slot[i].js) return true; return s_vconnected != 0; }
 static volatile LONG s_gameCalls[4];
 int PadCalls(int i) { return i >= 0 && i < 4 ? (int)s_gameCalls[i] : 0; }
+// Matchmade Chaos Squad (mm.cpp): the game gets a button pressed for a moment (the host starting the match's first
+// mission at its marker). With no controller plugged in, a virtual one is connected for it (it stays connected and
+// presses nothing else: a controller that went away would pause the game).
+static volatile LONG s_gameB = 0; static volatile ULONGLONG s_gameFrom = 0, s_gameUntil = 0; static DWORD s_gamePacket = 0;
+bool KbmBlocksPad();
+bool PadPressForGame(int buttons, int ms) {
+    if (cfg.inputMode == 3) return false;                 // Keyboard and Mouse Only: the game is given no controller input
+    bool real = false; for (int i = 0; i < kMax; i++) if (s_slot[i].js) real = true;
+    XState t = {}; if (!real && o_Get && o_Get(0, &t) == ERROR_SUCCESS) real = true;
+    ULONGLONG at = GetTickCount64();
+    if (!real && !s_vconnected) { DevPadConnect(); at += 1500; }     // the game looks for the new controller first
+    s_gameFrom = at; s_gameUntil = at + (ULONGLONG)ms; InterlockedExchange(&s_gameB, buttons); s_gamePacket += 100;
+    InputSawPad();                                         // "Last Used": the controller is the one in use for the press
+    return true;
+}
 static bool VirtualPad(DWORD i, XState* s, DWORD e) {
+    if (i == 0 && s && s_gameB) {
+        ULONGLONG now = GetTickCount64();
+        if (now >= s_gameUntil) InterlockedExchange(&s_gameB, 0);
+        else if (now >= s_gameFrom && (e == ERROR_SUCCESS || s_vconnected)) { if (e != ERROR_SUCCESS) memset(s, 0, sizeof *s); s->pad.b |= (WORD)s_gameB; s->packet += s_gamePacket; return true; }
+    }
+#ifndef SOR_DEV
+    if (i == 0 && s && s_vconnected && e != ERROR_SUCCESS) { memset(s, 0, sizeof *s); s->packet = 1; return true; }
+#endif
 #ifdef SOR_DEV
     if (i != 0 || !s || !s_vconnected) return false;      // once connected it stays connected (no "controller disconnected")
     bool any = s_vb || s_vlx || s_vly || s_vrx || s_vry || s_vlt || s_vrt; static bool was = false;
