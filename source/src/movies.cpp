@@ -1,9 +1,18 @@
-// Start-up video. The game plays its logo video (movies/SO_Boot/SO_Boot.movie, 514 frames) before the title screen. Bink
-// is handed the game's own file handle rather than a name, so the video is recognised as the first one opened in the
-// first minute after start-up. The game lets you skip it with Esc ("Esc Skip" in the corner): with Skip Intro Videos on,
-// the mod presses Esc for you, the same as doing it by hand. (Changing the video itself does not work: seeking crashes
-// Bink, and a shortened video leaves the game waiting on a black screen.)
-// The press waits for the video to be really playing (frames shown), not a fixed time after it opened: on a slower PC
+// Start-up video. The game plays its logo video (movies/SO_Boot/SO_Boot.movie, 514 frames) before the title screen. It is
+// played by the boot step's two video slots (0x39da1e0 and 0x39da230, state at +0x20, file at +0x30): the step's start
+// (0x2bd4e0, a virtual method) queues SO_Boot in the first (state 1: opened on a later frame) and marks the second
+// waiting (state 9: the BSG logo once the first is done). Every frame (0x2bb6b0) the slots are updated (0x2bdae0) and,
+// while they are busy, a press of any controller's button 15 or the keyboard's Esc calls the game's own skip (0x2bd720:
+// both slots stopped, their sound and video let go, both states 0); once both are idle the step goes on to the title
+// screen. The video is also the loading screen: in its last phase the step's update (0x2bd570) waits for the game to be
+// ready and queues SO_Boot again each time the first slot is idle (so an early Esc only started it over). With Skip
+// Intro Videos on, the mod calls the game's skip right after the start and after each update while the step runs: no
+// video is opened at all, and the main menu comes as soon as the game is ready.
+// (Changing the video itself does not work: seeking crashes Bink, and a shortened video leaves the game waiting on a
+// black screen.)
+// Where that code is not the one expected, the mod presses Esc for you instead, the same as doing it by hand. Bink is
+// handed the game's own file handle rather than a name, so the video is recognised as the first one opened in the
+// first minute after start-up. The press waits for the video to be really playing (frames shown), not a fixed time after it opened: on a slower PC
 // it can open well before its first frame, and an Esc that early is lost (the whole video played). If the video goes on
 // playing anyway, Esc is pressed again; never in its last second and a half, and never once it has closed, so no stray
 // Esc reaches the title screen (where it moves the choice to Exit to Desktop). After the video the title screen shows
@@ -11,6 +20,7 @@
 // SOR_LEGAL_DELAY).
 // Story cutscenes come later and are never touched.
 #include "common.h"
+#include "MinHook.h"
 
 typedef void* (WINAPI *BinkOpen_t)(const char*, unsigned);
 typedef int (WINAPI *BinkDoFrame_t)(void*); typedef void (WINAPI *BinkClose_t)(void*);
@@ -72,6 +82,33 @@ static void* WINAPI Hook_BinkOpen(const char* name, unsigned flags) {
         CloseHandle(CreateThread(nullptr, 0, SkipThread, h, 0, nullptr));
     }
     return h;
+}
+static uint8_t* Base() { return (uint8_t*)g_exe; }
+static bool CodeIs(uint32_t rva, const char* hex) {
+    uint8_t* p = Base() + rva; if (!Readable(p, strlen(hex) / 2)) return false;
+    for (size_t i = 0; hex[i * 2] && hex[i * 2 + 1]; i++) { unsigned v; sscanf(hex + i * 2, "%2x", &v); if (p[i] != (uint8_t)v) return false; }
+    return true;
+}
+static const uint32_t kBootStart = 0x2bd4e0, kBootUpdate = 0x2bd570, kBootSkip = 0x2bd720, kSlotA = 0x39da200, kSlotB = 0x39da250;
+typedef void (*BootStep_t)(void*); static BootStep_t o_BootStart, o_BootUpdate;
+static void BootSkip(const char* when) {
+    volatile int* a = (volatile int*)(Base() + kSlotA); volatile int* b = (volatile int*)(Base() + kSlotB);
+    if (!cfg.skipIntro || (*a == 0 && *b == 0)) return;
+    ((void (*)())(Base() + kBootSkip))();
+    static int n = 0; if (n++ < 3) Log("Intro video: not played (queued %s, skipped with the game's own skip before it opened)", when);
+}
+static void Hook_BootStart(void* self) { o_BootStart(self); BootSkip("at start-up"); }
+static void Hook_BootUpdate(void* self) { o_BootUpdate(self); BootSkip("again while the game loads"); }
+// At start-up, once the game's code is decrypted (fixes.cpp).
+void InstallBootSkip() {
+    static bool done = false; if (done) return; done = true;
+    if (CodeIs(kBootStart, "40534883ec20488bd9e842b768018b05") && CodeIs(kBootUpdate, "40534883ec30488bd9e872060000e85d") &&
+        CodeIs(kBootSkip, "48895c2408574883ec20833dcfca7103") &&
+        MH_CreateHook(Base() + kBootStart, (void*)Hook_BootStart, (void**)&o_BootStart) == MH_OK &&
+        MH_CreateHook(Base() + kBootUpdate, (void*)Hook_BootUpdate, (void**)&o_BootUpdate) == MH_OK &&
+        MH_EnableHook(Base() + kBootStart) == MH_OK && MH_EnableHook(Base() + kBootUpdate) == MH_OK)
+        Log("Intro video: the start-up video can be skipped before it starts");
+    else Log("Intro video: start-up code not as expected; Esc is pressed for you instead");
 }
 void InstallMovies() {
     s_start = GetTickCount();

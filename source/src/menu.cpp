@@ -290,6 +290,7 @@ static const char* Answer(const char* key) {
         return b;
     }
     if (!strcmp(key, "SOR_LEGAL_DELAY")) return cfg.skipIntro ? "0" : "5";      // seconds of the legal / auto-save notice before the main menu
+    if (!strcmp(key, "SOR_LEGAL_SHOW")) return cfg.skipIntro ? "0" : "1";       // the notice shown at all
     if (!strcmp(key, "SOR_TITLE_MENU")) { extern void MpTitleMenuShown(); MpTitleMenuShown(); return ""; }
     if (!strcmp(key, "SOR_TITLE_POLL")) { extern const char* SplitTitlePoll(); extern const char* MpTitlePoll(); const char* r = SplitTitlePoll(); return *r ? r : MpTitlePoll(); }
     if (!strncmp(key, "SOR_TITLE_CHOSE|", 16)) { extern void SplitTitleChose(char); extern void TitleCommandDone(); TitleCommandDone(); SplitTitleChose(key[16]); return ""; }

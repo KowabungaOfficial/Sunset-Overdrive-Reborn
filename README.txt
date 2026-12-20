@@ -154,9 +154,9 @@ Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.
 Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not affiliated with them.
 
 New in 2.10
-  - Skip Intro Videos goes straight to the main menu: the logo video is skipped as soon as the game listens
-    (the single press could come too early, and the whole video played), and the auto-save notice after it
-    is skipped too.
+  - Skip Intro Videos goes straight to the main menu: the logo video is not played at all (the game's own
+    skip is used the moment it is queued; Esc pressed for you could be missed, and the whole video played),
+    and the auto-save notice after it is not shown.
   - The field of view slider no longer stops working after it is moved around a lot.
   - SMAA is the mod's own, at its highest quality (Ultra): the game's own barely smoothed anything.
 

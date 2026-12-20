@@ -468,7 +468,17 @@ class Patch:
         at, c, ops, ln = ii[k[0]]
         F = Asm(); F.op('pop'); F.op('getlex', s.harvest_any('getlex', 'ExternalInterface')); F.op('pushstring', s.string('localize'))
         F.op('pushstring', s.string('SOR_LEGAL_DELAY')); F.op('callproperty', s.harvest_any('callpropvoid', 'call'), 2)
-        s.patch_body(mm, [(at + ln, F.build())], 3)
+        # ... and the notice is not shown at all then (it faded out over the main menu):
+        #   m_Legal.visible = true  ->  m_Legal.visible = (ExternalInterface.call('localize', 'SOR_LEGAL_SHOW') == '1')
+        legal = s.harvest(mm, 'getproperty', 'm_Legal')
+        v = [j for j in range(1, len(ii) - 1) if ii[j][1] == 0x26 and ii[j - 1][1] == 0x66 and ii[j - 1][2][0] == legal and
+             ii[j + 1][1] == 0x61 and a.mn(ii[j + 1][2][0]) == 'visible']
+        assert len(v) == 1, 'OnImageReady: m_Legal.visible = true found %d times' % len(v)
+        G = Asm(); G.op('pop'); G.op('getlex', s.harvest_any('getlex', 'ExternalInterface')); G.op('pushstring', s.string('localize'))
+        G.op('pushstring', s.string('SOR_LEGAL_SHOW')); G.op('callproperty', s.harvest_any('callpropvoid', 'call'), 2)
+        G.op('pushstring', s.string('1')); G.op('equals')
+        vat, vc, vops, vln = ii[v[0]]
+        s.patch_body(mm, [(vat + vln, G.build()), (at + ln, F.build())], 3)
         # itemsToShow 5 -> 7 where the stage sets up playAsList (pushbyte 5; setproperty itemsToShow after getproperty playAsList)
         n = 0
         for mm, b in s.P.bodies.items():
