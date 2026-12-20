@@ -322,6 +322,9 @@ void InstallFixes() {
     else o_NetUpdate = nullptr;
     InstallAnimSetFix();
     extern void InstallOnline(); InstallOnline();
+#ifdef SOR_DEV
+    extern void InstallGuestDev(); InstallGuestDev();
+#endif
     extern void InstallCutsceneWatch(); InstallCutsceneWatch(); extern void InstallMissionGuard(); InstallMissionGuard(); extern void InstallPoiNames(); InstallPoiNames();
     InstallMenu();
     InstallResolution();

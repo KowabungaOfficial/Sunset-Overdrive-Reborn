@@ -9,6 +9,10 @@
 // 2. A player who joins someone else's game is a guest in the host's world, and the game would save that world over the
 //    guest's own story. While a guest, every save the game writes, renames or deletes goes to
 //    SunsetOverdriveReborn\GuestSaves\ instead, so the guest's own progress is never touched.
+// 3. Guest characters (2.13): a player in someone else's game plays their own character there, kept in a save of
+//    their own for that host (GuestSaves\<host> (<host id>)\<player>\, guest.cpp). While it is in use the game
+//    sees only that folder: its save list, the save it loads, every save it writes and every one it deletes, so the
+//    player's own saves are never read for it nor written. A save the game deletes there goes to its Old folder.
 #include "common.h"
 
 static wchar_t s_root[MAX_PATH];    // the game's Saves folder under AppData Local, with the trailing backslash
@@ -17,13 +21,19 @@ static wchar_t s_guest[MAX_PATH];   // the GuestSaves folder in the mod folder, 
 static volatile LONG s_isGuest = 0;
 static wchar_t s_chaosDir[MAX_PATH];  // ChaosSquadSaves\Copy N in the mod folder, with the trailing backslash
 static volatile LONG s_chaos = 0;     // a Chaos Squad match is on: its saves go to s_chaosDir
+static wchar_t s_prof[MAX_PATH];      // a guest character's folder (with the trailing backslash), while s_profOn
+static volatile LONG s_profOn = 0;    // a guest character is in use: it comes before GuestSaves and ChaosSquadSaves
+static inline bool Redirected() { return s_profOn || s_isGuest || s_chaos; }
+static inline const wchar_t* RedirectBase() { return s_profOn ? s_prof : s_isGuest ? s_guest : s_chaosDir; }
+static inline const wchar_t* RedirectName() { return s_profOn ? L"your guest character" : s_isGuest ? L"GuestSaves" : L"ChaosSquadSaves"; }
 
 bool SavesGuest() { return s_isGuest != 0; }
 bool SplitGuest();
 void SavesSetGuest(bool on) {
     if (SplitGuest()) return;     // split screen: this copy's saves are its own already
     if (InterlockedExchange(&s_isGuest, on ? 1 : 0) != (on ? 1 : 0))
-        Log(on ? "Saves: you are a guest in a friend's game: the game's saves now go to GuestSaves, your own are left alone"
+        Log(on ? (s_profOn ? "Saves: you are a guest in a friend's game: the game's saves go to your guest character, your own are left alone"
+                           : "Saves: you are a guest in a friend's game: the game's saves now go to GuestSaves, your own are left alone")
                : "Saves: back to your own game: saves go to your own save folder again");
 }
 
@@ -90,15 +100,18 @@ static bool GuestPath(const wchar_t* in, wchar_t* out) {
         wchar_t a = in[i] == L'/' ? L'\\' : in[i], b = s_root[i];
         if (towlower(a) != towlower(b)) return false;
     }
-    _snwprintf(out, MAX_PATH, L"%ls%ls", s_isGuest ? s_guest : s_chaosDir, in + s_rootLen); out[MAX_PATH - 1] = 0;
+    _snwprintf(out, MAX_PATH, L"%ls%ls", RedirectBase(), in + s_rootLen); out[MAX_PATH - 1] = 0;
     for (wchar_t* c = out; *c; c++) if (*c == L'/') *c = L'\\';
     return true;
 }
 // A Chaos Squad match (src/chaos.cpp): the game saves the match's world like a story world, so while one is on its saves
 // go to ChaosSquadSaves and the player's story save is never changed by it.
 void SavesSetChaos(bool on) {
+    // a split screen player's copy keeps its own saves in a match too (2.13): what they earn there stays with them
+    if (SplitGuest()) { static bool told = false; if (on && !told) { told = true; Log("Saves: a Chaos Squad match: this split screen player's saves stay their own"); } return; }
     if (InterlockedExchange(&s_chaos, on ? 1 : 0) != (on ? 1 : 0))
-        Log(on ? "Saves: a Chaos Squad match: the game's saves now go to ChaosSquadSaves, your story saves are left alone"
+        Log(on ? (s_profOn ? "Saves: a Chaos Squad match: the game's saves go to your guest character, your story saves are left alone"
+                           : "Saves: a Chaos Squad match: the game's saves now go to ChaosSquadSaves, your story saves are left alone")
                : "Saves: the Chaos Squad match is over: saves go to your own save folder again");
 }
 
@@ -142,18 +155,65 @@ static bool WrittenJustNow(const wchar_t* rel) {
     AcquireSRWLockShared(&s_lastLock); bool same = s_lastWrittenAt && GetTickCount64() - s_lastWrittenAt < 10000 && !_wcsicmp(r, s_lastWritten); ReleaseSRWLockShared(&s_lastLock);
     return same;
 }
+// The newest save in a folder (dir with the trailing backslash): its full path in out (false: none).
+static bool NewestIn(const wchar_t* dir, wchar_t* out) {
+    wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*.save", dir); pat[MAX_PATH - 1] = 0;
+    WIN32_FIND_DATAW d; FILETIME bt = {}; bool any = false; t_keeping++;
+    HANDLE h = FindFirstFileW(pat, &d);
+    if (h != INVALID_HANDLE_VALUE) { do if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !IsPrefs(d.cFileName) && CompareFileTime(&d.ftLastWriteTime, &bt) > 0) {
+        bt = d.ftLastWriteTime; _snwprintf(out, MAX_PATH, L"%ls%ls", dir, d.cFileName); out[MAX_PATH - 1] = 0; any = true; } while (FindNextFileW(h, &d)); FindClose(h); }
+    t_keeping--; return any;
+}
+// The game remembers which save it played last (from its list at the start, then each save it writes) and CONTINUE
+// opens that one. When a guest character comes into use, or is put away, that save is in the other folder: the game
+// asks for a save that is not there (it would then start the story from its beginning). Such a read gets the newest
+// save of the folder in use instead: the guest character's own newest, or, back in the player's own game, theirs.
+static volatile LONG s_afterProfile = 0;    // the player's own saves are back after a guest character: stale names may come
+static bool StaleSave(const wchar_t* path, wchar_t* newest) {
+    if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) return false;
+    const wchar_t* base = wcsrchr(path, L'\\'); if (!base || !IsSaveName(base + 1) || IsPrefs(base + 1)) return false;
+    wchar_t dir[MAX_PATH]; size_t n = (size_t)(base - path) + 1; if (n >= MAX_PATH) return false; wcsncpy(dir, path, n); dir[n] = 0;
+    if (!NewestIn(dir, newest)) return false;
+    static int told = 0; if (told++ < 12) Log("Saves: the game asked for %ls, which is not in the folder in use: its newest save is read (%ls)", base + 1, wcsrchr(newest, L'\\') + 1);
+    return true;
+}
+// A save the game deletes in a guest character's folder (each autosave deletes the one before) goes to its Old folder,
+// the last 20 kept there.
+static void ProfileKeepOld(const wchar_t* path) {
+    const wchar_t* base = wcsrchr(path, L'\\'); base = base ? base + 1 : path;
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return;
+    wchar_t old[MAX_PATH]; _snwprintf(old, MAX_PATH, L"%lsOld\\%ls", s_prof, base); old[MAX_PATH - 1] = 0; MakeDirs(old);
+    t_keeping++; BOOL ok = MoveFileExW(path, old, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED); t_keeping--;
+    if (!ok) { t_keeping++; DeleteFileW(path); t_keeping--; }
+    wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%lsOld\\*.save", s_prof);
+    struct F { FILETIME t; wchar_t n[MAX_PATH]; }; static F f[64]; int k = 0; WIN32_FIND_DATAW d;
+    HANDLE h = FindFirstFileW(pat, &d);
+    if (h != INVALID_HANDLE_VALUE) { do if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && k < 64) { f[k].t = d.ftLastWriteTime; wcsncpy(f[k].n, d.cFileName, MAX_PATH - 1); f[k].n[MAX_PATH - 1] = 0; k++; } while (FindNextFileW(h, &d)); FindClose(h); }
+    while (k > 20) { int o = 0; for (int i = 1; i < k; i++) if (CompareFileTime(&f[i].t, &f[o].t) < 0) o = i;
+        wchar_t p[MAX_PATH]; _snwprintf(p, MAX_PATH, L"%lsOld\\%ls", s_prof, f[o].n); t_keeping++; DeleteFileW(p); t_keeping--; f[o] = f[--k]; }
+}
 static HANDLE WINAPI Hook_CreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags, HANDLE tmpl) {
     if (t_keeping) return o_CreateFileW(name, access, share, sa, disp, flags, tmpl);
     wchar_t g[MAX_PATH];
-    if ((s_isGuest || s_chaos) && GuestPath(name, g)) {
+    if (Redirected() && GuestPath(name, g)) {
         bool writes = (access & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE)) || disp == CREATE_ALWAYS || disp == CREATE_NEW || disp == TRUNCATE_EXISTING;
-        if (writes || GetFileAttributesW(g) != INVALID_FILE_ATTRIBUTES) {   // reads go to the guest copy once there is one
+        // reads go to the guest copy once there is one; a guest character's folder is the only one the game sees
+        if (writes || s_profOn || GetFileAttributesW(g) != INVALID_FILE_ATTRIBUTES) {
             if (writes) MakeDirs(g);
-            static int shown = 0; if (writes && shown++ < 20) Log("Saves: save written to %ls (%ls)", s_isGuest ? L"GuestSaves" : L"ChaosSquadSaves", g + wcslen(s_isGuest ? s_guest : s_chaosDir));
+            wchar_t nw[MAX_PATH]; if (!writes && s_profOn && StaleSave(g, nw)) wcscpy(g, nw);
+            static int shown = 0; if ((writes || s_profOn) && shown++ < 40) Log("Saves: save %s %ls (%ls)", writes ? "written to" : "read from", RedirectName(), g + wcslen(RedirectBase()));
             return o_CreateFileW(g, access, share, sa, disp, flags, tmpl);
         }
     }
-    if ((disp == CREATE_ALWAYS || disp == TRUNCATE_EXISTING) && !s_isGuest && !s_chaos)
+    if (s_afterProfile && !Redirected()) {
+        bool writes = (access & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE)) || disp == CREATE_ALWAYS || disp == CREATE_NEW || disp == TRUNCATE_EXISTING;
+        if (writes && SaveRel(name)) InterlockedExchange(&s_afterProfile, 0);      // the game saves in the player's own game again: names are its own
+        else if (!writes && SaveRel(name)) { wchar_t nw[MAX_PATH]; wchar_t plain[MAX_PATH]; const wchar_t* in = name;
+            if (in[0] == L'\\' && in[1] == L'\\' && (in[2] == L'?' || in[2] == L'.') && in[3] == L'\\') in += 4;
+            wcsncpy(plain, in, MAX_PATH - 1); plain[MAX_PATH - 1] = 0; for (wchar_t* c = plain; *c; c++) if (*c == L'/') *c = L'\\';
+            if (StaleSave(plain, nw)) return o_CreateFileW(nw, access, share, sa, disp, flags, tmpl); }
+    }
+    if ((disp == CREATE_ALWAYS || disp == TRUNCATE_EXISTING) && !Redirected())
         if (const wchar_t* rel = SaveRel(name)) { KeepOld(name, rel, false); JustWritten(rel); }     // about to be written over
 #ifdef SOR_DEV
     { extern void IoOpened(LPCWSTR, DWORD, HANDLE, void*); HANDLE h = o_CreateFileW(name, access, share, sa, disp, flags, tmpl); DWORD e = GetLastError(); IoOpened(name, flags, h, __builtin_return_address(0));
@@ -165,7 +225,9 @@ static BOOL WINAPI Hook_DeleteFileW(LPCWSTR name) {
     if (t_keeping) return o_DeleteFileW(name);
     FTRACE("delete", name, nullptr, 0);
     wchar_t g[MAX_PATH];
-    if ((s_isGuest || s_chaos) && GuestPath(name, g)) { Log("Saves: the game deleted a save while you were a guest or in a Chaos Squad match: only the copy in %ls was removed (%ls)", s_isGuest ? L"GuestSaves" : L"ChaosSquadSaves", g + wcslen(s_isGuest ? s_guest : s_chaosDir)); o_DeleteFileW(g); return TRUE; }
+    if (Redirected() && GuestPath(name, g)) {
+        if (s_profOn) { ProfileKeepOld(g); return TRUE; }
+        Log("Saves: the game deleted a save while you were a guest or in a Chaos Squad match: only the copy in %ls was removed (%ls)", RedirectName(), g + wcslen(RedirectBase())); o_DeleteFileW(g); return TRUE; }
     if (const wchar_t* rel = SaveRel(name)) {
         if (WrittenJustNow(rel) && GetFileAttributesW(name) != INVALID_FILE_ATTRIBUTES) {
             static int told = 0; if (told++ < 8) Log("Saves: the game saved twice in one second and went to delete the save it had just written (%ls): it stays", rel);
@@ -180,8 +242,9 @@ static BOOL WINAPI Hook_MoveFileExW(LPCWSTR from, LPCWSTR to, DWORD fl) {
     if (t_keeping) return o_MoveFileExW(from, to, fl);
     FTRACE("move", from, to, fl);
     wchar_t a[MAX_PATH], b[MAX_PATH];
-    if ((s_isGuest || s_chaos) && (GuestPath(from, a) || GuestPath(to, b))) {
+    if (Redirected() && (GuestPath(from, a) || GuestPath(to, b))) {
         const wchar_t* f = GuestPath(from, a) ? a : from; const wchar_t* t = to && GuestPath(to, b) ? b : to;
+        if (!to && s_profOn) { ProfileKeepOld(f); return TRUE; }      // a delete
         if (t) MakeDirs(t);
         return o_MoveFileExW(f, t, fl);
     }
@@ -193,7 +256,7 @@ static BOOL WINAPI Hook_ReplaceFileW(LPCWSTR repl, LPCWSTR with, LPCWSTR backup,
     if (t_keeping) return o_ReplaceFileW(repl, with, backup, fl, e, r);
     FTRACE("replace", repl, with, fl);
     wchar_t a[MAX_PATH], b[MAX_PATH], c[MAX_PATH];
-    if ((s_isGuest || s_chaos) && (GuestPath(repl, a) || GuestPath(with, b))) {
+    if (Redirected() && (GuestPath(repl, a) || GuestPath(with, b))) {
         const wchar_t* x = GuestPath(repl, a) ? a : repl; const wchar_t* y = GuestPath(with, b) ? b : with; const wchar_t* z = backup && GuestPath(backup, c) ? c : backup;
         MakeDirs(x);
         return o_ReplaceFileW(x, y, z, fl, e, r);
@@ -234,6 +297,21 @@ static BOOL WINAPI Hook_FindNextFileW(HANDLE h, LPWIN32_FIND_DATAW fd) {
     return r;
 }
 static HANDLE WINAPI Hook_FindFirstFileW(LPCWSTR pat, LPWIN32_FIND_DATAW fd) {
+    // a guest character in use: the game lists that character's folder instead of the player's own saves
+    wchar_t mapped[MAX_PATH];
+    if (s_profOn && pat && s_rootLen && !_wcsnicmp(pat, s_root, s_rootLen) && wcslen(pat) - s_rootLen + wcslen(s_prof) < MAX_PATH && FromGame(__builtin_return_address(0))) {
+        _snwprintf(mapped, MAX_PATH, L"%ls%ls", s_prof, pat + s_rootLen); mapped[MAX_PATH - 1] = 0;
+        static int shown = 0; if (shown++ < 6) Log("Saves: the game lists your guest character's saves (%ls)", mapped + wcslen(s_prof));
+        pat = mapped;
+        HANDLE h = o_FindFirstFileW(pat, fd);
+        if (h == INVALID_HANDLE_VALUE || !fd) return h;
+        Watch(h, true);
+        if (!Hidden(fd)) return h;
+        Skipped(fd->cFileName);
+        if (Hook_FindNextFileW(h, fd)) return h;
+        DWORD e = GetLastError(); Watch(h, false); FindClose(h); SetLastError(e == ERROR_NO_MORE_FILES ? ERROR_FILE_NOT_FOUND : e);
+        return INVALID_HANDLE_VALUE;
+    }
     HANDLE h = o_FindFirstFileW(pat, fd);
     if (h == INVALID_HANDLE_VALUE || !fd || !pat || !s_rootLen || !cfg.fixSaveList || _wcsnicmp(pat, s_root, s_rootLen) || !FromGame(__builtin_return_address(0))) return h;
     // only the folder of one player's saves (Saves\<id>\...), not the Saves folder itself
@@ -432,6 +510,7 @@ static DWORD WINAPI BackupThread(void*) {
 }
 
 void InstallSaves() {
+    struct Later { ~Later() { extern void GuestStartup(); GuestStartup(); } } later;    // a new guest character's restart (guest.cpp), once the folders are known
     wchar_t la[MAX_PATH];   // the game asks Windows for the local application data folder (CSIDL_LOCAL_APPDATA)
     extern const wchar_t* SplitAppData(); const wchar_t* split = SplitAppData();
     if (split) { _snwprintf(s_root, MAX_PATH, L"%ls\\Sunset\\Saves\\", split); s_rootLen = wcslen(s_root); }
@@ -455,8 +534,12 @@ void InstallSaves() {
 }
 
 // How many saves the title screen can show (every .save but the settings, in the save folder's account folders).
+static int CountIn(const wchar_t* root);
 int SavesCount() {
     if (!s_rootLen) return -1;
+    return CountIn(s_profOn ? s_prof : s_root);
+}
+static int CountIn(const wchar_t* s_root) {
     int n = 0; wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", s_root);
     WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW(pat, &d); if (h == INVALID_HANDLE_VALUE) return 0;
     do {
@@ -467,4 +550,42 @@ int SavesCount() {
         FindClose(g);
     } while (FindNextFileW(h, &d));
     FindClose(h); return n;
+}
+
+// ------------------------------------------------------------ guest characters (guest.cpp)
+bool SavesProfileOn() { return s_profOn != 0; }
+const wchar_t* SavesProfileDir() { return s_profOn ? s_prof : L""; }
+// dir: the character's folder (with or without the trailing backslash), or null to stop using it.
+void SavesSetProfile(const wchar_t* dir) {
+    if (!dir || !*dir) { if (InterlockedExchange(&s_profOn, 0)) { InterlockedExchange(&s_afterProfile, 1); Log("Saves: your guest character is put away: the game sees your own saves again"); } return; }
+    if (s_profOn && !_wcsicmp(dir, s_prof)) return;
+    InterlockedExchange(&s_profOn, 0);
+    _snwprintf(s_prof, MAX_PATH - 1, L"%ls", dir); size_t l = wcslen(s_prof); if (l && s_prof[l - 1] != L'\\') wcscat(s_prof, L"\\");
+    MakeDirs(s_prof);
+    InterlockedExchange(&s_profOn, 1);
+    Log("Saves: your guest character is in use (%ls): the game sees only its saves, yours are left alone", s_prof);
+}
+// Saves the character has (its folder must be in use).
+int SavesProfileCount() { return s_profOn ? CountIn(s_prof) : 0; }
+// The guest character starts as a copy of the player's own newest save (their look, weapons, amps and the rest).
+// The player's own save is only read.
+bool SavesCopyOwnNewest() {
+    if (!s_profOn || !s_rootLen) return false;
+    wchar_t best[MAX_PATH] = L"", rel[MAX_PATH] = L""; FILETIME bt = {}; wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", s_root);
+    WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW(pat, &d); if (h == INVALID_HANDLE_VALUE) return false;
+    do {
+        if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || d.cFileName[0] == L'.') continue;
+        wchar_t p2[MAX_PATH]; _snwprintf(p2, MAX_PATH, L"%ls%ls\\*.save", s_root, d.cFileName);
+        WIN32_FIND_DATAW e; HANDLE g = FindFirstFileW(p2, &e); if (g == INVALID_HANDLE_VALUE) continue;
+        do if (!(e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !IsPrefs(e.cFileName) && CompareFileTime(&e.ftLastWriteTime, &bt) > 0) {
+            bt = e.ftLastWriteTime; _snwprintf(best, MAX_PATH, L"%ls%ls\\%ls", s_root, d.cFileName, e.cFileName); _snwprintf(rel, MAX_PATH, L"%ls\\%ls", d.cFileName, e.cFileName); }
+        while (FindNextFileW(g, &e));
+        FindClose(g);
+    } while (FindNextFileW(h, &d));
+    FindClose(h);
+    if (!*best) return false;
+    wchar_t to[MAX_PATH]; _snwprintf(to, MAX_PATH, L"%ls%ls", s_prof, rel); MakeDirs(to);
+    t_keeping++; BOOL ok = CopyFileW(best, to, TRUE); t_keeping--;
+    Log("Saves: your guest character %s a copy of your own newest save (%ls)", ok ? "starts as" : "could not start as", rel);
+    return ok != FALSE;
 }

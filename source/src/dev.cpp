@@ -313,6 +313,8 @@ static void Run(char* line) {
     else if (IEquals(cmd, "collect")) { extern void CollectDev(const char*, const char*); CollectDev(a1, a2); Sleep(300); }
     else if (IEquals(cmd, "riot")) { extern void ChaosDev(const char*, const char*, const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1 ? a1 : "info", a2 ? a2 : ""); ChaosDev(w, nullptr, nullptr); Sleep(300); }
     else if (IEquals(cmd, "chaos")) { extern void ChaosDev(const char*, const char*, const char*); ChaosDev(a1, a2, a3); Sleep(300); }
+    else if (IEquals(cmd, "guest")) { extern void GuestDev(const char*, const char*, const char*); GuestDev(a1, a2, a3); Sleep(300); }
+    else if (IEquals(cmd, "title") && a1) { extern void TitleCommand(char); TitleCommand(a1[0]); }
     else if (IEquals(cmd, "coop")) { extern void CoopDev(const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1 ? a1 : "", a2 ? a2 : ""); CoopDev(w); Sleep(300); }
     else if (IEquals(cmd, "uitex")) { extern void RequestUiTextureCapture(const char*); RequestUiTextureCapture(a1); Sleep(2500); }
     else if (IEquals(cmd, "fovinfo")) { extern void LogFovCallers(); LogFovCallers(); }

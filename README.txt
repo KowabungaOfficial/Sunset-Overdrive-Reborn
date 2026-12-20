@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 2.12
+Sunset Overdrive Reborn 2.13
 ============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -71,13 +71,19 @@ Playing together (experimental)
   ticks, START or ENTER starts, B or ESC keeps everyone roaming). The others go back to the title
   screen with a note (their own saves are untouched) and the mission starts once they have left.
   While it runs the game takes 4 players at most; when it is done it is open to 8 again.
-  The host keeps every cutscene and their own progress; friends tag along. While you are a guest,
-  the game's saves go to SunsetOverdriveReborn\GuestSaves, so a friend's world never overwrites your
-  story (1.9 also stops the game deleting an old save from your real save folder while you are a
-  guest). A friend who falls more than 75 m behind the host is brought next to them ("Follow the host"
+  The host keeps every cutscene and their own progress; friends tag along as their own character
+  (see below), and a friend's world never overwrites your own saves. A friend who falls more than 75 m behind the host is brought next to them ("Follow the host"
   in F10 > Multiplayer). The pause menu's MULTIPLAYER tab > Teleport to a Friend takes you to any
   player at once, and the pause menu's map shows every player live, with their names.
-  Everyone needs this mod (2.12) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (2.13) and the same Steam version of the game. No VPN needed.
+  Your character in a friend's game: you play your own character there (story co-op, free roam and
+  Chaos Squad), and it keeps everything you earn with that friend (weapons, amps, traits, outfits,
+  money, your look) for the next time. One character per friend who hosts, kept in
+  SunsetOverdriveReborn\GuestSaves\<host> (<id>)\<your name>; your own saves are never touched.
+  The first time: a new character (the game restarts once and you make your hero in the character
+  creator) or a copy of your own newest save: "Multiplayer: Your First Character as a Guest"
+  (Options, Gameplay, or F10). It is saved every 5 minutes, when the connection to the host ends,
+  when the host sends you back to the title screen and when you leave with Back to Single Player.
   Your name: asked the first time you choose MULTIPLAYER (type one or keep your Steam name; with a
   controller there is an on-screen keyboard: D-pad, A types, X deletes, Y done; with the keyboard and
   mouse you just type). Change it on the Multiplayer screen (Your Name), in Options > Gameplay >
@@ -153,6 +159,15 @@ Files
 
 Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.
 Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not affiliated with them.
+
+New in 2.13
+  - Your own character in a friend's game, one for each friend who hosts: it keeps everything you
+    earn there (weapons, amps, traits, outfits, money, your look) in story co-op, free roam and
+    Chaos Squad. Your own saves are never touched. New option: your first character as a guest (a
+    new character made in the character creator, or a copy of your own newest save).
+  - A guest's character is saved every 5 minutes and whenever the game with the host ends.
+  - Split screen players keep what they earn in Chaos Squad matches.
+  - Everyone needs 2.13 to play together.
 
 New in 2.12
   - Lens Flare off now hides the sun's lens flare too (its starburst, ghosts and rings), not only the flare

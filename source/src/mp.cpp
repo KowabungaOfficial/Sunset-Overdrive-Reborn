@@ -50,8 +50,12 @@ int MpChosenGameType() { return s_restoreType >= 0 && cfg.gameType == s_tempType
 void MpGameTypeChosen() { s_restoreType = -1; s_tempType = -1; }
 int SavesCount();
 static void Close();
+static ULONGLONG s_titleNotBefore = 0;
 void TitleCommand(char c) {
     Close();
+    // back from a friend's game: the player's own saves come back first (the game reads its save list again)
+    { extern bool SavesProfileOn(); extern bool GuestKeepsCharacter(); extern void SavesSetProfile(const wchar_t*);
+      if (SavesProfileOn() && !GuestKeepsCharacter()) { SavesSetProfile(nullptr); s_titleNotBefore = GetTickCount64() + 500; } }
     if (c == 'C' || c == 'L' || c == 'N') { int n = SavesCount(); if (n == 0) { if (c == 'N') c = 'F'; else { Log("Title screen: no saves to continue"); return; } } }
     s_titleCmdAt = GetTickCount64(); InterlockedExchange(&s_titleCmd, c);
     Log("Title screen: asked to %s", c == 'C' ? "continue the game" : c == 'L' ? "open Load Game" : c == 'N' ? "start a new game (its save slots)" : "start the first new game");
@@ -105,7 +109,7 @@ const char* MpTitlePoll() {
     }
     LONG c = s_titleCmd;
     if (c && now - s_titleCmdAt > 20000) { Log("Title screen: the request was not taken"); InterlockedExchange(&s_titleCmd, 0); return ""; }
-    if (c && now - s_titleSince < 1500) return "";
+    if (c && (now - s_titleSince < 1500 || now < s_titleNotBefore)) return "";
     static char b[2]; b[0] = (char)c; b[1] = 0; return c ? b : "";
 }
 
@@ -217,7 +221,9 @@ static void LeaveThen(char what, int type) {
     Pending(what, 'C', type);
     Log("Multiplayer screen: back to the title screen, then %s", what == 'h' ? (type == 2 ? "host Chaos Squad and continue" : "host and continue") : "continue the game");
     Close(); InterlockedExchange(&s_pauseExit, 1);
-    CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(1500);
+    extern bool SavesProfileOn(); extern void GuestSaveNow(const char*);
+    if (SavesProfileOn()) GuestSaveNow("leaving the game");     // a guest's character keeps what was earned
+    CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { extern bool SavesProfileOn(); Sleep(SavesProfileOn() ? 3000 : 1500);
         if (InterlockedExchange(&s_pauseExit, 0) == 1) { Log("Multiplayer screen: leaving the game"); OnlineLeave(); }
         else Log("Multiplayer screen: the game leaves its own way (exit to the title screen)");
         return 0; }, nullptr, 0, nullptr));

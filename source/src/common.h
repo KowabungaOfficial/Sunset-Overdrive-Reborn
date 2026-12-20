@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "2.12"
+#define SOR_VERSION "2.13"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
@@ -69,6 +69,8 @@ struct Settings {
     int   mpPublic = 0;          // list the game on the world list (else invite code only)
     int   coopFollow = 1;        // a friend in the host's game is brought along when they fall far behind
     char  playerName[32] = "";   // the name other players see (empty: the Steam name)
+    char  playerId[20] = "";     // this PC's own id (made once): guests keep a character for each host by it (guest.cpp)
+    int   guestOwnChar = 0;      // a new guest character starts as a copy of your own newest save (else a new character)
     int   gameType = 0;          // hosting: 0 story co-op (up to 4 players), 1 free roam (up to 8; a story mission takes the host and 3: story.cpp), 2 Chaos Squad (up to 8)
     char  splitName[5][32] = {}; // split screen: the names of players 2 to 4 (empty: "Player 2" and so on)
     int   splitOwnSave = 1;

@@ -183,6 +183,7 @@ void OnlineTick() {
     if (s_hosting && !online && !s_hostWait && st != 1) {   // the session it hosted is gone: so is the link
         s_hosting = false; if (LinkRole() == 1) { LinkStop(); P2pUnhost(); *s_code = 0; *s_how = 0; Status("Stopped hosting"); } }
     extern void CoopTick(bool guest); CoopTick(online && st == 9 && !host && !s_hosting);
+    extern void GuestTick(bool); GuestTick(online && st == 9 && !host && !s_hosting);
     bool linkHost = LinkRole() == 1; int players = linkHost ? LinkPlayers() : 0;
     extern void LinkSetInWorld(bool); if (linkHost) LinkSetInWorld(InWorld());
     {   static ULONGLONG nextPos = 0; ULONGLONG now = GetTickCount64();       // where this PC's hero is, for the names over heroes
@@ -255,13 +256,29 @@ static DWORD WINAPI JoinThread(void* p) {
         Status("Connecting to %s", host); ok = TryLink(host, port, r.code, 8000);
         if (!ok && !*LinkRefused()) snprintf(why, sizeof why, "no game answered at %s", host);
     }
-    if (ok) RunOnGameThread(JoinGame, nullptr);
+    // a guest plays their own character for this host: the game loads it first, then joins from it (guest.cpp)
+    if (ok) { extern bool GuestBegin(); if (!GuestBegin()) RunOnGameThread(JoinGame, nullptr); }
     else Status("Could not join: %s", *LinkRefused() ? LinkRefused() : *why ? why : "the host could not be reached");
     InterlockedExchange(&s_joinBusy, 0);
     return 0;
 }
+// The last join asked for, as text (guest.cpp: a new guest character restarts the game, which then joins again).
+static JoinReq s_lastJoin; static SRWLOCK s_lastLock = SRWLOCK_INIT;
+bool OnlineLastJoinText(char* out, size_t n) {
+    AcquireSRWLockShared(&s_lastLock); JoinReq r = s_lastJoin; ReleaseSRWLockShared(&s_lastLock);
+    if (!*r.text && !*r.peer && !*r.direct) return false;
+    snprintf(out, n, "%s\t%s\t%s\t%s", r.text, r.peer, r.direct, r.code); return true;
+}
+static bool StartJoin(JoinReq* r);
+bool OnlineJoinFromText(const char* t) {
+    JoinReq* r = new JoinReq(); char* f[4] = { r->text, r->peer, r->direct, r->code }; size_t cap[4] = { sizeof r->text, sizeof r->peer, sizeof r->direct, sizeof r->code };
+    for (int i = 0; i < 4 && t; i++) { const char* e = strchr(t, '\t'); size_t k = e ? (size_t)(e - t) : strlen(t); if (k >= cap[i]) k = cap[i] - 1; memcpy(f[i], t, k); f[i][k] = 0; t = e ? e + 1 : nullptr; }
+    Log("Multiplayer: joining again (%s%s)", *r->text ? r->text : *r->direct ? r->direct : "a game from the list", "");
+    return StartJoin(r);
+}
 static bool StartJoin(JoinReq* r) {
     if (!s_ok) { delete r; return false; }
+    AcquireSRWLockExclusive(&s_lastLock); s_lastJoin = *r; ReleaseSRWLockExclusive(&s_lastLock);
     if (InterlockedCompareExchange(&s_joinBusy, 1, 0)) { delete r; Status("Already joining a game"); return false; }
     CloseHandle(CreateThread(nullptr, 0, JoinThread, r, 0, nullptr)); return true;
 }
