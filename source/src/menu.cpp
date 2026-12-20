@@ -141,7 +141,7 @@ static int* RowSetting(const char* key, int* numeric) {
         { "skipintro", &cfg.skipIntro, 0 }, { "renderscale", &cfg.renderScale, 1 }, { "windowmode", &cfg.windowMode, 0 },
         { "nomblur", &cfg.noMotionBlur, 0 }, { "radialblur", &cfg.radialBlur, 0 }, { "cursor", &cfg.clipCursor, 0 },
         { "morepads", &cfg.morePads, 0 }, { "priority", &cfg.highPriority, 0 }, { "follow", &cfg.coopFollow, 0 },
-        { "netmode", &cfg.netMode, 0 }, { "mppublic", &cfg.mpPublic, 0 }, { "gametype", &cfg.gameType, 0 }, { "splitown", &cfg.splitOwnSave, 0 }, { "guestchar", &cfg.guestOwnChar, 0 },
+        { "netmode", &cfg.netMode, 0 }, { "mppublic", &cfg.mpPublic, 0 }, { "gametype", &cfg.gameType, 0 }, { "splitown", &cfg.splitOwnSave, 0 }, { "mpchar", &cfg.mpCharacter, 0 }, { "guestchar", &cfg.guestOwnChar, 0 },
     };
     for (const K& k : kKeys) if (!strcmp(k.key, key)) { *numeric = k.num; return k.v; }
     return nullptr;

@@ -1,0 +1,166 @@
+// Matchmade Chaos Squad (2.13): FIND A CHAOS SQUAD MATCH puts the player in a match with whoever else is playing one,
+// the way the big multiplayer modes of other games do.
+//
+// The player's character is the one chosen in Multiplayer: Your Character (story or multiplayer, remembered; guest.cpp
+// loads it). The mod looks at the games on the world list and on this network for a matchmade Chaos Squad game of the
+// same version with room (mm 1 in its announcement: worldlist.cpp, p2p.cpp), a lobby before a match already on, the
+// fullest first, and joins it (a match already on takes players too). With none, this player hosts one: a public game
+// whose world is a Chaos Squad match (chaos.cpp sets it up as usual: the area, its first mission waiting at its marker),
+// with the first mission held until:
+//   - with 2 players or more, a 60 second countdown; with 8 the match starts at once;
+//   - alone, the match starts after 2 minutes (others can still join it then);
+//   - alone, it looks for another lobby with a lone player every 20 seconds, and the two become one (the player whose
+//     id sorts later leaves for the other's).
+// Everyone sees the lobby at the bottom of the screen (the host tells its guests through the link: LinkSetLobby).
+// When the match starts, the host is taken onto the first mission's marker and the game is pressed Y, which starts that
+// mission for everyone (the mission's own 15 second countdown). While that marker is still up 20 seconds later (the hero
+// landed beside the mission's star, or the game was not in front and read no controller), Y is pressed again; after
+// three tries, or with Keyboard and Mouse Only, the host is asked to start it.
+// (Holding the riot itself back until then did not work: a riot started a minute or more into the world never put its
+// first mission up.)
+#include "common.h"
+
+int LinkRole(); int LinkPlayers(); bool InWorld(); void OverlayNotify(const char*);
+int OnlineList(WorldListItem*, int); void OnlineRefreshList(); bool OnlineJoinListed(const WorldListItem&);
+void LinkSetLobby(int, int, int); int LinkLobby(int*, int*); void WorldListSetMm(int, int);
+int GuestPhase(); bool CoopWarpMe(const float*); bool ObjectiveMarker(float*, ULONGLONG); bool ObjectiveMarkerAt(const float*, float, ULONGLONG); bool PadPressForGame(int, int);
+void MpLeaveForMm(); void MpHostForMm();
+
+enum { kOff, kSearch, kJoin, kLeaving, kHost, kGuest };
+static volatile LONG s_st = kOff;
+static ULONGLONG s_at = 0, s_lastLook = 0, s_alone = 0, s_count = 0, s_startAt = 0, s_stepAt = 0;
+static int s_started = 0, s_step = 0, s_joins = 0, s_presses = 0; static float s_markAt[3];
+static char s_tried[16][20]; static int s_triedN = 0;
+static WorldListItem s_target;
+static const int kCountdown = 60, kAloneWait = 120, kMergeLook = 20;
+
+static void Set(int st) { InterlockedExchange(&s_st, st); s_at = GetTickCount64(); }
+bool MmOn() { return s_st != kOff; }
+bool MmHosting() { return s_st == kHost; }
+// What this game says about itself on the lists: a matchmade game (1), and 0 its lobby, 1 its match is on.
+int MmAnnounce(int* state) { if (state) *state = s_started; return s_st == kHost ? 1 : 0; }
+static bool Tried(const char* id) { for (int i = 0; i < s_triedN; i++) if (!strcmp(s_tried[i], id)) return true; return false; }
+static void Mark(const char* id) { if (s_triedN < 16) snprintf(s_tried[s_triedN++], 20, "%s", id); }
+// The best matchmade game to join (false: none). lobbyOnly: only a lobby with one player (to become one with it).
+static bool Best(WorldListItem& out, bool loneLobby) {
+    static WorldListItem g[48]; int n = OnlineList(g, 48), best = -1;
+    for (int i = 0; i < n; i++) {
+        const WorldListItem& x = g[i]; int max = x.maxPlayers ? x.maxPlayers : 8;
+        if (x.mm != 1 || strcmp(x.version, SOR_VERSION) || x.players >= max || !*x.hostId || !strcmp(x.hostId, cfg.playerId) || Tried(x.hostId)) continue;
+        if (loneLobby && (x.mmState != 0 || x.players != 1 || strcmp(x.hostId, cfg.playerId) > 0)) continue;   // the later id leaves for the earlier
+        if (best < 0) { best = i; continue; }
+        const WorldListItem& b = g[best];
+        if (x.mmState != b.mmState ? x.mmState < b.mmState : x.players > b.players) best = i;
+    }
+    if (best < 0) return false;
+    out = g[best]; return true;
+}
+static void Join(const WorldListItem& g) {
+    Mark(g.hostId); s_joins++;
+    Log("Chaos Squad matchmaking: joining %s's %s (%d/%d players)", g.name, g.mmState ? "match" : "lobby", g.players, g.maxPlayers ? g.maxPlayers : 8);
+    char note[120]; snprintf(note, sizeof note, "Joining %s's Chaos Squad match", g.name); OverlayNotify(note);
+    if (OnlineJoinListed(g)) Set(kJoin);
+    else { Log("Chaos Squad matchmaking: that game could not be joined"); Set(kSearch); s_at -= 8000; }
+}
+static void Host() {
+    Log("Chaos Squad matchmaking: no match to join: hosting one (others join it as they look)");
+    OverlayNotify("No Chaos Squad match yet: starting a lobby for other players");
+    s_started = 0; s_alone = 0; s_count = 0; s_step = 0; s_lastLook = GetTickCount64(); Set(kHost);
+    MpHostForMm();          // mp.cpp: host a Chaos Squad game from the title screen, then continue
+}
+static void Begin() {
+    s_triedN = 0; s_joins = 0; s_lastLook = 0; s_started = 0; Set(kSearch);
+    OnlineRefreshList();
+    Log("Chaos Squad matchmaking: looking for a match (%s character)", cfg.mpCharacter ? "multiplayer" : "story");
+    OverlayNotify("Finding a Chaos Squad match...");
+}
+// FIND A CHAOS SQUAD MATCH. In a world, the game goes back to the title screen first (mp.cpp), then MmAtTitle.
+void MmFind() {
+    if (s_st != kOff) { Log("Chaos Squad matchmaking: already on"); return; }
+    if (InWorld() || LinkRole()) { Set(kLeaving); *s_target.hostId = 0; MpLeaveForMm(); return; }
+    Begin();
+}
+void MmAtTitle() {
+    if (s_st == kLeaving && *s_target.hostId) { Join(s_target); return; }    // becoming one lobby with another player's
+    Begin();
+}
+void MmCancel(const char* why) {
+    if (s_st == kOff) return;
+    Log("Chaos Squad matchmaking: off (%s)", why); Set(kOff); s_started = 0; WorldListSetMm(0, 0); LinkSetLobby(0, 0, 0);
+}
+
+// Each game tick (online.cpp).
+void MmTick() {
+    LONG st = s_st; if (st == kOff) return;
+    ULONGLONG now = GetTickCount64();
+    if (st == kSearch) {
+        if (now - s_at < 2500 || now - s_lastLook < 2500) return;
+        s_lastLook = now; WorldListItem g;
+        if (s_joins < 4 && Best(g, false)) { Join(g); return; }
+        if (now - s_at > 8000) Host();
+        return;
+    }
+    if (st == kJoin) {
+        if (LinkRole() >= 2 && GuestPhase() == 3) { Set(kGuest); Log("Chaos Squad matchmaking: in the match"); return; }
+        if ((LinkRole() == 0 && now - s_at > 15000) || now - s_at > 150000) { Log("Chaos Squad matchmaking: the join did not go through"); Set(kSearch); s_at -= 8000; }
+        return;
+    }
+    if (st == kGuest) { if (LinkRole() == 0) { OverlayNotify("The Chaos Squad match ended"); MmCancel("the host's game ended"); } return; }
+    if (st != kHost) return;
+    int role = LinkRole();
+    if (role != 1) { if (now - s_at > 60000) MmCancel("hosting did not start"); return; }    // (hosting starts from the title screen)
+    int n = LinkPlayers(); if (n < 1) n = 1;
+    WorldListSetMm(1, s_started);
+    if (!InWorld()) return;
+    if (!s_started) {
+        int left;
+        if (n >= 8) left = 0;
+        else if (n >= 2) { s_alone = 0; if (!s_count) s_count = now; left = kCountdown - (int)((now - s_count) / 1000); }
+        else {
+            s_count = 0; if (!s_alone) s_alone = now; left = kAloneWait - (int)((now - s_alone) / 1000);
+            if (now - s_lastLook > kMergeLook * 1000ull) {         // another lone player's lobby: one lobby for both
+                s_lastLook = now; OnlineRefreshList(); WorldListItem g;
+                if (now - s_alone > 3000 && Best(g, true)) {
+                    Log("Chaos Squad matchmaking: %s is waiting alone too: joining their lobby", g.name);
+                    s_target = g; Set(kLeaving); MpLeaveForMm(); return;
+                }
+            }
+        }
+        if (left <= 0) {
+            s_started = 1; s_startAt = now; s_step = 1; WorldListSetMm(1, 1);
+            Log("Chaos Squad matchmaking: the match starts (%d player(s))", n);
+            OverlayNotify(n > 1 ? "The Chaos Squad match is starting" : "The Chaos Squad match is starting (others can still join)");
+        }
+        LinkSetLobby(s_started ? 3 : n >= 2 ? 2 : 1, left > 0 ? left : 0, n);
+        return;
+    }
+    LinkSetLobby(3, 0, n);
+    // the first mission: the host onto its marker, then Y
+    if (s_step == 1 && now - s_startAt > 1500) {
+        float at[3];
+        if (ObjectiveMarker(at, 3000)) { if (CoopWarpMe(at)) { s_step = 2; s_stepAt = now; memcpy(s_markAt, at, sizeof at); Log("Chaos Squad matchmaking: the host is at the first mission (%.0f %.0f %.0f)", at[0], at[1], at[2]); } }
+        else if (now - s_startAt > 40000) { s_step = 0; Log("Chaos Squad matchmaking: no mission marker came: the host starts a mission themselves");
+            OverlayNotify("Go to a Chaos Squad mission's marker and press Y to start the match"); }
+    } else if (s_step == 2 && now - s_stepAt > 2000) {
+        s_step = 3; s_stepAt = now; s_presses = 1;
+        if (PadPressForGame(0x8000, 400)) Log("Chaos Squad matchmaking: Y pressed at the first mission");
+        else { s_step = 0; OverlayNotify("The Chaos Squad match is on: stand on the mission's star and press the interact button to start it"); }
+    } else if (s_step == 3 && now - s_stepAt > 20000) {     // the start marker stays up through the mission's 15 second countdown
+        s_stepAt = now;
+        if (!ObjectiveMarkerAt(s_markAt, 3.0f, 2000)) { s_step = 0; Log("Chaos Squad matchmaking: the first mission has started"); }
+        else if (s_presses < 3) { s_presses++; CoopWarpMe(s_markAt); PadPressForGame(0x8000, 600); Log("Chaos Squad matchmaking: the first mission's marker is still up: Y pressed again (%d)", s_presses); }
+        else { s_step = 0; Log("Chaos Squad matchmaking: the first mission did not start: the host is asked to start it");
+            OverlayNotify("The Chaos Squad match is on: stand on the mission's star and press Y (the interact button) to start it"); }
+    }
+}
+// The lobby at the bottom of the screen (overlay.cpp); null when there is none.
+const char* MmStatus() {
+    static char t[160]; LONG st = s_st; int secs = 0, players = 0, state = 0;
+    if (st == kSearch) return "Chaos Squad: finding a match...";
+    if (st == kJoin) { snprintf(t, sizeof t, "Chaos Squad: joining %s's match...", s_target.name); return t; }
+    if (st == kLeaving) return "Chaos Squad: going to the match...";
+    if (st == kHost || st == kGuest) state = LinkLobby(&secs, &players);
+    if (state == 1) { snprintf(t, sizeof t, "Chaos Squad lobby: waiting for players (%d/8)  -  starts in %d:%02d", players, secs / 60, secs % 60); return t; }
+    if (state == 2) { snprintf(t, sizeof t, "Chaos Squad lobby: %d/8 players  -  starts in %d:%02d", players, secs / 60, secs % 60); return t; }
+    return nullptr;
+}

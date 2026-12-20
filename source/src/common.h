@@ -70,7 +70,9 @@ struct Settings {
     int   coopFollow = 1;        // a friend in the host's game is brought along when they fall far behind
     char  playerName[32] = "";   // the name other players see (empty: the Steam name)
     char  playerId[20] = "";     // this PC's own id (made once): guests keep a character for each host by it (guest.cpp)
-    int   guestOwnChar = 0;      // a new guest character starts as a copy of your own newest save (else a new character)
+    int   guestOwnChar = 0;      // a new multiplayer character starts as a copy of your newest story save (else a new character)
+    int   mpCharacter = 0;       // the character a player brings to multiplayer (guest.cpp): 0 their story character (their own
+                                 // saves, in every mode), 1 their multiplayer character (one, for every host and mode)
     int   gameType = 0;          // hosting: 0 story co-op (up to 4 players), 1 free roam (up to 8; a story mission takes the host and 3: story.cpp), 2 Chaos Squad (up to 8)
     char  splitName[5][32] = {}; // split screen: the names of players 2 to 4 (empty: "Player 2" and so on)
     int   splitOwnSave = 1;
@@ -163,7 +165,8 @@ void NetGetStatus(NetStatus* s);
 // online.cpp: playing together (the game's own LAN session layer, driven by the mod)
 struct OnlineInfo { bool ready, inWorld; int phase; int members; };   // phase: 0 offline, 1 hosting, 2 looking, 3 joining, 4 joined
 OnlineInfo OnlineGetInfo();
-struct WorldListItem { char ip[48]; char name[64]; int players; bool inWorld; char version[16]; int port; char code[16]; char peer[96]; bool lan; int maxPlayers; };
+struct WorldListItem { char ip[48]; char name[64]; int players; bool inWorld; char version[16]; int port; char code[16]; char peer[96]; bool lan; int maxPlayers;
+    int mm; int mmState; char hostId[20]; };   // mm: a matchmade Chaos Squad game (mm.cpp); mmState 0 its lobby, 1 its match is on; hostId the host's PlayerId
 const char* PlayerDisplayName();     // names.cpp: the name other players see
 int WorldListGet(WorldListItem* out, int max);      // games hosted on this network (worldlist.cpp)
 void WorldListStart();

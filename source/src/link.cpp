@@ -63,6 +63,9 @@ static std::vector<uint16_t> s_myListen;         // the game's own listening por
 static volatile LONG s_bytesIn = 0, s_bytesOut = 0;
 static volatile LONG s_mail = 0;                 // packets waiting for the game (a quick check without the lock)
 static volatile LONG s_hostType = 0;     // guests: the host's kind of game
+// A matchmade Chaos Squad lobby (mm.cpp): its state (0 none, 1 waiting, 2 counting down, 3 the match is on), the seconds
+// left (the countdown, or until a lone host starts alone) and the players; the host sends it in tState, guests keep it.
+static volatile LONG s_lobbyState = 0, s_lobbySecs = 0, s_lobbyPlayers = 0; static volatile ULONGLONG s_lobbyAt = 0;
 static volatile LONG s_hostInWorld = 0;          // client: the host is playing in the world (split screen joins then)
 static CRITICAL_SECTION s_idLock; static char s_hostId[17], s_hostName[41];   // client: the host's id and name (tWelcome)
 static struct IdLockInit { IdLockInit() { InitializeCriticalSection(&s_idLock); } } s_idLockInit;
@@ -180,7 +183,7 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         std::string w; Put32(w, s_me);
         { std::string id(cfg.playerId); id.resize(16); w += id; extern const char* PlayerDisplayName(); std::string hn(PlayerDisplayName()); hn.resize(40); w += hn; }   // who the host is (guest characters, guest.cpp)
         Queue(ci, Frame(tWelcome, w));
-        { std::string st; st.push_back(s_hostInWorld ? 1 : 0); st.push_back((char)cfg.gameType); Queue(ci, Frame(tState, st)); }
+        { std::string st; st.push_back(s_hostInWorld ? 1 : 0); st.push_back((char)cfg.gameType); st.push_back((char)s_lobbyState); st.push_back((char)(s_lobbySecs & 255)); st.push_back((char)(s_lobbySecs >> 8)); st.push_back((char)s_lobbyPlayers); Queue(ci, Frame(tState, st)); }
         for (auto& x : s_members) Queue(ci, Frame(tMember, MemberBody(x)));
         Broadcast(Frame(tMember, MemberBody(s_members.back())), ci);
         char ip[24]; IpText(v, ip, sizeof ip); Log("Link: %s joined (as %s), %d player(s)", name, ip, (int)s_members.size());
@@ -225,7 +228,8 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         uint64_t key = ((uint64_t)opener << 32) | id; auto it = s_streams.find(key); if (it == s_streams.end()) break;
         if (type == tClose) CloseStream(key, false); else { it->second.out.append(p + 13, n - 13); }
         break; }
-    case tState: if (n >= 1 && s_role >= 2) { InterlockedExchange(&s_hostInWorld, p[0] ? 1 : 0); if (n >= 2) InterlockedExchange(&s_hostType, (uint8_t)p[1]); } break;
+    case tState: if (n >= 1 && s_role >= 2) { InterlockedExchange(&s_hostInWorld, p[0] ? 1 : 0); if (n >= 2) InterlockedExchange(&s_hostType, (uint8_t)p[1]);
+        if (n >= 6) { InterlockedExchange(&s_lobbyState, (uint8_t)p[2]); InterlockedExchange(&s_lobbySecs, (uint8_t)p[3] | ((uint8_t)p[4] << 8)); InterlockedExchange(&s_lobbyPlayers, (uint8_t)p[5]); s_lobbyAt = GetTickCount64(); } } break;
     case tPos: {                                      // a player's hero is here (for the names over heroes)
         if (n < 16) return; uint32_t v = Get32(p);
         if (s_role == 1 && v != c.v) return;
@@ -244,8 +248,8 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         if (s_role == 1) break;
         static char why[129]; memset(why, 0, sizeof why); memcpy(why, p, n < 128 ? n : 128);
         Log("Link: the host sent this player back to the title screen: %s", why); s_kickedAt = GetTickCount64();
-        CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { extern void OnlineLeave(); extern void GuestSaveNow(const char*); extern bool SavesProfileOn();
-            if (SavesProfileOn()) { GuestSaveNow("the host sent you back to the title screen"); Sleep(1500); }     // a guest's character keeps what was earned (before the host closes the connection, 3 s after)
+        CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { extern void OnlineLeave(); extern void GuestSaveNow(const char*); extern bool GuestCharacterInPlay();
+            if (GuestCharacterInPlay()) { GuestSaveNow("the host sent you back to the title screen"); Sleep(1500); }     // the player's character keeps what was earned (before the host closes the connection, 3 s after)
             extern void GuestLeaving(); GuestLeaving(); OverlayNotify(why); OnlineLeave(); return 0; }, nullptr, 0, nullptr));
         break; }
     case tPong: break;
@@ -388,6 +392,7 @@ void LinkStop() {
         std::vector<uint64_t> all; for (auto& kv : s_streams) all.push_back(kv.first); for (uint64_t k : all) CloseStream(k, false);
         s_members.clear(); s_inbox.clear(); s_pending.clear(); InterlockedExchange(&s_mail, 0);
         CloseSock(s_server); s_server = INVALID_SOCKET; s_serverPort = 0; InterlockedExchange(&s_role, 0); InterlockedExchange(&s_hostInWorld, 0);
+        InterlockedExchange(&s_lobbyState, 0); InterlockedExchange(&s_lobbySecs, 0); InterlockedExchange(&s_lobbyPlayers, 0); s_lobbyAt = 0;
     }
     LeaveCriticalSection(&s_cs);
 }
@@ -417,7 +422,21 @@ bool LinkJoin(const char* host, uint16_t port, const char* secret) {
 // Host: tells every player whether the host is playing in the world. Client: whether the host is.
 void LinkSetInWorld(bool on) {
     if (s_role != 1 || (s_hostInWorld != 0) == on) return;
-    EnterCriticalSection(&s_cs); InterlockedExchange(&s_hostInWorld, on ? 1 : 0); std::string st; st.push_back(on ? 1 : 0); st.push_back((char)cfg.gameType); Broadcast(Frame(tState, st), -1); LeaveCriticalSection(&s_cs);
+    EnterCriticalSection(&s_cs); InterlockedExchange(&s_hostInWorld, on ? 1 : 0); std::string st; st.push_back(on ? 1 : 0); st.push_back((char)cfg.gameType);
+    st.push_back((char)s_lobbyState); st.push_back((char)(s_lobbySecs & 255)); st.push_back((char)(s_lobbySecs >> 8)); st.push_back((char)s_lobbyPlayers); Broadcast(Frame(tState, st), -1); LeaveCriticalSection(&s_cs);
+}
+// Host: the matchmade lobby's state for every player (sent when it changes).
+void LinkSetLobby(int state, int secs, int players) {
+    if (s_role != 1 || (s_lobbyState == state && s_lobbySecs == secs && s_lobbyPlayers == players)) return;
+    EnterCriticalSection(&s_cs); InterlockedExchange(&s_lobbyState, state); InterlockedExchange(&s_lobbySecs, secs); InterlockedExchange(&s_lobbyPlayers, players);
+    std::string st; st.push_back(s_hostInWorld ? 1 : 0); st.push_back((char)cfg.gameType); st.push_back((char)state); st.push_back((char)(secs & 255)); st.push_back((char)(secs >> 8)); st.push_back((char)players);
+    Broadcast(Frame(tState, st), -1); LeaveCriticalSection(&s_cs);
+}
+// Guests: the host's lobby as last told (state 0 when there is none, or when it was told more than 5 seconds ago).
+int LinkLobby(int* secs, int* players) {
+    if (s_role == 1) { if (secs) *secs = s_lobbySecs; if (players) *players = s_lobbyPlayers; return s_lobbyState; }
+    if (s_role != 3 || !s_lobbyAt || GetTickCount64() - s_lobbyAt > 5000 + (ULONGLONG)s_lobbySecs * 1000) return 0;
+    int left = (int)s_lobbySecs - (int)((GetTickCount64() - s_lobbyAt) / 1000); if (secs) *secs = left < 0 ? 0 : left; if (players) *players = s_lobbyPlayers; return s_lobbyState;
 }
 bool LinkHostInWorld() { return s_hostInWorld != 0; }
 // The host this client is linked to: its id and its name (empty until the host has let us in).

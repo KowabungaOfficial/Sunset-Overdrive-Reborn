@@ -1,30 +1,30 @@
-// Guest characters (2.13): a player who joins someone else's game plays their own character there, and keeps it.
+// The player's character in multiplayer (2.13): every player, host and guests alike, plays their own character in every
+// kind of online game, and keeps what it earns.
 //
-// Before 2.13 a guest joined from the title screen with no save loaded, so the game gave them its default hero, and
-// what they earned in the host's world went to GuestSaves and was never used again. Now each guest has a character of
-// their own for each host, kept on the guest's PC:
-//   SunsetOverdriveReborn\GuestSaves\<host's name> (<host's id>)\<guest's name>\
-// The host's id (cfg.playerId, made once on every PC) comes with the link's welcome (link.cpp), so a host who changes
-// their name keeps their guests' characters; there is no limit on how many guests a host has had.
-//
-// Joining: once the link is up, the guest's game puts the character's folder in place of the player's own saves
-// (saves.cpp: the save list, the loads, the saves and the deletes all go there), then loads the character the way the
-// split screen players load theirs: the title screen continues its newest save. A character with no save yet starts
-// as a copy of the player's own newest save (GuestOwnCharacter=1: their look, weapons, amps and the rest) or as a new
-// character (the game restarts and the player makes one in the game's character creator, see below). Once that world
-// is in, the game joins the host's (the game's own join, as split screen does), so the hero comes along with
-// everything it has. While the guest plays, every save the game writes goes to the character's folder: in story
-// co-op, free roam and Chaos Squad alike. The mod also saves it every 5 minutes, when the connection to the host ends
-// (the host quit or switched to another kind of game), when the host sends the player back to the title screen, and
-// when the player leaves with Back to Single Player. The host's world and story stay the host's; the player's own
-// saves are never touched. Back at the title screen the character is put away and the game sees the player's own
-// saves again.
+// Multiplayer: Your Character (cfg.mpCharacter):
+//   0 your story character (the default): the player's own saves, the same hero as in single player. Joining a friend's
+//     game, the title screen continues the player's newest save first, then the game joins the host's game from that
+//     world, so the hero comes along with everything it has. What it earns there (and in a Chaos Squad match) is saved
+//     in the player's own saves (saves.cpp), so it carries over to single player and back. The host's world and story
+//     stay the host's.
+//   1 a multiplayer character: one character for every host and every kind of online game, kept apart from the story:
+//     SunsetOverdriveReborn\MultiplayerCharacter. Joining or hosting, its folder is put in place of the player's own
+//     saves (saves.cpp: the save list, the loads, the saves and the deletes all go there); single player (Back to Single
+//     Player, the title screen with no online game) puts it away and the game sees the player's own saves again. A
+//     multiplayer character with no save yet starts as a copy of the player's newest story save (GuestOwnCharacter=1:
+//     their look, weapons, amps and the rest) or as a new character (the game restarts and the player makes one in the
+//     game's character creator, see below).
+// A player with no story save yet plays the multiplayer character.
+// While a character is in play the mod also saves it every 5 minutes, when the connection to the host ends (the host
+// quit or switched to another kind of game), when the host sends the player back to the title screen, and when the
+// player leaves with Back to Single Player.
 #include "common.h"
 #include "MinHook.h"
 
 int LinkRole(); bool LinkHostInWorld(); bool InWorld(); bool SplitGuest(); void OnlineFind();
 void LinkHostIdentity(char* id, size_t idn, char* name, size_t nn);
-void SavesSetProfile(const wchar_t* dir); bool SavesProfileOn(); int SavesProfileCount(); bool SavesCopyOwnNewest();
+void SavesSetProfile(const wchar_t* dir); bool SavesProfileOn(); int SavesProfileCount(); bool SavesCopyOwnNewest(); int SavesOwnCount();
+bool SavesGuest(); bool ChaosMatch(); bool TestSavesOn();
 void TitleCommand(char c); const char* PlayerDisplayName(); void OverlayNotify(const char* text);
 
 static volatile LONG s_phase = 0;        // 0 none, 1 loading the character, 2 joining the host from it, 3 in the host's game,
@@ -37,14 +37,18 @@ static ULONGLONG s_lastSave = 0;         // the last time the mod asked the game
 // was saved just before (the leave comes 1.5 to 2 s after that save) and the game saves it again as it leaves, so the
 // mod asks for no save of its own from then on until the title screen (none in the middle of the leave).
 static volatile LONG s_leaving = 0;
-void GuestLeaving() { if (SavesProfileOn()) InterlockedExchange(&s_leaving, 1); }
+// The player's character is in a multiplayer game: the multiplayer character's folder is in use, or the story character
+// is in a friend's game or a Chaos Squad match (what it earns is saved in the player's own saves then).
+bool GuestCharacterInPlay() { return SavesProfileOn() || SavesGuest() || ChaosMatch(); }
+void GuestLeaving() { if (GuestCharacterInPlay()) InterlockedExchange(&s_leaving, 1); }
 static bool s_devSticky = false;         // developer: a character in use without a host (dev "guest use")
+static volatile LONG s_mpHost = 0;       // the multiplayer character was put in place for hosting (kept while the game is hosted)
 int GuestPhase() { return s_phase; }
 bool GuestKeepsCharacter();   // below
 
 // The game's own "save now", as its records and missions ask for it (0x2c503d, 0x330f86): 0x286400(save system
 // 0x39ce520, no object, true) asks the save manager for a save of the game as it is, once the world is ready. While a
-// guest character is in use the save goes to its folder (saves.cpp).
+// multiplayer character is in use the save goes to its folder, else to the player's own saves (saves.cpp).
 static const uint32_t kSaveNow = 0x286400, kSaveSystem = 0x39ce520;
 static bool SaveNowOk() {
     static int ok = -1;
@@ -54,13 +58,13 @@ static bool SaveNowOk() {
 }
 static char s_saveWhy[80];
 static void SaveJob(void*) {
-    if (!InWorld() || !SavesProfileOn()) return;
+    if (!InWorld() || !GuestCharacterInPlay()) return;
     ((void (*)(void*, void*, bool))((uint8_t*)g_exe + kSaveNow))((uint8_t*)g_exe + kSaveSystem, nullptr, true);
-    Log("Guest character: saved (%s)", s_saveWhy);
+    Log("Your character: saved (%s)", s_saveWhy);
 }
-// Saves the guest character now (why: for the log). Only while it is in use and in a world.
+// Saves the player's character now (why: for the log). Only while it is in a multiplayer game and in a world.
 void GuestSaveNow(const char* why) {
-    if (!SavesProfileOn() || !InWorld() || s_leaving || !SaveNowOk()) return;
+    if (!GuestCharacterInPlay() || !InWorld() || s_leaving || !SaveNowOk()) return;
     snprintf(s_saveWhy, sizeof s_saveWhy, "%s", why ? why : ""); s_lastSave = GetTickCount64();
     RunOnGameThread(SaveJob, nullptr);
 }
@@ -77,7 +81,29 @@ static void Clean(const char* in, wchar_t* out, size_t n, const wchar_t* dflt) {
     out[k] = 0;
     if (!k) _snwprintf(out, n, L"%ls", dflt);
 }
-// The character's folder for this host and this player (the host's folder is found by its id, whatever its name now).
+// The multiplayer character's folder (with the dev test saves: one for each copy of the game, next to its test saves).
+static void MpDir(wchar_t* out) {
+    wchar_t mod[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, ModDir(), -1, mod, MAX_PATH);
+    if (TestSavesOn()) _snwprintf(out, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\TestSaves\\MultiplayerCharacter %d\\", mod, g_instance);
+    else _snwprintf(out, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\MultiplayerCharacter\\", mod);
+    out[MAX_PATH - 1] = 0;
+}
+// One copy of the game at a time plays the multiplayer character (a named mutex while its folder is in use).
+static HANDLE s_mpLock = nullptr;
+static bool LockMp(const wchar_t* dir) {
+    if (s_mpLock) return true;
+    uint32_t h = 2166136261u; for (const wchar_t* c = dir; *c; c++) { h ^= (uint32_t)towlower(*c); h *= 16777619u; }
+    wchar_t nm[96]; _snwprintf(nm, 96, L"Local\\SunsetOverdriveReborn_MpCharacter_%08x", h);
+    HANDLE m = CreateMutexW(nullptr, FALSE, nm);
+    if (m && GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(m); m = nullptr; }
+    if (!m) { Log("Your character: the multiplayer character is in use by another copy of the game: this copy plays your story character"); return false; }
+    s_mpLock = m; return true;
+}
+static void UseMp(const wchar_t* dir) { SavesSetProfile(dir); }
+static void PutAway() { SavesSetProfile(nullptr); InterlockedExchange(&s_mpHost, 0); if (s_mpLock) { CloseHandle(s_mpLock); s_mpLock = nullptr; } }
+void GuestPutAway() { PutAway(); }
+#ifdef SOR_DEV
+// Developer: the 2.13 test characters, one for each host (GuestSaves\<host's name> (<host's id>)\<player's name>).
 static bool CharacterDir(const char* hostId, const char* hostName, wchar_t* out) {
     if (!hostId || strlen(hostId) != 16) return false;
     wchar_t mod[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, ModDir(), -1, mod, MAX_PATH);
@@ -93,22 +119,24 @@ static bool CharacterDir(const char* hostId, const char* hostName, wchar_t* out)
     _snwprintf(out, MAX_PATH, L"%ls%ls\\%ls\\", root, host, me); out[MAX_PATH - 1] = 0;
     return true;
 }
-// A new character: the game's character creator only comes in a new game that knows no save of the player's (the game
-// keeps the save it played last from its start, and a new game takes the character from it, with no creator). So the
-// game restarts with the character's (empty) folder in use from its first moment (-sor_guestjoin, the folder and the
-// join in GuestJoin.txt): the player makes their hero in the game's own first new game, and once that world is in, the
-// game joins the host again from it.
+#endif
+// A new multiplayer character: the game's character creator only comes in a new game that knows no save of the player's
+// (the game keeps the save it played last from its start, and a new game takes the character from it, with no creator).
+// So the game restarts with the character's (empty) folder in use from its first moment (-sor_guestjoin, the folder and
+// what comes next in GuestJoin.txt): the player makes their hero in the game's own first new game, and once that world
+// is in, the game joins the host again from it (or hosts the kind of game the player chose: "#host <kind>").
 bool g_guestJoinStart = false;
 static char s_joinText[512];
 static void JoinFile(wchar_t* out) { wchar_t mod[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, ModDir(), -1, mod, MAX_PATH); _snwprintf(out, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\GuestJoin.txt", mod); }
-static bool RestartForNewCharacter(const wchar_t* dir, const char* hostId, const char* hostName, bool noJoin = false) {
+static bool RestartForNewCharacter(const wchar_t* dir, const char* hostId, const char* hostName, int hostType = -1, bool noJoin = false) {
     extern bool OnlineLastJoinText(char*, size_t); char join[512] = "";
-    if (!noJoin && !OnlineLastJoinText(join, sizeof join)) return false;
+    if (hostType >= 0) snprintf(join, sizeof join, "#host %d", hostType);
+    else if (!noJoin && !OnlineLastJoinText(join, sizeof join)) return false;
     wchar_t f[MAX_PATH]; JoinFile(f); FILE* o = _wfopen(f, L"wb"); if (!o) return false;
     char d8[MAX_PATH * 3]; WideCharToMultiByte(CP_UTF8, 0, dir, -1, d8, sizeof d8, nullptr, nullptr);
-    fprintf(o, "%s\n%s\n%s\n%s\n", d8, hostId, hostName ? hostName : "", join); fclose(o);
-    Log("Guest character: a new character for %s's game: the game restarts to make it, then joins again", hostName ? hostName : "the host");
-    OverlayNotify("Making your new character: the game restarts, then joins your friend's game");
+    fprintf(o, "%s\n%s\n%s\n%s\n", d8, hostId ? hostId : "", hostName ? hostName : "", join); fclose(o);
+    Log("Your character: a new multiplayer character: the game restarts to make it, then %s", hostType >= 0 ? "hosts" : "joins again");
+    OverlayNotify(hostType >= 0 ? "Making your multiplayer character: the game restarts, then hosts your game" : "Making your multiplayer character: the game restarts, then joins your friend's game");
     extern void RestartGameWith(const wchar_t*); RestartGameWith(L" -sor_guestjoin");
     return true;
 }
@@ -116,35 +144,55 @@ static bool RestartForNewCharacter(const wchar_t* dir, const char* hostId, const
 // from the first moment.
 void GuestStartup() {
     if (!g_guestJoinStart) return;
-    wchar_t f[MAX_PATH]; JoinFile(f); FILE* i = _wfopen(f, L"rb"); if (!i) { Log("Guest character: no new character to make (GuestJoin.txt is gone)"); return; }
+    wchar_t f[MAX_PATH]; JoinFile(f); FILE* i = _wfopen(f, L"rb"); if (!i) { Log("Your character: no new character to make (GuestJoin.txt is gone)"); return; }
     char d8[MAX_PATH * 3] = "", id[40] = "", name[64] = "";
     auto line = [&](char* b, size_t n) { if (!fgets(b, (int)n, i)) { *b = 0; return; } size_t l = strlen(b); while (l && (b[l - 1] == '\n' || b[l - 1] == '\r')) b[--l] = 0; };
     line(d8, sizeof d8); line(id, sizeof id); line(name, sizeof name); line(s_joinText, sizeof s_joinText); fclose(i); DeleteFileW(f);
     wchar_t dir[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, d8, -1, dir, MAX_PATH);
     if (!*dir) return;
     snprintf(s_hostName, sizeof s_hostName, "%s", *name ? name : "the host");
-    SavesSetProfile(dir);
+    LockMp(dir); UseMp(dir);
     s_since = GetTickCount64(); InterlockedExchange(&s_phase, 4);
-    Log("Guest character: making a new character for %s's game (%s)", s_hostName, id);
+    Log("Your character: making a new multiplayer character (%s)", !strncmp(s_joinText, "#host", 5) ? "then hosting" : s_hostName);
 }
+// The multiplayer character's folder in place of the player's own saves. 1: it has a save (or now starts as a copy of
+// the player's own); 0: none yet (the caller makes a new one); -1: it can't be used (another copy plays it).
+static int PutMpInPlace() {
+    wchar_t dir[MAX_PATH]; MpDir(dir);
+    if (!LockMp(dir)) return -1;
+    UseMp(dir);
+    if (SavesProfileCount() > 0) return 1;
+    if (cfg.guestOwnChar && SavesCopyOwnNewest()) { Log("Your character: your multiplayer character starts as a copy of your newest story save"); return 1; }
+    return 0;
+}
+// Which character this player brings: the multiplayer character when chosen, or when the player has no story save yet.
+static bool WantsMp() { return cfg.mpCharacter == 1 || SavesOwnCount() == 0; }
 static void Start(const char* hostId, const char* hostName) {
-    wchar_t dir[MAX_PATH]; if (!CharacterDir(hostId, hostName, dir)) return;
     snprintf(s_hostName, sizeof s_hostName, "%s", hostName && *hostName ? hostName : "the host");
-    SavesSetProfile(dir);
-    int n = SavesProfileCount();
-    const char* how;
-    if (n > 0) how = "continuing your character";
-    else if (cfg.guestOwnChar && SavesCopyOwnNewest()) { how = "your character starts as a copy of your own newest save"; n = 1; }
-    else if (!s_devSticky && RestartForNewCharacter(dir, hostId, hostName)) return;
-    else how = "a new character: make your hero";
-    Log("Guest character: %s's game (%s): %s", s_hostName, hostId, how);
+    int n = 1; const char* how = "your story character (your own saves)";
+    if (WantsMp()) {
+        int r = PutMpInPlace();
+        if (r == 0) { wchar_t dir[MAX_PATH]; MpDir(dir); if (!s_devSticky && RestartForNewCharacter(dir, hostId, hostName)) return; n = 0; how = "a new multiplayer character: make your hero"; }
+        else if (r == 1) how = "your multiplayer character";
+        else if (!SavesOwnCount()) { n = 0; how = "no character to bring: make your hero"; }
+    }
+    Log("Your character: %s's game (%s): %s", s_hostName, hostId, how);
     char note[160]; snprintf(note, sizeof note, n ? "Loading your character for %s's game" : "Make your character for %s's game", s_hostName); OverlayNotify(note);
     s_since = GetTickCount64(); s_lastFind = 0; s_finds = 0;
     s_cmdAt = s_since + 500; InterlockedExchange(&s_cmd, n ? 'C' : 'N');
     InterlockedExchange(&s_phase, 1);
 }
-// The link to the host is up and the game is at the title screen: load this player's character for that host first.
-// False: not for this copy (a split screen player's copy keeps its own saves; a game already in a world joins from it).
+// Hosting from the title screen (online.cpp, before the player continues or loads): the multiplayer character's folder
+// is put in place when it is the one chosen. False: don't host now (the game restarts to make a new character).
+bool GuestForHosting() {
+    if (!WantsMp() || InWorld() || SplitGuest()) return true;
+    int r = PutMpInPlace();
+    if (r < 0) return true;
+    InterlockedExchange(&s_mpHost, 1);
+    if (r == 0) { wchar_t dir[MAX_PATH]; MpDir(dir); if (RestartForNewCharacter(dir, "", "", cfg.gameType)) return false; }
+    Log("Your character: hosting with your multiplayer character");
+    return true;
+}
 // CONTINUE on the title screen (0x2ba370) loads the save the game remembers playing last: its id (0x42acb9c), from
 // the title's list (0x2ba6f0: the newest save in the game's list of saves, a map at 0x42acba8 keyed by id) or from the
 // last save written. After a guest character is put away, that id is the character's last save, and once the game has
@@ -191,58 +239,68 @@ void InstallContinueFix() {
 #ifdef SOR_DEV
 static bool s_devPlain = false;              // developer: join the way 2.12 did (from the title screen, no guest character)
 #endif
+// The link to the host is up and the game is at the title screen: load this player's character first.
+// False: not for this copy (a split screen player's copy keeps its own saves; a game already in a world joins from it).
 bool GuestBegin() {
     if (SplitGuest() || InWorld()) return false;
 #ifdef SOR_DEV
     if (s_devPlain) { Log("dev: guest characters off: a plain join"); return false; }
 #endif
     char id[24], name[48]; LinkHostIdentity(id, sizeof id, name, sizeof name);
-    if (strlen(id) != 16) { Log("Guest character: the host did not say who they are: joining from the title screen"); return false; }
+    if (strlen(id) != 16) snprintf(id, sizeof id, "?");
     Start(id, name);
     return s_phase == 1;
 }
-// Each game tick (online.cpp). online: the game is in an online session; inSession: in the host's game as a guest.
+// Each game tick (online.cpp). inSession: in the host's game as a guest.
+bool MpHostPending();
 void GuestTick(bool inSession) {
     ULONGLONG now = GetTickCount64();
     if (s_cmd && now >= s_cmdAt) { char c = (char)InterlockedExchange(&s_cmd, 0); TitleCommand(c); }
     LONG ph = s_phase;
-    if (ph == 4) {                                   // a new character: the game's first new game (brightness, the creator), then join
+    if (ph == 4) {                                   // a new character: the game's first new game (brightness, the creator), then join or host
         extern bool TitleScreenShown(); static bool asked = false;
         if (!asked && TitleScreenShown()) { asked = true; TitleCommand('N'); }
         if (InWorld()) { extern bool OnlineJoinFromText(const char*); InterlockedExchange(&s_phase, 5); s_since = now;
-            if (!*s_joinText) { Log("Guest character: your new character is in (no game to join)"); InterlockedExchange(&s_phase, 0); return; }
-            Log("Guest character: your new character is in: joining %s's game", s_hostName); if (!OnlineJoinFromText(s_joinText)) InterlockedExchange(&s_phase, 0); }
+            if (!strncmp(s_joinText, "#host ", 6)) {
+                int t = atoi(s_joinText + 6); if (t >= 0 && t <= 2) cfg.gameType = t;
+                Log("Your character: your new multiplayer character is in: hosting"); InterlockedExchange(&s_mpHost, 1); InterlockedExchange(&s_phase, 0);
+                extern void OnlineHost(); OnlineHost(); return; }
+            if (!*s_joinText) { Log("Your character: your new character is in (no game to join)"); InterlockedExchange(&s_phase, 0); return; }
+            Log("Your character: your new character is in: joining %s's game", s_hostName); if (!OnlineJoinFromText(s_joinText)) InterlockedExchange(&s_phase, 0); }
         return;
     }
     if (ph == 5) {
-        if (inSession) { InterlockedExchange(&s_phase, 3); s_lastSave = now; Log("Guest character: in %s's game", s_hostName); }
-        else if (now - s_since > 120000) { Log("Guest character: could not join %s's game (you keep playing your new character on your own)", s_hostName); InterlockedExchange(&s_phase, 0); }
+        if (inSession) { InterlockedExchange(&s_phase, 3); s_lastSave = now; Log("Your character: in %s's game", s_hostName); }
+        else if (now - s_since > 120000) { Log("Your character: could not join %s's game (you keep playing your new character on your own)", s_hostName); InterlockedExchange(&s_phase, 0); }
         return;
     }
     if (ph == 1 || ph == 2) {
-        if (LinkRole() != 3) { Log("Guest character: the link to the host is gone (you keep playing your character on your own)"); InterlockedExchange(&s_phase, 0); }
-        else if (inSession) { InterlockedExchange(&s_phase, 3); s_lastSave = now; Log("Guest character: in %s's game", s_hostName); }
+        if (LinkRole() != 3) { Log("Your character: the link to the host is gone (you keep playing your character on your own)"); InterlockedExchange(&s_phase, 0); }
+        else if (inSession) { InterlockedExchange(&s_phase, 3); s_lastSave = now; Log("Your character: in %s's game", s_hostName); }
         else if (InWorld() && LinkHostInWorld() && (!s_lastFind || now - s_lastFind > 15000) && s_finds < 8) {
             s_lastFind = now; s_finds++; InterlockedExchange(&s_phase, 2);
-            Log("Guest character: your character is in: joining %s's game%s", s_hostName, s_finds > 1 ? " (again)" : ""); OnlineFind();
+            Log("Your character: your character is in: joining %s's game%s", s_hostName, s_finds > 1 ? " (again)" : ""); OnlineFind();
         }
     } else if (ph == 3) {
         if (LinkRole() != 3) {                       // the host's game ended or the connection was lost: keep what was earned
             if (now - s_lastSave > 10000) GuestSaveNow("the connection to the host ended");   // (not again right after the save before a leave)
             InterlockedExchange(&s_phase, 0);
         } else if (now - s_lastSave > 5 * 60 * 1000) GuestSaveNow("every 5 minutes");
+    } else if (LinkRole() == 1 && ChaosMatch() && InWorld()) {     // hosting a Chaos Squad match: what is earned is kept too
+        if (!s_lastSave || now - s_lastSave > 5 * 60 * 1000) { if (s_lastSave) GuestSaveNow("every 5 minutes"); else s_lastSave = now; }
     }
     if (s_leaving && !InWorld() && LinkRole() == 0) InterlockedExchange(&s_leaving, 0);
-    // back at the title screen with no game: the character is put away (the player's own saves again)
-    if (SavesProfileOn() && s_phase == 0 && !s_devSticky && LinkRole() == 0 && !InWorld()) {
+    // back at the title screen with no online game: the multiplayer character is put away (the player's own saves again)
+    if (SavesProfileOn() && !GuestKeepsCharacter() && LinkRole() == 0 && !InWorld()) {
         static ULONGLONG out = 0; if (!out) out = now;
-        if (now - out > 2000) { out = 0; SavesSetProfile(nullptr); }
+        if (now - out > 2000) { out = 0; PutAway(); }
     }
 }
 
-// The character stays in use (it is loading, joining or playing); otherwise the title screen gives the player their own
-// saves back before it continues or loads anything (mp.cpp).
-bool GuestKeepsCharacter() { return s_phase != 0 || s_devSticky; }
+// The multiplayer character stays in use: it is loading, joining or playing a friend's game, or this game is hosted with
+// it (or is about to be). Otherwise the title screen gives the player their own saves back before it continues or loads
+// anything (mp.cpp).
+bool GuestKeepsCharacter() { return s_phase != 0 || s_devSticky || (s_mpHost && (LinkRole() == 1 || MpHostPending())); }
 
 #ifdef SOR_DEV
 // Developer: "guest on <16 hex id> <host name>" uses that host's character for this player without a host (the title
@@ -250,14 +308,15 @@ bool GuestKeepsCharacter() { return s_phase != 0 || s_devSticky; }
 void GuestDev(const char* a, const char* b, const char* c) {
     if (a && !strcmp(a, "on") && b) { Start(b, c ? c : "Dev host"); InterlockedExchange(&s_phase, 0); s_devSticky = true; }
     else if (a && !strcmp(a, "use") && b) { wchar_t dir[MAX_PATH]; if (CharacterDir(b, c ? c : "Dev host", dir)) { s_devSticky = true; SavesSetProfile(dir); } }
-    else if (a && !strcmp(a, "restartnew") && b) { wchar_t dir[MAX_PATH]; if (CharacterDir(b, c ? c : "Dev host", dir)) RestartForNewCharacter(dir, b, c ? c : "Dev host", true); }
-    else if (a && !strcmp(a, "save")) { if (!SavesProfileOn()) Log("dev: no guest character in use"); GuestSaveNow("asked by dev"); }
+    else if (a && !strcmp(a, "mp")) { s_devSticky = true; Log("dev: multiplayer character in place: %d", PutMpInPlace()); }
+    else if (a && !strcmp(a, "restartnew") && b) { wchar_t dir[MAX_PATH]; if (CharacterDir(b, c ? c : "Dev host", dir)) RestartForNewCharacter(dir, b, c ? c : "Dev host", -1, true); }
+    else if (a && !strcmp(a, "save")) { if (!GuestCharacterInPlay()) Log("dev: no character in a multiplayer game"); GuestSaveNow("asked by dev"); }
 #ifdef SOR_DEV
     else if (a && !strcmp(a, "lastsave") && b) { *(uint32_t*)((uint8_t*)g_exe + kLastPlayed) = (uint32_t)strtoul(b, nullptr, 10); Log("dev: the save the game remembers is now %s", b); }
     else if (a && !strcmp(a, "plain")) { s_devPlain = !(b && !strcmp(b, "off")); Log("dev: plain joins %s", s_devPlain ? "on" : "off"); }
 #endif
-    else if (a && !strcmp(a, "off")) { InterlockedExchange(&s_phase, 0); s_devSticky = false; SavesSetProfile(nullptr); }
-    else Log("dev: guest on <id> <name> | off (phase %ld, profile %d)", s_phase, SavesProfileOn());
+    else if (a && !strcmp(a, "off")) { InterlockedExchange(&s_phase, 0); s_devSticky = false; PutAway(); }
+    else Log("dev: guest on <id> <name> | use | mp | off (phase %ld, profile %d, character %d)", s_phase, SavesProfileOn(), cfg.mpCharacter);
 }
 // Developer: which code asks the game's save manager (0x42ac0f0) for what (0x1883a00 queues a request; its type is
 // at +0x48: 7 write a save, 1 a transition, ...), to find the game's own "save now".

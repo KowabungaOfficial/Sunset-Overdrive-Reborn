@@ -84,7 +84,26 @@ static thread_local const uint8_t* t_poi = nullptr;
 struct NamedMark { double x, y; char name[40]; ULONGLONG at; };
 static NamedMark s_marks[32]; static int s_markNext; static SRWLOCK s_markLock = SRWLOCK_INIT;
 const char* LinkNameNear(const float* xyz, float maxDist);
+// The newest mission marker on the HUD (kind 3: a mission's start, "Start the ... mission"), for matchmade Chaos Squad
+// (mm.cpp: the host is taken onto it when the match starts).
+static SRWLOCK s_objLock = SRWLOCK_INIT; static float s_objAt[3]; static ULONGLONG s_objWhen = 0;
+struct ObjSeen { float at[3]; ULONGLONG when; }; static ObjSeen s_objSeen[8]; static int s_objNext = 0;
+bool ObjectiveMarker(float* at, ULONGLONG fresh) {
+    AcquireSRWLockShared(&s_objLock); bool ok = s_objWhen && GetTickCount64() - s_objWhen < fresh; if (ok) memcpy(at, s_objAt, sizeof s_objAt); ReleaseSRWLockShared(&s_objLock);
+    return ok;
+}
+// A mission marker is still on the HUD at this place (within r metres, seen in the last fresh ms).
+bool ObjectiveMarkerAt(const float* at, float r, ULONGLONG fresh) {
+    bool hit = false; ULONGLONG now = GetTickCount64(); AcquireSRWLockShared(&s_objLock);
+    for (const ObjSeen& o : s_objSeen) if (o.when && now - o.when < fresh) { float dx = o.at[0] - at[0], dy = o.at[1] - at[1], dz = o.at[2] - at[2]; if (dx * dx + dy * dy + dz * dz < r * r) hit = true; }
+    ReleaseSRWLockShared(&s_objLock); return hit;
+}
 static void Hook_PoiUpdate(void* poi, uint8_t* data, int index) {
+    if (data && *(const uint32_t*)data == 3) {
+        AcquireSRWLockExclusive(&s_objLock); memcpy(s_objAt, data + 0xc, sizeof s_objAt); s_objWhen = GetTickCount64();
+        int k = -1; for (int i = 0; i < 8; i++) if (!memcmp(s_objSeen[i].at, s_objAt, sizeof s_objAt)) k = i;
+        if (k < 0) k = s_objNext++ & 7; memcpy(s_objSeen[k].at, s_objAt, sizeof s_objAt); s_objSeen[k].when = s_objWhen;
+        ReleaseSRWLockExclusive(&s_objLock); }
 #ifdef SOR_DEV
     { extern void CoopDumpMarker(const uint8_t*); extern bool InWorld(); if (data && InWorld()) CoopDumpMarker(data); }
 #endif
