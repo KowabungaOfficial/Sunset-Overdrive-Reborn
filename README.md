@@ -145,7 +145,7 @@ Features
 - **Anti-aliasing:** **TAA** by default: the mod's own temporal anti-aliasing. The camera visits eight places inside
   each pixel and the mod keeps its own picture of the past frames, so every pixel holds eight samples; the past is
   checked against the current frame (no ghost trails), and it stays on while the camera moves (the mod works out the
-  camera's motion for every pixel). **TAA Sharpness** brings back the detail it softens. **SMAA T2x** is the game's
+  camera's motion for every pixel). None of SMAA's passes run with it. **TAA Sharpness** brings back the detail it softens. **SMAA T2x** is the game's
   own temporal anti-aliasing (SMAA on every frame plus the frame before, two samples a pixel), with the mod's resolve
   by default (Improved SMAA T2x: no ghost trails, on while the camera moves). **FXAA** (the mod's own, at FXAA
   3.11's highest quality, before the HUD is drawn) and **SMAA** (the mod's own too: the reference SMAA at its highest
@@ -568,7 +568,7 @@ Changelog
 **2.12**
 - Fixed: **Lens Flare** off left the sun's lens flare on: its starburst, ghosts and rings, which the game draws as sprites over the picture while the sun is on screen. Only the flare from bright lights went. Now both go. Reported in #38.
 - New: **Radial Blur** on or off (Options > Video > Advanced, and F10 > Graphics). The streaks that rush out from the middle of the screen when you boost on rails (and the game's other radial blurs) are their own effect, so Motion Blur Off Everywhere never covered them. Suggested in #38.
-- Changed: Anti-Aliasing now offers **SMAA T2x** and **TAA** separately. What the mod called TAA was the game's own SMAA T2x (SMAA on every frame plus the frame before), a different kind of anti-aliasing (#38). **SMAA T2x** is the game's, with the mod's resolve by default (Improved SMAA T2x: no ghost trails, stays on while the camera moves). **TAA** is the mod's own temporal anti-aliasing: the camera visits eight places inside each pixel, SMAA's edge blend is skipped, and the mod keeps its own past frames, so every pixel holds eight samples. Smoother than SMAA T2x, a little softer. TAA is the default, and if you had TAA, you have the mod's TAA now.
+- Changed: Anti-Aliasing now offers **SMAA T2x** and **TAA** separately. What the mod called TAA was the game's own SMAA T2x (SMAA on every frame plus the frame before), a different kind of anti-aliasing (#38). **SMAA T2x** is the game's, with the mod's resolve by default (Improved SMAA T2x: no ghost trails, stays on while the camera moves). **TAA** is the mod's own temporal anti-aliasing: the camera visits eight places inside each pixel and the mod keeps its own past frames, so every pixel holds eight samples. It is TAA from start to finish: none of SMAA's passes run with it (no edge detection, no blend weights, no edge blend, no SMAA T2x frame copy), which also saves a little GPU time. Smoother than SMAA T2x, a little softer. TAA is the default, and if you had TAA, you have the mod's TAA now.
 - Changed: **TAA Sharpness** sharpens only the mod's TAA (SMAA T2x stays as the game draws it); F10 shows its slider only with TAA.
 
 **2.11**

@@ -28,7 +28,7 @@ bool D3DReady() { return s_ready; }
 
 // ------------------------------------------------------------ shader catalogue
 enum Fx { kFxBloom = 1, kFxColor = 2, kFxGrain = 4, kFxVignette = 8 };
-enum Kind { kOther = 0, kToneMap, kOutline, kLensFlareGen, kSunFlare, kSmaaApply };
+enum Kind { kOther = 0, kToneMap, kOutline, kLensFlareGen, kSunFlare, kSmaaApply, kTexCopy };
 struct ShaderInfo {
     void* self = nullptr; uint64_t hash; int kind; int fx;              // tone-map variant bits
     int dirtSlot = -1, flareSlot = -1;            // texture slots to blank
@@ -116,9 +116,10 @@ static ShaderInfo* Classify(const void* code, size_t size, const char* stage) {
         // two pixel shaders, only while the sun is on screen (found by comparing frames facing the sun and away from it).
         // Lens Flare off skips them; the bloom's lens flare is the tone map's flare texture, blanked as before.
         if (si->hash == 0xbc2949bc1353b0f5ull || si->hash == 0x70f9a962cb1066f8ull) si->kind = kSunFlare;
-        // PS_SmaaApplyBlend (SMAA T2x's neighbourhood blend: t5 the picture, t6 the blend weights): the mod's TAA gives it
-        // no weights, so it passes the picture through unchanged and the TAA resolve gets the jittered frame itself.
+        // PS_SmaaApplyBlend (SMAA T2x's neighbourhood blend: t5 the picture, t6 the blend weights): with the mod's TAA it
+        // is not drawn; the picture is copied to its output as it is (the TAA resolve reads it there; see NativeTaaReady).
         if (si->hash == 0x0cfb5b4e6d27675aull) si->kind = kSmaaApply;
+        if (si->hash == 0x55158fa6748e6293ull) si->kind = kTexCopy;          // PS_Tex: SMAA T2x copies its frame for the next one with it
         if (si->kind != kToneMap) { si->fx = 0; }
         Catalog(stage, si->hash, size, r, si);
         r->Release();
@@ -322,9 +323,15 @@ static void MakeBetterTaa() {
     if (s_taaBetter && (s_taaAccum = CompileTaa(true))) Log("TAA: the mod's own TAA is ready (eight samples a pixel, its own past frames)");
     if (s_taaAccum) s_taaAccumNC = CompileTaa(true, false);
 }
+// The mod's TAA runs on the engine's SMAA T2x passes but none of SMAA's work: with it ready, SMAA's edge detection and
+// blend weight compute passes are not run, its neighbourhood blend is a plain copy of the frame, and T2x's copy of that
+// for the next frame is not made (the mod keeps its own past frames). Until then (the shaders compile at start-up),
+// SMAA T2x runs as it is.
+static bool NativeTaaReady();
 // the mod's TAA is in use (eight camera places, gfx.cpp; more sharpening)
 bool TaaAccumOn() { return NativeTaa() && s_taaBetter && s_taaAccum && !s_histBroken && TaaActive(); }
 // the resolve the game's SMAA T2x pass is swapped for: the mod's TAA, or Improved SMAA T2x (or none: the game's own)
+static bool NativeTaaReady() { return NativeTaa() && s_taaBetter && s_taaAccum && !s_histBroken; }
 static bool ModResolve() { return NativeTaa() ? s_taaBetter && s_taaAccum : cfg.antiAliasing == 3 && cfg.betterTaa && s_taaBetter; }
 // The camera's own motion. The game's motion vectors hold only what moves by itself (people, cars): its TAA fades out
 // whenever the camera moves (gfx.cpp) and back in when it stops, the edges going jagged and smooth again. The mod's
@@ -405,6 +412,9 @@ static void TaaBefore(ID3D11DeviceContext* c, TaaState& s) {
     if (past && ps) {
         if (native) { c->PSGetShaderResources(6, 1, &s.old6); c->PSSetShaderResources(6, 1, &s_histSrv); s.histIn = true; }
         o_PSSetShader(c, ps, nullptr, 0); s.swapped = true;
+    } else if (native) {     // no past frames yet (the first frame, after a menu or a load): SMAA T2x's copy of the last frame is not made any more, so this frame stands in for it
+        ID3D11ShaderResourceView* cur = nullptr; c->PSGetShaderResources(5, 1, &cur);
+        if (cur) { c->PSGetShaderResources(6, 1, &s.old6); c->PSSetShaderResources(6, 1, &cur); cur->Release(); s.histIn = true; }
     }
 }
 static void TaaAfter(ID3D11DeviceContext* c, TaaState& s) {
@@ -446,6 +456,11 @@ static HRESULT STDMETHODCALLTYPE Hook_CreatePS(ID3D11Device* d, const void* code
 // replaces any such value with the average of its good neighbours (it costs one copy of a small picture and one tiny pass).
 static std::unordered_map<void*, int> s_dofCS;          // compute shader -> the UAV slot it writes its output to
 static void* volatile s_curCS = nullptr; static volatile int s_curDofSlot = -1;
+// SMAA's compute passes (anti-aliasing SMAA, and SMAA T2x's first two passes): edge detection (Dispatch) and blend
+// weights (DispatchIndirect). The mod's TAA does not run them.
+static const uint64_t kSmaaEdgeCS = 0x5107caaf5a4e3e04ull, kSmaaBlendCS = 0xe1b432fc37426d9full;
+static void* volatile s_smaaEdgeCS = nullptr; static void* volatile s_smaaBlendCS = nullptr;
+static volatile LONG s_smaaSkipped = 0;
 static volatile LONG s_dofCleaned = 0;
 static void ClassifyCS(const void* code, size_t n, void* cs) {
     ID3D11ShaderReflection* r = nullptr;
@@ -465,7 +480,6 @@ static const char* kSsaoName[6] = { "depth downsample", "generate", "generate in
 // dev_shader_<hash>.txt when made; "smaatrace" logs the passes from the next edge pass on: each shader with the textures
 // it reads (t) and writes (u, o), their sizes and formats.
 static std::unordered_map<void*, uint64_t> s_csHash;
-static const uint64_t kSmaaEdgeCS = 0x5107caaf5a4e3e04ull, kSmaaBlendCS = 0xe1b432fc37426d9full;
 volatile LONG g_devSmaaTrace = 0; static volatile LONG s_traceLeft = 0;
 // "drawtrace N": the next frame's first N draws and dispatches, as the SMAA trace logs them (with the blend state);
 // "skipps h,h,...": draws with these pixel shaders (hashes) are not drawn, to find which draws make an effect
@@ -526,6 +540,7 @@ static void DevTrace(ID3D11DeviceContext* c, bool cs, UINT a, UINT b, UINT d) {
 static HRESULT STDMETHODCALLTYPE Hook_CreateCS(ID3D11Device* d, const void* code, SIZE_T n, ID3D11ClassLinkage* l, ID3D11ComputeShader** out) {
     HRESULT h = o_CreateCS(d, code, n, l, out);
     if (SUCCEEDED(h) && out && *out && code) { ShaderInfo* si = Classify(code, n, "CS");
+        if (si->hash == kSmaaEdgeCS) s_smaaEdgeCS = *out; else if (si->hash == kSmaaBlendCS) s_smaaBlendCS = *out;
 #ifdef SOR_DEV
         for (int i = 0; i < 6; i++) if (si->hash == kSsaoHash[i]) { AcquireSRWLockExclusive(&s_lock); s_ssaoCS[*out] = i; ReleaseSRWLockExclusive(&s_lock); }
         AcquireSRWLockExclusive(&s_lock); s_csHash[*out] = si->hash; ReleaseSRWLockExclusive(&s_lock);
@@ -650,10 +665,7 @@ static void DevTexStats(ID3D11DeviceContext* c, const char* what, ID3D11View* v)
     if (dev) dev->Release(); t->Release();
 }
 volatile LONG g_devSmaaStats = 0;
-typedef void (STDMETHODCALLTYPE *DispatchIndirect_t)(ID3D11DeviceContext*, ID3D11Buffer*, UINT);
-static DispatchIndirect_t o_DispatchIndirect;
-static void STDMETHODCALLTYPE Hook_DispatchIndirect(ID3D11DeviceContext* c, ID3D11Buffer* b, UINT off) {
-    o_DispatchIndirect(c, b, off);
+static void DevDispatchIndirect(ID3D11DeviceContext* c, UINT off) {
     if (s_traceLeft > 0) { InterlockedDecrement(&s_traceLeft); DevTrace(c, true, 0xffffffff, off, 0); }
     if (g_devSmaaStats && s_curCS) { uint64_t hh = 0; AcquireSRWLockShared(&s_lock); auto it = s_csHash.find((void*)s_curCS); if (it != s_csHash.end()) hh = it->second; ReleaseSRWLockShared(&s_lock);
         if (hh == kSmaaBlendCS) { InterlockedExchange(&g_devSmaaStats, 0);
@@ -662,7 +674,22 @@ static void STDMETHODCALLTYPE Hook_DispatchIndirect(ID3D11DeviceContext* c, ID3D
             for (auto* x : sr) if (x) x->Release(); if (u) u->Release(); } }
 }
 #endif
+static bool SkipSmaaCS(void* cs) {
+    if (!cs || (cs != s_smaaEdgeCS && cs != s_smaaBlendCS) || !NativeTaaReady()) return false;
+    if (InterlockedIncrement(&s_smaaSkipped) == 1) Log("TAA: SMAA's edge and blend weight passes are not run");
+    return true;
+}
+typedef void (STDMETHODCALLTYPE *DispatchIndirect_t)(ID3D11DeviceContext*, ID3D11Buffer*, UINT);
+static DispatchIndirect_t o_DispatchIndirect;
+static void STDMETHODCALLTYPE Hook_DispatchIndirect(ID3D11DeviceContext* c, ID3D11Buffer* b, UINT off) {
+    if (SkipSmaaCS(s_curCS)) return;
+    o_DispatchIndirect(c, b, off);
+#ifdef SOR_DEV
+    DevDispatchIndirect(c, off);
+#endif
+}
 static void STDMETHODCALLTYPE Hook_Dispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z) {
+    if (SkipSmaaCS(s_curCS)) return;
     o_Dispatch(c, x, y, z);
 #ifdef SOR_DEV
     if (t_ssao >= 0 && s_frameNo > 900) { static volatile LONG n = 0; if (InterlockedIncrement(&n) <= 24) Log("dev: SSAO %s: %u x %u x %u groups", kSsaoName[t_ssao], x, y, z); }
@@ -741,6 +768,29 @@ void RequestUiTextureCapture(const char*) {}
 #endif
 // Returns false to skip the draw; blanks the lens textures around it.
 struct Blank { int slot[2]; ID3D11ShaderResourceView* was[2]; int n; };
+// The mod's TAA in SMAA's place: SMAA T2x's neighbourhood blend (t5 the frame -> its output, which the resolve reads) is
+// a copy of the frame instead; T2x's copy of that output for the next frame (PS_Tex reading it) is not made.
+static void* volatile s_applyOut = nullptr; static volatile LONG s_copies = 0;
+static ID3D11Resource* ViewRes(ID3D11View* v) { ID3D11Resource* r = nullptr; if (v) v->GetResource(&r); return r; }
+static bool TaaCopyFrame(ID3D11DeviceContext* c) {
+    ID3D11ShaderResourceView* in = nullptr; ID3D11RenderTargetView* out = nullptr;
+    c->PSGetShaderResources(5, 1, &in); c->OMGetRenderTargets(1, &out, nullptr);
+    ID3D11Resource* src = ViewRes(in); ID3D11Resource* dst = ViewRes(out); bool ok = false;
+    ID3D11Texture2D *ts = nullptr, *td = nullptr;
+    if (src && dst && src != dst && SUCCEEDED(src->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&ts)) && SUCCEEDED(dst->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&td))) {
+        D3D11_TEXTURE2D_DESC a, b; ts->GetDesc(&a); td->GetDesc(&b);
+        if (a.Width == b.Width && a.Height == b.Height && a.Format == b.Format && a.SampleDesc.Count == b.SampleDesc.Count && a.MipLevels == b.MipLevels && a.ArraySize == b.ArraySize) {
+            c->CopyResource(dst, src); s_applyOut = dst; ok = true;
+            if (InterlockedIncrement(&s_copies) == 1) Log("TAA: SMAA's blend is a copy of the frame (%ux%u format %d)", a.Width, a.Height, (int)a.Format);
+        } else if (InterlockedIncrement(&s_copies) == 1) Log("TAA: SMAA's blend cannot be a copy (%ux%u format %d -> %ux%u format %d); it is drawn with no weights", a.Width, a.Height, (int)a.Format, b.Width, b.Height, (int)b.Format);
+    }
+    if (ts) ts->Release(); if (td) td->Release(); if (src) src->Release(); if (dst) dst->Release(); if (in) in->Release(); if (out) out->Release();
+    return ok;
+}
+static bool ReadsApplyOut(ID3D11DeviceContext* c) {
+    ID3D11ShaderResourceView* v = nullptr; c->PSGetShaderResources(5, 1, &v); ID3D11Resource* r = ViewRes(v);
+    bool yes = r && (void*)r == s_applyOut; if (r) r->Release(); if (v) v->Release(); return yes;
+}
 static bool BeforeDraw(ID3D11DeviceContext* c, Blank& b) {
     b.n = 0; ShaderInfo* si = t_curPS; if (!si) return true;
 #ifdef SOR_DEV
@@ -750,7 +800,13 @@ static bool BeforeDraw(ID3D11DeviceContext* c, Blank& b) {
 #endif
     if (si->kind == kOutline && !cfg.outlines) { s_hits[3]++; return false; }
     if (si->kind == kSunFlare && !cfg.lensFlare) { s_hits[2]++; return false; }
-    if (si->kind == kSmaaApply && NativeTaa() && s_black && s_taaAccum && !s_histBroken) { b.slot[b.n] = 6; c->PSGetShaderResources(6, 1, &b.was[b.n]); c->PSSetShaderResources(6, 1, &s_black); b.n++; return true; }
+    if (si->kind == kSmaaApply && NativeTaaReady()) {
+        if (TaaCopyFrame(c)) return false;
+        if (s_black) { b.slot[b.n] = 6; c->PSGetShaderResources(6, 1, &b.was[b.n]); c->PSSetShaderResources(6, 1, &s_black); b.n++; }   // drawn with no blend weights: the frame unchanged
+        return true; }
+    if (si->kind == kTexCopy && s_applyOut && NativeTaaReady() && ReadsApplyOut(c)) {
+        static volatile LONG once = 0; if (!InterlockedExchange(&once, 1)) Log("TAA: SMAA T2x's copy of the frame for the next one is not made");
+        return false; }
     if (s_black) {
         if (si->dirtSlot >= 0 && !cfg.lensDirt) { b.slot[b.n] = si->dirtSlot; c->PSGetShaderResources(si->dirtSlot, 1, &b.was[b.n]); c->PSSetShaderResources(si->dirtSlot, 1, &s_black); b.n++; s_hits[1]++; }
         if (si->flareSlot >= 0 && !cfg.lensFlare) { b.slot[b.n] = si->flareSlot; c->PSGetShaderResources(si->flareSlot, 1, &b.was[b.n]); c->PSSetShaderResources(si->flareSlot, 1, &s_black); b.n++; s_hits[2]++; }
@@ -864,9 +920,7 @@ static void HookDevice(ID3D11Device* d, ID3D11DeviceContext* c) {
     Hook(VT(c, 9), (void*)Hook_PSSetShader, (void**)&o_PSSetShader, "PSSetShader");
     Hook(VT(c, 69), (void*)Hook_CSSetShader, (void**)&o_CSSetShader, "CSSetShader");
     Hook(VT(c, 41), (void*)Hook_Dispatch, (void**)&o_Dispatch, "Dispatch");
-#ifdef SOR_DEV
     Hook(VT(c, 42), (void*)Hook_DispatchIndirect, (void**)&o_DispatchIndirect, "DispatchIndirect");
-#endif
     Hook(VT(c, 12), (void*)Hook_DrawIndexed, (void**)&o_DrawIndexed, "DrawIndexed");
     Hook(VT(c, 13), (void*)Hook_Draw, (void**)&o_Draw, "Draw");
     Hook(VT(c, 20), (void*)Hook_DrawIdxInst, (void**)&o_DrawIdxInst, "DrawIndexedInstanced");

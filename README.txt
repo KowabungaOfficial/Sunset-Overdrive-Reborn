@@ -160,7 +160,8 @@ New in 2.12
   - Radial Blur on or off: the streaks when you boost on rails. Motion blur off never covered them.
   - Anti-Aliasing offers SMAA T2x (the game's own, which the mod called TAA) and TAA (the mod's own: eight
     samples a pixel, the default) separately. If you had TAA, you have the mod's TAA now. TAA Sharpness
-    sharpens only the mod's TAA.
+    sharpens only the mod's TAA. The mod's TAA runs none of SMAA's passes (no edge detection, blend
+    weights or edge blend).
 
 New in 2.11
   - The Multiplayer tab icon in the pause menu looks like the other tab icons: as bright (white, where it was
