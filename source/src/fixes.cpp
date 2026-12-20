@@ -355,6 +355,7 @@ void InstallFixes() {
     InstallAnimSetFix();
     extern void InstallOnline(); InstallOnline();
     extern void InstallContinueFix(); InstallContinueFix();
+    extern void InstallFastForward(); InstallFastForward();
 #ifdef SOR_DEV
     extern void InstallGuestDev(); InstallGuestDev();
 #endif

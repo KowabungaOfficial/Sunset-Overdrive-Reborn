@@ -94,7 +94,9 @@ static bool KeepOld(const wchar_t* path, const wchar_t* rel, bool move) {
     BOOL ok = move ? (o_MoveFileExW ? o_MoveFileExW(path, dst, MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH) : MoveFileExW(path, dst, MOVEFILE_COPY_ALLOWED))
                    : CopyFileW(path, dst, TRUE);
     ReleaseSRWLockExclusive(&s_oldLock);
-    if (ok) { static int shown = 0; if (shown++ < 40) Log("Saves: %ls kept in SunsetOverdriveReborn\\OldSaves (the game %ls it)", rel, move ? L"deleted" : L"wrote over"); PruneOld(); }
+    if (ok) { static int shown = 0; const wchar_t* where = wcsstr(s_old, L"SunsetOverdriveReborn\\"); wchar_t w[MAX_PATH]; _snwprintf(w, MAX_PATH, L"%ls", where ? where : L"SunsetOverdriveReborn\\OldSaves\\"); w[MAX_PATH - 1] = 0;
+        size_t wl = wcslen(w); if (wl && w[wl - 1] == L'\\') w[wl - 1] = 0;     // the folder it went to (a test copy's own one in a developer build)
+        if (shown++ < 40) Log("Saves: %ls kept in %ls (the game %ls it)", rel, w, move ? L"deleted" : L"wrote over"); PruneOld(); }
     else Log("Saves: %ls could not be kept in OldSaves (%lu)%ls", rel, GetLastError(), move ? L": it stays in the save folder" : L"");
     return ok != 0;
 }
@@ -252,10 +254,11 @@ static bool MergeStory(const std::string& s, const std::string& p, std::string& 
     for (const SaveSec& x : order) {
         while (out.size() % 16) out.push_back(0);
         std::string data = x.id == kMissionSec ? p.substr(pm->off, pm->size) : s.substr(x.off, x.size);
-        if (x.id == kGameSec) {     // the mission shown as the one to do: a mission id after the same fields in both
-            const SaveSec* pg = FindSec(ps, kGameSec); static const char mid[8] = { 0, 0, 0, 0, 3, 0, 0, 0 };
-            if (pg && pg->size >= 0x7c && data.size() >= 0x7c && !memcmp(data.data(), p.data() + pg->off, 0x60) && !memcmp(data.data() + 0x70, mid, 8) && !memcmp(p.data() + pg->off + 0x70, mid, 8))
-                memcpy(&data[0x78], p.data() + pg->off + 0x78, 4);
+        if (x.id == kGameSec) {     // the mission shown as the one to do (+0x70: 0, its kind, the mission's id; +0x6c is
+            // the save's time): the player's own, when the fields before them are the same in both
+            const SaveSec* pg = FindSec(ps, kGameSec);
+            if (pg && pg->size >= 0x7c && data.size() >= 0x7c && !memcmp(data.data(), p.data() + pg->off, 0x60))
+                memcpy(&data[0x70], p.data() + pg->off + 0x70, 12);
             else Log("Saves: the save's GAME section is not laid out as expected: its mission to do is left as the session's");
         }
         for (SaveSec& y : placed) if (y.id == x.id) { y.off = (uint32_t)out.size(); y.size = (uint32_t)data.size(); }
@@ -267,8 +270,10 @@ static bool MergeStory(const std::string& s, const std::string& p, std::string& 
     out.append(8, '\0'); uint64_t crc = SaveCrc((const uint8_t*)out.data(), out.size() - 8); memcpy(&out[out.size() - 8], &crc, 8);
     if (changed) {      // the mission table: "M9SN", the number of missions, then 13 bytes each (id, state, ...)
         *changed = 0; const SaveSec* sm = FindSec(ss, kMissionSec); uint32_t n1, n2; memcpy(&n1, s.data() + sm->off + 4, 4); memcpy(&n2, p.data() + pm->off + 4, 4);
-        if (n1 == n2 && 8 + 13ull * n1 <= sm->size && 8 + 13ull * n2 <= pm->size)
-            for (uint32_t i = 0; i < n1; i++) if (memcmp(s.data() + sm->off + 8 + 13 * i, p.data() + pm->off + 8 + 13 * i, 5)) (*changed)++;
+        if (8 + 13ull * n1 <= sm->size && 8 + 13ull * n2 <= pm->size)      // matched by id: the two tables need not list the same missions
+            for (uint32_t i = 0; i < n1; i++) { const char* e = s.data() + sm->off + 8 + 13 * i; bool same = false;
+                for (uint32_t j = 0; j < n2 && !same; j++) { const char* f = p.data() + pm->off + 8 + 13 * j; if (!memcmp(e, f, 4)) { same = e[4] == f[4]; break; } }
+                if (!same) (*changed)++; }
     }
     return true;
 }
@@ -314,26 +319,6 @@ static void SessionToOld() {
     } while (FindNextFileW(h, &d));
     FindClose(h);
 }
-// The game records what the session did to the story: missions whose state changed, one line each, for later (a friend's
-// mission that was done with them).
-static void RecordMissions(const std::string& s, const std::string& p, bool chaos, const wchar_t* who) {
-    std::vector<SaveSec> ss, ps; if (!ParseSave(s, ss) || !ParseSave(p, ps)) return;
-    const SaveSec* sm = FindSec(ss, kMissionSec); const SaveSec* pm = FindSec(ps, kMissionSec); if (!sm || !pm) return;
-    uint32_t n1, n2; memcpy(&n1, s.data() + sm->off + 4, 4); memcpy(&n2, p.data() + pm->off + 4, 4);
-    if (n1 != n2 || 8 + 13ull * n1 > sm->size || 8 + 13ull * n2 > pm->size) return;
-    char path[MAX_PATH]; extern bool TestSavesOn();
-    if (TestSavesOn()) snprintf(path, sizeof path, "%s\\SunsetOverdriveReborn\\TestSaves\\MissionRecords %d.txt", ModDir(), g_instance);     // developer test copies
-    else snprintf(path, sizeof path, "%s\\SunsetOverdriveReborn\\MissionRecords.txt", ModDir());
-    FILE* f = nullptr; SYSTEMTIME t; GetLocalTime(&t);
-    for (uint32_t i = 0; i < n1; i++) {
-        const uint8_t* a = (const uint8_t*)s.data() + sm->off + 8 + 13 * i; const uint8_t* b = (const uint8_t*)p.data() + pm->off + 8 + 13 * i;
-        if (!memcmp(a, b, 5)) continue;
-        if (!f) f = fopen(path, "ab"); if (!f) return;
-        uint32_t id; memcpy(&id, a, 4);
-        fprintf(f, "%04d-%02d-%02d %02d:%02d\t%s\t%s\tmission %08x\t%u -> %u\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, chaos ? "Chaos Squad" : "a friend's game", who[0] == L'm' ? "multiplayer character" : "story character", id, b[4], a[4]);
-    }
-    if (f) fclose(f);
-}
 static wchar_t s_from[MAX_PATH];        // the save the session started from
 static void SessionStart() {
     const wchar_t* base = s_profOn ? s_prof : s_root; *s_from = 0; s_sessChaos = s_chaos != 0;
@@ -357,7 +342,6 @@ static bool WriteCharacterSave(const wchar_t* from, bool chaos) {
     wchar_t to[MAX_PATH]; _snwprintf(to, MAX_PATH, L"%ls%ls", dir, name); to[MAX_PATH - 1] = 0;
     if (GetFileAttributesW(to) != INVALID_FILE_ATTRIBUTES) { Log("Saves: %ls is in your saves already: left as it is", name); return false; }
     if (!WriteAll(to, m)) { Log("Saves: your character's save could not be written (%lu): your saves stay as they were", GetLastError()); return false; }
-    RecordMissions(s, p, chaos, s_rootLen && !_wcsnicmp(from, s_root, s_rootLen) ? L"story" : L"mp");
     Log("Saves: your character's save from the %s: %ls (everything it has now, with your own story: %d mission(s) the %s changed were left as they were)",
         chaos ? "Chaos Squad match" : "friend's game", name, changed, chaos ? "match" : "friend's game");
     // the save it started from: the game deleted it when it first saved in the session
@@ -371,6 +355,10 @@ static void SessionEnd() {
     wchar_t ff[MAX_PATH]; FromFile(ff);
     if (WriteCharacterSave(s_from, s_sessChaos)) { SessionToOld(); t_keeping++; DeleteFileW(ff); t_keeping--; }
     *s_from = 0; s_sessChaos = false;
+    // the game may still have names from the session's folder (its list of saves, the save it played last): a read of
+    // one that is not in the player's folder reads the newest save there, the character's save just written (2.13: a
+    // name with no file made CONTINUE start a new story)
+    InterlockedExchange(&s_afterProfile, 1);
 }
 // At the start: a session that did not end (the game closed in it) gets the character's save written now.
 static void SessionLeftover() {
@@ -395,12 +383,13 @@ static HANDLE WINAPI Hook_CreateFileW(LPCWSTR name, DWORD access, DWORD share, L
             if (writes) MakeDirs(g);
             wchar_t nw[MAX_PATH]; if (!writes && ProfMode() && StaleSave(g, nw)) wcscpy(g, nw);
             static int shown = 0; if ((writes || s_profOn) && shown++ < 40) Log("Saves: save %s %ls (%ls)", writes ? "written to" : "read from", RedirectName(), g + wcslen(RedirectBase()));
-            return o_CreateFileW(g, access, share, sa, disp, flags, tmpl);
+            HANDLE rh = o_CreateFileW(g, access, share, sa, disp, flags, tmpl); FTRACE("open (redirected)", name, g, rh != INVALID_HANDLE_VALUE);
+            return rh;
         }
     }
     if (s_afterProfile && !Redirected()) {
         bool writes = (access & (GENERIC_WRITE | FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE)) || disp == CREATE_ALWAYS || disp == CREATE_NEW || disp == TRUNCATE_EXISTING;
-        if (writes && SaveRel(name)) InterlockedExchange(&s_afterProfile, 0);      // the game saves in the player's own game again: names are its own
+        if (writes && SaveRel(name) && !IsPrefs(SaveRel(name))) InterlockedExchange(&s_afterProfile, 0);      // the game saves in the player's own game again: names are its own
         else if (!writes && SaveRel(name)) { wchar_t nw[MAX_PATH]; wchar_t plain[MAX_PATH]; const wchar_t* in = name;
             if (in[0] == L'\\' && in[1] == L'\\' && (in[2] == L'?' || in[2] == L'.') && in[3] == L'\\') in += 4;
             wcsncpy(plain, in, MAX_PATH - 1); plain[MAX_PATH - 1] = 0; for (wchar_t* c = plain; *c; c++) if (*c == L'/') *c = L'\\';
@@ -457,6 +446,40 @@ static BOOL WINAPI Hook_ReplaceFileW(LPCWSTR repl, LPCWSTR with, LPCWSTR backup,
     }
     if (const wchar_t* rel = SaveRel(repl)) KeepOld(repl, rel, false);
     return o_ReplaceFileW(repl, with, backup, fl, e, r);
+}
+
+// ------------------------------------------------------------ a save's attributes
+// Before CONTINUE reads the save it remembers, the game asks Windows whether that file is there (GetFileAttributes),
+// and when it is not, it starts a new story from Horror Night without reading anything. That question goes where the
+// reads go: the multiplayer character's folder while it is in use (2.13: a host playing with the multiplayer character
+// who left their game had CONTINUE start a new story: the save it had just written was only in the character's folder),
+// a session's folder, and, for a save name that is not there anymore after a character or a session, the newest save.
+typedef DWORD (WINAPI *GetFileAttributesW_t)(LPCWSTR); typedef BOOL (WINAPI *GetFileAttributesExW_t)(LPCWSTR, GET_FILEEX_INFO_LEVELS, LPVOID);
+static GetFileAttributesW_t o_GetFileAttributesW; static GetFileAttributesExW_t o_GetFileAttributesExW;
+static bool AttrTarget(const wchar_t* name, wchar_t* g) {
+    if (!SaveRel(name)) return false;
+    t_keeping++; bool r = false;
+    if (Redirected() && GuestPath(name, g)) {
+        if (Session() && o_GetFileAttributesW(g) == INVALID_FILE_ATTRIBUTES) { if (s_profOn && MapTo(s_prof, name, g)) { wchar_t nw[MAX_PATH]; if (StaleSave(g, nw)) wcscpy(g, nw); r = true; } }
+        else if (s_profOn || o_GetFileAttributesW(g) != INVALID_FILE_ATTRIBUTES) { wchar_t nw[MAX_PATH]; if (ProfMode() && StaleSave(g, nw)) wcscpy(g, nw); r = true; }
+    }
+    if (!r && s_afterProfile && !Redirected()) {
+        wchar_t plain[MAX_PATH], nw[MAX_PATH]; const wchar_t* in = name;
+        if (in[0] == L'\\' && in[1] == L'\\' && (in[2] == L'?' || in[2] == L'.') && in[3] == L'\\') in += 4;
+        wcsncpy(plain, in, MAX_PATH - 1); plain[MAX_PATH - 1] = 0; for (wchar_t* c = plain; *c; c++) if (*c == L'/') *c = L'\\';
+        if (StaleSave(plain, nw)) { wcscpy(g, nw); r = true; }
+    }
+    t_keeping--; return r;
+}
+static DWORD WINAPI Hook_GetFileAttributesW(LPCWSTR name) {
+    wchar_t g[MAX_PATH];
+    if (!t_keeping && !FromMod(__builtin_return_address(0)) && AttrTarget(name, g)) { DWORD a = o_GetFileAttributesW(g); FTRACE("attributes", name, g, (long)a); return a; }
+    return o_GetFileAttributesW(name);
+}
+static BOOL WINAPI Hook_GetFileAttributesExW(LPCWSTR name, GET_FILEEX_INFO_LEVELS lv, LPVOID info) {
+    wchar_t g[MAX_PATH];
+    if (!t_keeping && !FromMod(__builtin_return_address(0)) && AttrTarget(name, g)) { BOOL a = o_GetFileAttributesExW(g, lv, info); FTRACE("attributes (ex)", name, g, a); return a; }
+    return o_GetFileAttributesExW(name, lv, info);
 }
 
 // ------------------------------------------------------------ only saves in the save list
@@ -733,6 +756,8 @@ void InstallSaves() {
     if (!GetProcAddress(GetModuleHandleA(kb), "ReplaceFileW") || !HookExport(kb, "ReplaceFileW", (void*)Hook_ReplaceFileW, (void**)&o_ReplaceFileW))
         HookExport("kernel32.dll", "ReplaceFileW", (void*)Hook_ReplaceFileW, (void**)&o_ReplaceFileW);
     HookExport(kb, "FindFirstFileW", (void*)Hook_FindFirstFileW, (void**)&o_FindFirstFileW);
+    HookExport(kb, "GetFileAttributesW", (void*)Hook_GetFileAttributesW, (void**)&o_GetFileAttributesW);
+    HookExport(kb, "GetFileAttributesExW", (void*)Hook_GetFileAttributesExW, (void**)&o_GetFileAttributesExW);
     HookExport(kb, "FindNextFileW", (void*)Hook_FindNextFileW, (void**)&o_FindNextFileW);
     HookExport(kb, "FindClose", (void*)Hook_FindClose, (void**)&o_FindClose);
     SessionLeftover();

@@ -347,7 +347,17 @@ static const char* Answer(const char* key) {
 volatile LONG g_devLookupLog = 0;      // dev: log the next n text lookups (menulog <n>)
 #endif
 volatile LONG g_devMapSelf = 0;      // developer tests: this PC's player on the map too
+static void* volatile s_lookupTable = nullptr;     // the table the game looked a text up in last (for GameText)
+// The game's text for a key (its language), or null when the game has not looked anything up yet or has no such key.
+const char* GameText(const char* key) {
+    void* t = s_lookupTable; if (!t || !o_Lookup || !key) return nullptr;
+    const char* r = o_Lookup(t, key);
+    if (!r || !strcmp(r, key)) return nullptr;
+    for (const char* c = r; *c; c++) if ((unsigned char)*c > ' ') return r;     // a key with no text comes back blank
+    return nullptr;
+}
 static const char* Hook_Lookup(void* table, const char* key) {
+    if (table) s_lookupTable = table;
 #ifdef SOR_DEV
     if (g_devLookupLog > 0 && key) { LONG n = InterlockedDecrement(&g_devLookupLog); if (n >= 0) Log("dev: lookup %s", key); }
 #endif

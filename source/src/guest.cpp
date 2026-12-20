@@ -220,6 +220,10 @@ static void Hook_Continue(void* title) {
         if (!best || t > bestT) { best = x; bestT = t; }
         for (int k = 0; k < 2; k++) { uint8_t* c = *(uint8_t**)(x + (k ? 0x10 : 0)); if (c && sp < 64 && Mapped(c, 0x78) && !c[0x19]) stack[sp++] = c; }
     }
+#ifdef SOR_DEV
+    { const wchar_t* bn = L"?"; if (best) { const uint8_t* s = best + 0x58; bn = *(uint64_t*)(s + 0x18) >= 8 ? *(const wchar_t* const*)s : (const wchar_t*)s; }
+      Log("dev: CONTINUE: remembered %u (%s in the list of %d), newest %u %ls", want, found ? "found" : "not", n, best ? *(uint32_t*)(best + 0x20) : 0, Mapped(bn, 2) ? bn : L"?"); }
+#endif
     if (!found && best) {
         uint32_t id = *(uint32_t*)(best + 0x20);
         const uint8_t* s = best + 0x58; const wchar_t* name = *(uint64_t*)(s + 0x18) >= 8 ? *(const wchar_t* const*)s : (const wchar_t*)s;
@@ -251,9 +255,29 @@ bool GuestBegin() {
     Start(id, name);
     return s_phase == 1;
 }
+// Reconnecting (2.13): the connection to the host's game was lost while playing in it (not sent back, not leaving, and
+// the host did not end their game: link.cpp tells). The game goes back to the title screen by itself (link.cpp
+// HostGone); once the session's save is written there (saves.cpp), the mod joins the same game again the usual way
+// (the character loads, then the join), up to 4 times, 10 seconds apart; then the player's own game goes on (CONTINUE).
+// A matchmade Chaos Squad match has its own way back (mm.cpp: the players find each other again).
+static volatile LONG s_re = 0; static int s_reTries = 0; static ULONGLONG s_reAt = 0, s_homeAt = 0; static char s_reJoin[512], s_reHost[48];
+bool GuestReconnecting() { return s_re != 0; }
+static void ReconnectTick(ULONGLONG now) {
+    extern bool TitleScreenShown(); extern bool SavesSessionOn(); extern bool OnlineJoinFromText(const char*);
+    if (LinkRole() == 3) { if (s_reTries) { Log("Your character: back in %s's game", s_reHost); OverlayNotify("Reconnected"); } InterlockedExchange(&s_re, 0); return; }
+    if (LinkRole() != 0 || InWorld() || !TitleScreenShown() || SavesSessionOn() || now - s_reAt < (s_reTries ? 10000u : 3000u)) return;
+    if (s_reTries >= 4) {      // the host's game is gone: back to the player's own game (all they earned is in its save)
+        Log("Your character: could not reconnect to %s's game: your own game goes on", s_reHost); char t[120]; snprintf(t, sizeof t, "Could not reconnect to %s's game: back to your own game", s_reHost); OverlayNotify(t);
+        InterlockedExchange(&s_re, 0); s_cmdAt = now + 1500; InterlockedExchange(&s_cmd, 'C'); return; }
+    s_reTries++; s_reAt = now;
+    Log("Your character: reconnecting to %s's game (try %d of 4)", s_reHost, s_reTries);
+    char t[120]; snprintf(t, sizeof t, "Reconnecting to %s's game...", s_reHost); OverlayNotify(t);
+    if (!OnlineJoinFromText(s_reJoin)) Log("Your character: the join did not start");
+}
 // Each game tick (online.cpp). inSession: in the host's game as a guest.
 bool MpHostPending();
 void GuestTick(bool inSession) {
+    { extern void FastForwardTick(); FastForwardTick(); }     // ff.cpp
     ULONGLONG now = GetTickCount64();
     if (s_cmd && now >= s_cmdAt) { char c = (char)InterlockedExchange(&s_cmd, 0); TitleCommand(c); }
     LONG ph = s_phase;
@@ -289,6 +313,34 @@ void GuestTick(bool inSession) {
     } else if (LinkRole() == 1 && ChaosMatch() && InWorld()) {     // hosting a Chaos Squad match: what is earned is kept too
         if (!s_lastSave || now - s_lastSave > 5 * 60 * 1000) { if (s_lastSave) GuestSaveNow("every 5 minutes"); else s_lastSave = now; }
     }
+    {   // in a friend's game joined from a world (the pause menu, the world list in a world), the character-loading steps
+        // above are not used: the character is saved every 5 minutes and when the connection ends here instead
+        static bool on = false; bool guestNow = LinkRole() == 3 && inSession && SavesGuest();
+        if (guestNow) { if (!on) { on = true; if (s_phase != 3) s_lastSave = now; } else if (s_phase != 3 && now - s_lastSave > 5 * 60 * 1000) GuestSaveNow("every 5 minutes"); }
+        else if (on) { on = false; if (s_phase != 3 && now - s_lastSave > 10000) GuestSaveNow("the connection to the host ended"); }
+    }
+    {   // any friend's game the player was in (whichever character): a lost connection is joined again
+        static bool wasIn = false; static char host[48];
+        if (LinkRole() == 3 && inSession) { if (!wasIn) { char id[32]; extern void LinkHostIdentity(char*, size_t, char*, size_t); *host = 0; LinkHostIdentity(id, sizeof id, host, sizeof host); if (!*host) snprintf(host, sizeof host, "the host"); } wasIn = true; }
+        else if (wasIn && LinkRole() != 3) {
+            wasIn = false;
+            extern bool LinkKickedRecently(); extern bool LinkHostLeft(); extern bool LinkLostRecently(); extern bool MmOn(); extern bool OnlineLastJoinText(char*, size_t);
+            if (!s_leaving && LinkLostRecently() && !LinkKickedRecently() && !LinkHostLeft() && !MmOn() && OnlineLastJoinText(s_reJoin, sizeof s_reJoin)) {
+                snprintf(s_reHost, sizeof s_reHost, "%s", host); s_reTries = 0; s_reAt = now; InterlockedExchange(&s_re, 1);
+                Log("Your character: the connection to %s's game was lost: the game will join it again from the title screen", s_reHost);
+            } else if (!s_leaving && !MmOn() && (LinkHostLeft() || LinkKickedRecently())) {     // the host ended their game, or sent this player back
+                snprintf(s_reHost, sizeof s_reHost, "%s", host); s_homeAt = now;
+            }
+        }
+    }
+    if (s_re) ReconnectTick(now);
+    // back on the title screen after the host's game ended (or the host sent this player back): the player's own game
+    // goes on, as after Back to Single Player (the session's save is written first, saves.cpp)
+    if (s_homeAt) { extern bool TitleScreenShown(); extern bool SavesSessionOn(); extern bool MmOn();
+        if (LinkRole() != 0 || s_re || MmOn() || now - s_homeAt > 60000) s_homeAt = 0;      // (the world goes a few seconds after the link)
+        else if (!InWorld() && TitleScreenShown() && !SavesSessionOn() && now - s_homeAt > 1500) { s_homeAt = 0;
+            Log("Your character: %s's game is over for you: your own game goes on", s_reHost); char t[120]; snprintf(t, sizeof t, "%s's game is over: back to your own game", s_reHost); OverlayNotify(t);
+            s_cmdAt = now + 1500; InterlockedExchange(&s_cmd, 'C'); } }
     if (s_leaving && !InWorld() && LinkRole() == 0) InterlockedExchange(&s_leaving, 0);
     // back at the title screen with no online game: the multiplayer character is put away (the player's own saves again)
     if (SavesProfileOn() && !GuestKeepsCharacter() && LinkRole() == 0 && !InWorld()) {

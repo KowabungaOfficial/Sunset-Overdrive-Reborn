@@ -18,7 +18,7 @@ static HANDLE s_in = nullptr, s_proc = nullptr;           // the helper's input,
 static volatile LONG s_state = 0;                          // 0 not started, 1 starting, 2 running, -1 failed
 static char s_node[96], s_external[64], s_relay[128], s_error[200];
 static bool s_bootstrapped = false;
-struct P2pGame { char peer[96]; std::string addrs; char name[64]; int players; int maxPlayers; char direct[64]; char version[16]; bool inWorld; int mm, mmState; char hostId[20]; DWORD seen; };
+struct P2pGame { char peer[96]; std::string addrs; char name[64]; int players; int maxPlayers; char direct[64]; char version[16]; bool inWorld; int mm, mmState; char hostId[20]; char group[20]; DWORD seen; };
 static std::vector<P2pGame> s_games;
 static char s_searchId[16], s_inviteId[16], s_tunnelId[16];
 static volatile LONG s_inviteResult = 0;                   // 0 waiting, 1 found, -1 not found
@@ -26,6 +26,7 @@ static P2pGame s_invite;
 static volatile LONG s_tunnelPort = 0;                     // >0 the tunnel's local port, -1 failed
 static char s_tunnelWhy[200]; static bool s_tunnelDirect = false;
 static int s_seq = 0;
+static DWORD s_searchAt = 0;          // the last search: games it did not find (ended, or gone from the relays) are not listed
 
 static void Lock() { if (!s_csInit) { InitializeCriticalSection(&s_cs); s_csInit = true; } EnterCriticalSection(&s_cs); }
 static void Unlock() { LeaveCriticalSection(&s_cs); }
@@ -41,7 +42,7 @@ static void FromJson(const JVal& v, P2pGame& g) {
     const JVal& in = info ? *info : none;
     snprintf(g.name, sizeof g.name, "%s", in.S("name", "?")); g.players = (int)in.N("players", 1); g.maxPlayers = (int)in.N("max", 4); snprintf(g.direct, sizeof g.direct, "%s", in.S("addr"));
     snprintf(g.version, sizeof g.version, "%s", in.S("v")); g.inWorld = in.B("world"); g.seen = GetTickCount();
-    g.mm = (int)in.N("mm", 0); g.mmState = (int)in.N("st", 0); snprintf(g.hostId, sizeof g.hostId, "%s", in.S("id"));
+    g.mm = (int)in.N("mm", 0); g.mmState = (int)in.N("st", 0); snprintf(g.hostId, sizeof g.hostId, "%s", in.S("id")); snprintf(g.group, sizeof g.group, "%s", in.S("grp"));
 }
 static void OnEvent(const char* line) {
     JVal v; if (!JsonParse(line, v)) return;
@@ -129,16 +130,18 @@ void P2pUnhost() { if (s_state == 2) Send("{\"cmd\":\"unhost\"}"); }
 // The world list: starts a search; P2pList gives what has been found so far.
 void P2pSearch() {
     if (!P2pStart()) return;
-    Lock(); snprintf(s_searchId, sizeof s_searchId, "s%d", ++s_seq); std::string id = s_searchId; Unlock();
+    Lock(); snprintf(s_searchId, sizeof s_searchId, "s%d", ++s_seq); std::string id = s_searchId; s_searchAt = GetTickCount(); Unlock();
     CloseHandle(CreateThread(nullptr, 0, [](void* p) -> DWORD { std::string* id = (std::string*)p;
         if (WaitRunning(15000)) { JOut j; j.Raw("{\"cmd\":\"search\",\"id\":"); j.Str(id->c_str()); j.Raw("}"); Send(j.Text()); } delete id; return 0; }, new std::string(id), 0, nullptr));
 }
 int P2pList(WorldListItem* out, int max, char (*peers)[96]) {
     Lock(); int k = 0; DWORD now = GetTickCount();
     for (auto& g : s_games) { if (now - g.seen > 200000 || k >= max) continue;
+        if (s_searchAt && now - s_searchAt > 8000 && (int)(g.seen - s_searchAt) < 0) continue;     // not found by the last search (its answers come within a few seconds)
         memset(&out[k], 0, sizeof out[k]); snprintf(out[k].ip, sizeof out[k].ip, "%s", g.direct); snprintf(out[k].name, sizeof out[k].name, "%s", g.name);
         out[k].players = g.players; out[k].maxPlayers = g.maxPlayers; out[k].inWorld = g.inWorld; snprintf(out[k].version, sizeof out[k].version, "%s", g.version);
-        out[k].mm = g.mm; out[k].mmState = g.mmState; snprintf(out[k].hostId, sizeof out[k].hostId, "%s", g.hostId);
+        out[k].mm = g.mm; out[k].mmState = g.mmState; snprintf(out[k].hostId, sizeof out[k].hostId, "%s", g.hostId); snprintf(out[k].group, sizeof out[k].group, "%s", g.group);
+        out[k].age = now - g.seen;
         if (peers) snprintf(peers[k], 96, "%s", g.peer); k++; }
     Unlock(); return k;
 }

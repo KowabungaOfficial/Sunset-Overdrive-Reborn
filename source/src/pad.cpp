@@ -334,13 +334,56 @@ int PadCalls(int i) { return i >= 0 && i < 4 ? (int)s_gameCalls[i] : 0; }
 // mission at its marker). With no controller plugged in, a virtual one is connected for it (it stays connected and
 // presses nothing else: a controller that went away would pause the game).
 static volatile LONG s_gameB = 0; static volatile ULONGLONG s_gameFrom = 0, s_gameUntil = 0; static DWORD s_gamePacket = 0;
-bool KbmBlocksPad();
+bool KbmBlocksPad(); bool InWorld();
+// The game's local players (four slots; the first is this PC's player) and the devices bound to each: the game takes a
+// device's buttons only for the player it is bound to (1 keyboard, 2 mouse, 3 controller: 0x30000 + its number). A
+// game started with no controller plugged in gave its player the keyboard and mouse but no controller, and a controller
+// connected later (the mod's virtual one too) was bound to no one: its buttons did nothing in the world (the Chaos Squad
+// mission's Y, even Start) while the keyboard's worked. So while in the world: a player with no controller, controller
+// 1 connected and nobody else's, gets it (as the game's own sign-in gives it). True: the player has controller 1.
+static uint8_t* Base() { return (uint8_t*)g_exe; }
+static const uint32_t kLocalUsers = 0x427b488, kUserSize = 0x190, kBindDevice = 0x19720a0, kPadState = 0x195f580;
+static bool Readable(const void* p, size_t n) {
+    MEMORY_BASIC_INFORMATION mi; if (!p || !VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+    return (uint8_t*)p + n <= (uint8_t*)mi.BaseAddress + mi.RegionSize;
+}
+static int* UserDevices(int u) {       // the player's devices by kind (index 1..4); null when not there
+    uint8_t* user = Base() + kLocalUsers + u * kUserSize; if (!Readable(user, kUserSize)) return nullptr;
+    int* d = *(int**)(user + 8 + 0x28); return Readable(d, 20) ? d : nullptr;
+}
+static bool UserSignedIn(int u) { return (*(uint32_t*)(Base() + kLocalUsers + u * kUserSize + 0x15c) & 1) != 0; }
+static bool BindOk() {
+    static int ok = -1; if (ok >= 0) return ok == 1;
+    uint8_t* p = Base() + kBindDevice; static const uint8_t want[] = { 0x48,0x89,0x5c,0x24,0x08,0x89,0x54,0x24,0x10,0x57,0x48,0x83,0xec,0x20,0x8b,0xda };
+    uint8_t* q = Base() + kPadState; static const uint8_t want2[] = { 0x48,0x83,0xec,0x28,0xe8 };
+    ok = GameBuildKnown() && Readable(p, sizeof want) && !memcmp(p, want, sizeof want) && Readable(q, sizeof want2) && !memcmp(q, want2, sizeof want2) ? 1 : 0;
+    return ok == 1;
+}
+// Game thread only (it calls the game).
+bool PadKeepPlayerController() {
+    if (cfg.inputMode == 3 || !BindOk() || !InWorld()) return true;      // (nothing to do, or nothing known)
+    int* me = UserDevices(0); if (!me || !UserSignedIn(0)) return true;
+    if (me[3]) return me[3] == 0x30000;
+    for (int u = 1; u < 4; u++) { int* o = UserDevices(u); if (o && o[3] == 0x30000) return false; }      // another player's
+    if (((int (*)(int))(Base() + kPadState))(0) != 1) return false;     // controller 1 is not connected (yet)
+    ((bool (*)(void*, uint32_t, int))(Base() + kBindDevice))(Base() + kLocalUsers + 8, 0x30000, 0);
+    static int n = 0; if (n++ < 10) Log("Controllers: controller 1 was connected but the game had given it to no player: it is yours now%s", me[3] == 0x30000 ? "" : " (the game did not take it)");
+    return me[3] == 0x30000;
+}
+#ifdef SOR_DEV
+void DevUsers() {
+    for (int u = 0; u < 4; u++) { int* d = UserDevices(u); uint8_t* user = Base() + kLocalUsers + u * kUserSize;
+        Log("dev: local player %d: flags %08x, devices %05x %05x %05x %05x", u, Readable(user, kUserSize) ? *(uint32_t*)(user + 0x15c) : 0, d ? d[1] : -1, d ? d[2] : -1, d ? d[3] : -1, d ? d[4] : -1); }
+    if (BindOk()) Log("dev: controller 1 state %d", ((int (*)(int))(Base() + kPadState))(0));
+}
+#endif
 bool PadPressForGame(int buttons, int ms) {
     if (cfg.inputMode == 3) return false;                 // Keyboard and Mouse Only: the game is given no controller input
     bool real = false; for (int i = 0; i < kMax; i++) if (s_slot[i].js) real = true;
     XState t = {}; if (!real && o_Get && o_Get(0, &t) == ERROR_SUCCESS) real = true;
     ULONGLONG at = GetTickCount64();
     if (!real && !s_vconnected) { DevPadConnect(); at += 1500; }     // the game looks for the new controller first
+    if (!PadKeepPlayerController() && at < GetTickCount64() + 2500) at = GetTickCount64() + 2500;   // not the player's yet: online.cpp binds it within a second
     s_gameFrom = at; s_gameUntil = at + (ULONGLONG)ms; InterlockedExchange(&s_gameB, buttons); s_gamePacket += 100;
     InputSawPad();                                         // "Last Used": the controller is the one in use for the press
     return true;

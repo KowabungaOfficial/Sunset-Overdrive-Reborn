@@ -381,10 +381,16 @@ In a Chaos Squad match:
     the time left. With 2 players or more a 60 second countdown starts (with 8 the match starts at once). Alone, the
     match starts after 2 minutes, and others can still join it then. Two players waiting alone in two lobbies end up
     in one.
-  - **When the countdown ends** the host is taken to the first mission's marker and the mod presses Y there, which
-    starts the mission for everyone (the mission's own countdown). If it does not start (the hero can land beside the
-    mission's star), or with Keyboard and Mouse Only, the host is asked to stand on the star and press Y. Until then
-    the first mission waits at its marker, and the host may start it early the same way.
+  - **When the countdown ends** every player in the lobby is taken to the first mission's marker and the mod presses Y
+    there, which starts the mission for everyone (the mission's own countdown, then its cutscene). This works with the
+    game in the background too. If it does not start (the hero can land beside the mission's star, or be knocked
+    down), the mod tries again, up to 3 times; after that, or with Keyboard and Mouse Only, the host is asked to stand
+    on the star and press Y. Until then the first mission waits at its marker, and anyone may start it early the same
+    way.
+  - **No idle kick:** the game's own idle check (5 minutes without moving a stick: "No player activity detected", then
+    out of the game) is off, so waiting in a lobby, or with the game in the background, does not throw you out. To
+    have it back, put `-enable_afk_disconnect` (or `-afk_disconnect_time <seconds>`) in `LaunchOptions=` under
+    `[Advanced]` in `SunsetOverdriveReborn.ini`.
   - A matchmade game is on the world list for everyone, whatever your World List setting.
 
 **Your character online:** your character comes with you into every online game, whoever hosts: story co-op, free roam
@@ -406,8 +412,24 @@ MULTIPLAYER tab) chooses which one:
   `SunsetOverdriveReborn\Sessions`, and your saves stay as they were. When it ends (Back to Single Player, the host
   quits or sends you back, a match ends) the mod writes your character's save: everything your character has now,
   with the missions of the save you came with. You continue right where your story was, with the earnings. A mission
-  of your friend's that was done with you is noted in `SunsetOverdriveReborn\MissionRecords.txt` (for later), and
-  does not change your story. If the game closes during a session, the save is written the next time it starts.
+  of your friend's that was done with you does not change your story (see Mission Fast-Forward). If the game closes
+  during a session, the save is written the next time it starts.
+- **Mission Fast-Forward** (like Borderlands): a story mission or side quest finished in a friend's game is noted for
+  the character that was there (in `SunsetOverdriveReborn\MissionRecords`), unless your own story has done it already.
+  When that mission starts in your own story later (or, for one you had already started, such as a side quest you had
+  picked up, a few seconds after your world loads), a screen asks: **Skip It** (the game completes it for you the way
+  it completes any mission: your story goes on, its unlocks and items are yours; its cash and Overcharge are not paid
+  again, you got them in your friend's game) or **Play It** (you play it as usual, rewards and all, and you are asked
+  again next time). Missions you finish in your own story are crossed off. Your friend's story is never changed, and
+  neither is yours until you choose. Not for Chaos Squad missions, riots, collectables or repeatable missions.
+- **Reconnecting:** if the connection to the host is lost while you play in their game (not when the host quits or
+  sends you back, not when you leave), your character is saved and the game joins the same game again from the title
+  screen by itself: up to 4 tries, 10 seconds apart. If the host's game is gone for good, your own game goes on
+  (CONTINUE), with everything your character earned.
+- **When the host leaves:** the host's world is on the host's PC, so no one else can carry it on (there is no host
+  migration in this game). In a matchmade Chaos Squad match the others find each other again: back on the title
+  screen, one of them hosts a new lobby and the rest join it (15 second countdown), with everything their characters
+  earned. In story co-op and free roam everyone's character is saved and goes back to their own game.
 - **Saving:** the game saves as it always does (missions, checkpoints), and the mod saves too: every 5 minutes, when
   the connection to the host ends (the host quit, or switched to another kind of game), when the host sends you back
   to the title screen, and when you leave with Back to Single Player.
@@ -480,11 +502,14 @@ What to expect:
 - It is early: the game's network code was written for 2014's Chaos Squad, not for the story, and things can go out
   of sync or crash, mostly for the players who join. The mod already fixes the crashes found so far.
 - Your own story is safe while you are a guest or in a Chaos Squad match (see Save safety under Features).
-- Chaos Squad has no matchmaking or Chaos Squad lobby (on Xbox One the servers did that): the host's world is the
-  match, and friends join it like any other game. The notes below have the details.
+- Chaos Squad's matchmaking and lobby are the mod's own (on Xbox One the servers did that): **Find a Chaos Squad
+  Match**, or host one and have friends join it like any other game. The host's world is the match. The notes below
+  have the details.
 - Tested with copies of the game on one PC (split screen copies, and test connections for players 5 to 8): joining from
   the network list, story co-op, Chaos Squad missions with 4 players, a free roam game with 7, and
-  the story mission picker. It has not yet been tried between two PCs over the internet.
+  the story mission picker. Matchmaking was tested with three copies set to P2P only, so they found and joined each
+  other through the internet's relays and P2P tunnels, also when the host left and the other two carried on in a new
+  lobby. It has not yet been tried between two PCs over the internet.
 
 How it works, with the code addresses, is in [`source/CHAOS-SQUAD-NOTES.md`](source/CHAOS-SQUAD-NOTES.md). In short:
 the PC build never calls the session's Host function, it encrypts every message with an Xbox Live key it does not
@@ -547,7 +572,7 @@ Not there yet
   buildings keep switching at the game's own distance. The code stays in the developer build, off.
 - **A few button pictures** in some pause and crafting menus (the big A/B/X/Y on splatters) are still Xbox; the
   pictures from the game's main button set (the one the Options menu and most prompts use) follow the setting.
-- **Chaos Squad:** no matchmaking and no Chaos Squad lobby (the host's world is the match). A whole match played to
+- **Chaos Squad:** the matchmaking and the lobby are the mod's own (the host's world is the match). A whole match played to
   its end (past the last mission of the last area) has not been tested, nor its end screens, nor a match with a save
   at the very start of the story (Horror Night). Between missions, friends get a short loading screen as they are
   brought to the host. On the Chaos Squad screens (the score after a mission) your own name is always right, and with
@@ -563,6 +588,8 @@ Not there yet
 - **Names over heroes in split screen:** when several split screen heroes stand within a metre or two of each other
   (as they do just after joining), a name can show over the wrong one, and a name stays on a marker the HUD already
   named.
+- **A controller plugged in after the game started** (see 2.13): the fix was tested with the mod's own virtual
+  controller, which the game handles like a real one; report a controller that still does nothing in the world.
 - **Gyro aiming** was tested with SDL's virtual DualSense (turning and tilting moved the camera the right way), not
   with a real controller in hand: report a controller whose gyro turns the wrong way or drifts.
 - **Flicker on Windows 7 below 1080p** is not reproduced on Windows 11 (see the table above).
@@ -621,13 +648,23 @@ Changelog
 - New: **your story stays your own.** In a friend's game or a Chaos Squad match the game's saves go to
   `SunsetOverdriveReborn\Sessions`; when it ends, your character's save is written with everything it has and the
   missions of your own story (the save format and its checksum are the game's own). A friend's world, their missions,
-  or a match's missions never come into your story. Missions done in a friend's game are noted in
-  `SunsetOverdriveReborn\MissionRecords.txt`.
+  or a match's missions never come into your story.
+- New: **Mission Fast-Forward.** A story mission or side quest finished in a friend's game can be skipped when it
+  starts in your own story (the game completes it: unlocks and items, no second payment of its cash and Overcharge),
+  or played again. See Your character online.
+- New: **reconnecting.** A lost connection to the host's game is joined again by itself (up to 4 tries); if the host's
+  game is gone, your own game goes on.
+- New: **the group stays together** in a matchmade Chaos Squad match when the host leaves: one of them hosts a new
+  lobby and the others join it.
 - New: **Find a Chaos Squad Match** (Multiplayer screen, pause menu): joins whoever else is playing one, or hosts a
   lobby the others join. 2 players or more: a 60 second countdown (8: at once); alone: the match starts after 2
-  minutes and others can still join; players waiting alone end up in one lobby. When the countdown ends the host is
-  taken to the first mission and the mod presses Y there to start it for everyone (if that does not take, the host is
-  asked to). The lobby shows at the bottom of the screen.
+  minutes and others can still join; players waiting alone end up in one lobby. When the countdown ends every player
+  is taken to the first mission and the mod presses Y there to start it for everyone (if that does not take, the host
+  is asked to), also when the game is in the background. The lobby shows at the bottom of the screen.
+- Changed: the game's idle check is off (5 minutes without moving a stick: "No player activity detected", then out of
+  the game). Players waiting in a Chaos Squad lobby were warned, and the warning stayed on screen after leaving the
+  match until Cancel. `-enable_afk_disconnect` in `LaunchOptions=` (`[Advanced]` in `SunsetOverdriveReborn.ini`) brings
+  it back.
 - New: your character is saved every 5 minutes online, when the connection to the host ends, when the host sends you
   back to the title screen, and when you leave with Back to Single Player.
 - Fixed: joining a friend in a story game could wait at the loading screen until the host's hero died and came back
@@ -637,6 +674,39 @@ Changelog
   for good; it now reaches the title screen in a few seconds.
 - Changed: when the save the game remembers playing last is not in your save folder (it was removed, or it was your
   multiplayer character's), CONTINUE goes on from your newest save instead of starting a new story from Horror Night.
+- Fixed: after leaving an online game, CONTINUE could start a new story from Horror Night instead of loading your
+  save, and the new story's save then came first in your save folder (your other saves were still there). The game
+  checks that the save it continues exists before it reads it; that check now looks where the save is (your
+  multiplayer character's folder, or your newest save when the one it remembers was replaced by your character's
+  save).
+- Fixed: after hosting from the pause menu and leaving, joining a friend in the same run went into your story saves
+  directly (the game's saves did not go to a session).
+- Fixed: a request for the title screen (Back to Single Player, hosting from the title screen) could be dropped, or
+  carried out while the world was still being left.
+- Fixed: a Chaos Squad match could start with no mission up (now and then: the riot picks its missions at random, and
+  it starts one only if the world has it not started; Chaos Squad missions left started or done in a save, from an
+  earlier version or an earlier match, never came up). They are set back to not started when a match begins (the
+  match's mission states stay out of your saves).
+- Fixed (during 2.13 testing): back from a friend's game, a character early in the story kept the host's mission as
+  the one to do in its save (the game put the right one back once your world loaded).
+- Fixed (during 2.13 testing): a guest who joined from their own world (the pause menu) was not saved every 5 minutes
+  or when the connection ended (only the game's own saves counted then).
+- Fixed (during 2.13 testing): matchmaking could try to join a Chaos Squad game that had already ended (the online
+  list keeps a game for a few minutes after its host is gone); it now only joins games heard of in the last search.
+- Fixed (during 2.13 testing): a game started with no controller plugged in gave its player no controller at all: one
+  plugged in later (or the mod's own, which presses Y at a Chaos Squad match's first mission) did nothing in the world,
+  not even Start, while the keyboard worked. The game takes a device's buttons only for the player it is bound to.
+  Now a connected controller that no player has is given to yours, in the world, within a second. A match where no
+  one's game had its controller did not start its first mission.
+- Fixed (during 2.13 testing): when the host of a matchmade Chaos Squad match left, the game's "Connection to the
+  server has been lost" message came up for the others and stayed on the new host's screen, in the way of the next
+  match's first mission. The mod already takes care of a lost host (reconnecting, your own game, or the group's new
+  lobby), so the message is not shown then.
+- Fixed (during 2.13 testing): matchmaking over the internet. With **How Players Connect** set to P2P only it picked
+  games seen on your local network, which that setting cannot join. A game it once failed to join was passed over for
+  the rest of the search, so two players waiting alone could miss each other for good; now for 90 seconds. Games on
+  the P2P list count when the last search found them (not by the local network's 12 seconds), and a group looking
+  for its new host searches the online list every 4 seconds.
 - Changed: split screen players keep what they earn in a Chaos Squad match (in their own saves, as in story co-op).
 - Changed: everyone needs 2.13 to play together (the host now tells the others who they are, for matchmaking).
 

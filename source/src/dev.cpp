@@ -284,6 +284,7 @@ static void Run(char* line) {
     else if (IEquals(cmd, "splitpad") && a1) { extern void SplitJoinPad(const char*, const char*, int, WORD); SplitJoinPad(a1, a2 ? a2 : "Test controller", 2, (WORD)(a3 ? strtol(a3, nullptr, 16) : 0x1000)); Sleep(200); }
     else if (IEquals(cmd, "fg")) { HWND w = GameWindow(), f = GetForegroundWindow(); Log("dev: the game's window is %sin front (focus %p, game %p)", f == w ? "" : "not ", (void*)f, (void*)w); }
     else if (IEquals(cmd, "activate")) { extern void GameTellActive(); GameTellActive(); Log("dev: told the game it is active"); }
+    else if (IEquals(cmd, "users")) { extern void DevUsers(); DevUsers(); }
     else if (IEquals(cmd, "padcalls")) { extern int PadCalls(int); int a[4], b[4]; for (int i = 0; i < 4; i++) a[i] = PadCalls(i); Sleep(1000); for (int i = 0; i < 4; i++) b[i] = PadCalls(i);
         Log("dev: the game read controllers %d %d %d %d times in a second", b[0] - a[0], b[1] - a[1], b[2] - a[2], b[3] - a[3]); }
     else if (IEquals(cmd, "fakejoin") && a1) { extern void LinkFakeJoin(int); LinkFakeJoin(atoi(a1)); }
@@ -315,9 +316,11 @@ static void Run(char* line) {
     else if (IEquals(cmd, "riot")) { extern void ChaosDev(const char*, const char*, const char*); char w[64]; snprintf(w, sizeof w, "%s%s", a1 ? a1 : "info", a2 ? a2 : ""); ChaosDev(w, nullptr, nullptr); Sleep(300); }
     else if (IEquals(cmd, "mm")) {     // matchmade Chaos Squad: find | cancel | info
         extern void MmFind(); extern void MmCancel(const char*); extern const char* MmStatus(); extern bool MmOn(); extern int OnlineList(WorldListItem*, int);
-        if (a1 && IEquals(a1, "find")) MmFind(); else if (a1 && IEquals(a1, "cancel")) MmCancel("asked by dev");
+        if (a1 && IEquals(a1, "find")) MmFind(); else if (a1 && IEquals(a1, "cancel")) MmCancel("asked by dev"); else if (a1 && IEquals(a1, "start")) { extern void MmDevStart(); MmDevStart(); } else if (a1 && IEquals(a1, "mark")) { extern void MarkDev(); MarkDev(); }
         else { WorldListItem g[32]; int n = OnlineList(g, 32); const char* st = MmStatus(); Log("dev: mm %s (%s); %d game(s) listed", MmOn() ? "on" : "off", st ? st : "-", n);
-            for (int i = 0; i < n; i++) Log("dev:   %s %s %d/%d mm %d state %d id %s %s", g[i].name, g[i].version, g[i].players, g[i].maxPlayers, g[i].mm, g[i].mmState, g[i].hostId, g[i].lan ? "LAN" : "P2P"); } }
+            for (int i = 0; i < n; i++) Log("dev:   %s %s %d/%d mm %d state %d id %s %s, heard of %u ms ago", g[i].name, g[i].version, g[i].players, g[i].maxPlayers, g[i].mm, g[i].mmState, g[i].hostId, g[i].lan ? "LAN" : "P2P", g[i].age); } }
+    else if (IEquals(cmd, "linkdrop")) { extern void LinkDevDrop(); LinkDevDrop(); }
+    else if (IEquals(cmd, "ff")) { extern void FastForwardDev(const char*, const char*); FastForwardDev(a1, a2); }
     else if (IEquals(cmd, "chaos")) { extern void ChaosDev(const char*, const char*, const char*); ChaosDev(a1, a2, a3); Sleep(300); }
     else if (IEquals(cmd, "kick") && a1) {   // host: sends the other player with this name back to the title screen (as the story mission picker does)
         extern int LinkOthers(uint32_t*, char (*)[40], int); extern bool LinkKick(uint32_t, const char*); uint32_t v[8]; char n[8][40]; int k = LinkOthers(v, n, 8); bool done = false;

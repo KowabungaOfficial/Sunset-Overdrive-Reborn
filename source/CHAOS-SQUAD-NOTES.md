@@ -547,3 +547,31 @@ The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, i
 - Tested with SDL's virtual controllers (whose rumble callback the developer build logs): firing and landing reached
   a virtual DualSense; in split screen the host's game shook only the host's DualSense and player 2's copy only its
   DualShock 4, both plugged into the same PC.
+
+## Mod 2.13: matchmaking over P2P, three players, and the player's controller
+
+- Tested with three copies on one PC set to P2P only (`net mode1` in the developer build), so they met through the
+  Nostr relays and iroh tunnels instead of the local network: matchmaking with 3 players, and the group staying
+  together after the host left (the two others on the title screen, one hosts, the other joins it over P2P in about
+  12 seconds, 15 second countdown, the match starts).
+- The game's local players are four slots of 0x190 bytes at 0x427b488 (the user manager at 0x427afe0, slots from
+  +0x4a8; 0x1841500 returns one). The word at +0x15c holds flags (bit 0: signed in). +8 is the player's input
+  bindings: a pointer at +8+0x28 to an int per kind of device, read by 0x19725d0: 1 keyboard (0x10000 + number),
+  2 mouse (0x20000), 3 controller (0x30000 + its XInput number, made by 0x195ed30), 4 unused. The game reads a
+  device's input for the player it is bound to only (0x1972420 walks the bindings), and 0x1955a60 picks the button
+  pictures from the player's bound controller (`setIsKeyboardActiveInputDevice`). 0x19720a0 binds a device to a
+  player (taking it from any other player first; 0x1842f10, a device signing in, gives it to the first free slot).
+- A game started with no controller plugged in had player 0 with keyboard and mouse but no controller (players 1 to
+  3 had 0x30001 to 0x30003 from the start). A controller connected later, the mod's virtual one included (it is
+  announced with `WM_DEVICECHANGE`, and announcing it again changed nothing), was read by the game's controller
+  thread (0x195f280, 4 slots of 0x358 bytes at the object in 0x44e07e0, `XInputGetState` through the thunk at
+  0x1e7ee7c; 0x195f580 gives a slot's state, 1 = connected) but bound to no one, so its buttons did nothing: not the
+  Chaos Squad mission's Y, not even Start, while the keyboard's R (the same action) started the vote at once. The
+  mod now binds controller 0 to player 0 from the game thread (every 2 seconds in the world, and before its own
+  press) when player 0 is signed in, has no controller, nobody else has it, and it is connected.
+- One player's Y at a Chaos Squad mission's star is enough: it starts the squad's countdown (15 seconds) for everyone.
+  The three-player match that "needed a majority" was this: only the host's game had its controller.
+- The net event handler 0x5527d0 (code 3, the host's game gone) sets state 0xa at 0x3c46360 and shows
+  `ERROR_SERVERDC` ("Connection to the server has been lost", lobby/Error.gfx) through the popup manager. That popup
+  stayed on the screen of the next match's host, over the match. When the mod handles the loss (a link role, a link lost
+  in the last seconds, or the host gone), the hook sets the state and shows nothing.
