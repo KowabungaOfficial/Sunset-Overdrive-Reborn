@@ -68,11 +68,11 @@ void LoadSettings() {
     }
     if (cfg.fov && cfg.fov < 50) cfg.fov = kGameFovDeg + cfg.fov;      // version 1.0 stored an offset (-10..+40)
     // Anti-aliasing until 2.11 (AntiAliasing): 0 off, 1 FXAA, 2 SMAA, 3 "TAA" (the game's SMAA T2x, by default with the
-    // mod's eight-sample resolve). From 2.12 (AntiAliasingMode) 3 is SMAA T2x and 4 the mod's TAA: what was TAA with
-    // Improved TAA on is the mod's TAA now, with it off the game's SMAA T2x.
+    // mod's eight-sample resolve). From 2.12 (AntiAliasingMode) 3 is SMAA T2x and 4 the mod's TAA, the default: what was
+    // TAA is the mod's TAA now.
     if (GetPrivateProfileIntA("Graphics", "AntiAliasingMode", -1, s_ini) < 0) {
         int old = (int)GetPrivateProfileIntA("Graphics", "AntiAliasing", -1, s_ini);
-        if (old >= 0) cfg.antiAliasing = old >= 3 ? (cfg.betterTaa ? 4 : 3) : old;
+        if (old >= 0) cfg.antiAliasing = old >= 3 ? 4 : old;
     }
     if (cfg.fov > 120) cfg.fov = 120;
 }

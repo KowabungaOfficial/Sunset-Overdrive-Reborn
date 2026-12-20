@@ -94,7 +94,7 @@ ROWS_CONTROLLER = [  # Controller page, after the game's rows
 ROWS_DISPLAY = [
     ('resolution', 'Resolution',               None, {'replace': ('VIDEO_DISPLAY_RESOLUTION_INDEX', 'SETTINGS_DISPLAY_RESOLUTION')}),
     ('aa',         'Anti-Aliasing',            ['Off', 'FXAA', 'SMAA', 'SMAA T2x', 'TAA'], {'replace': ('VIDEO_ANTI_ALIASING_INDEX', 'SETTINGS_ANTI_ALIASING')}),
-    ('taasharp',   'AA Sharpness',            ['Off'] + [str(v) for v in range(10, 101, 10)], {'after': ('VIDEO_ANTI_ALIASING_INDEX', 'VIDEO_VSYNC_INDEX'), 'slider': True}),
+    ('taasharp',   'TAA Sharpness',            ['Off'] + [str(v) for v in range(10, 101, 10)], {'after': ('VIDEO_ANTI_ALIASING_INDEX', 'VIDEO_VSYNC_INDEX'), 'slider': True}),
     ('monitor',    'Monitor',                  None),
     ('renderscale', 'Render Scale',            ['50%', '67%', '75%', '85%', '100%', '125%', '150%', '200%']),
     ('windowmode', 'Window Mode',              ['Use Display Mode', 'Borderless Fullscreen', 'Window'], {'after': ('VIDEO_DISPLAY_MODE_INDEX', 'VIDEO_ANTI_ALIASING_INDEX')}),

@@ -31,7 +31,7 @@ What it does
   - Vignette, color grading, lens dirt, lens flare (the sun's too) and enemy outlines on or off
   - Anti-aliasing: TAA by default (the mod's own: eight samples a pixel, no ghost trails, on while the
     camera moves), SMAA T2x (the game's own, with the mod's resolve), FXAA or SMAA (both the mod's own, at
-    their highest quality), with an AA Sharpness slider
+    their highest quality), with a TAA Sharpness slider
   - Motion blur off everywhere, radial blur (the streaks when you boost on rails) on or off, and screen
     shake on or off
   - Gyro aiming with DualSense, DualShock 4, Switch Pro, Joy-Cons and other controllers with a gyro
@@ -159,7 +159,8 @@ New in 2.12
     from bright lights.
   - Radial Blur on or off: the streaks when you boost on rails. Motion blur off never covered them.
   - Anti-Aliasing offers SMAA T2x (the game's own, which the mod called TAA) and TAA (the mod's own: eight
-    samples a pixel) separately. TAA with Improved TAA on is the mod's TAA now. TAA Sharpness is AA Sharpness.
+    samples a pixel, the default) separately. If you had TAA, you have the mod's TAA now. TAA Sharpness
+    sharpens only the mod's TAA.
 
 New in 2.11
   - The Multiplayer tab icon in the pause menu looks like the other tab icons: as bright (white, where it was

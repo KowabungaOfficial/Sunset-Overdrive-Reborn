@@ -371,12 +371,12 @@ static void PageGraphics() {
     if (Toggle("Enemy outlines", &cfg.outlines, "The colored outline drawn around enemies and objectives.")) D3DSettingsChanged(); status(3);
     Section("Anti-aliasing");
     static const char* aas[] = { "Off", "FXAA", "SMAA", "SMAA T2x", "TAA" };
-    if (Choice("Anti-aliasing", &cfg.antiAliasing, aas, 5, "TAA (the default): the mod's own temporal anti-aliasing. The camera visits eight places inside each pixel and the mod keeps its own picture of the past frames, so every pixel holds eight samples: the smoothest edges, no shimmer on wires, railings and leaves, a little softer (AA Sharpness brings the detail back). "
+    if (Choice("Anti-aliasing", &cfg.antiAliasing, aas, 5, "TAA (the default): the mod's own temporal anti-aliasing. The camera visits eight places inside each pixel and the mod keeps its own picture of the past frames, so every pixel holds eight samples: the smoothest edges, no shimmer on wires, railings and leaves, a little softer (TAA Sharpness brings the detail back). "
                 "SMAA T2x: the game's own temporal anti-aliasing: SMAA on every frame, blended with the frame before from a second camera place (two samples a pixel): sharper than TAA, less smooth. "
                 "SMAA: the mod's own, the reference SMAA at its highest quality (Ultra): smooths the stair steps on edges without blurring textures, some shimmer in motion. FXAA: the mod's own, at its highest quality, the lightest on the GPU. This replaces the game's own Anti-Aliasing option.")) D3DSettingsChanged();
     if (cfg.antiAliasing == 3) Toggle("Improved SMAA T2x", &cfg.betterTaa, "SMAA T2x with the mod's resolve: the frame before is checked against the current one (no ghost trails) and read sharper, and it stays on while the camera moves (the game's own switches itself off then, so edges went jagged and smooth again). Off: the game's own resolve.");
+    if (cfg.antiAliasing == 4) SliderI("TAA sharpness", &cfg.taaSharpen, 0, 100, cfg.taaSharpen ? "%d" : "Off", "Brings back the detail TAA softens. 30 to 60 suits most screens.");
     if (cfg.antiAliasing >= 3) {
-        SliderI("AA sharpness", &cfg.taaSharpen, 0, 100, cfg.taaSharpen ? "%d" : "Off", "Brings back the detail TAA and SMAA T2x soften. 30 to 60 suits most screens.");
         { extern bool TaaActive(); const char* nm = cfg.antiAliasing == 4 ? "TAA" : "SMAA T2x"; if (D3DReady()) { if (TaaActive()) ImGui::TextColored(kGood, "   %s is on now", nm); else ImGui::TextColored(kDim, "   %s starts when the game draws the world", nm); } }
     }
     Toggle("Motion blur off everywhere", &cfg.noMotionBlur, "The game's own Motion Blur option leaves it on in some scenes; this is the engine's launch option that turns it off for everything.", true);
@@ -384,7 +384,7 @@ static void PageGraphics() {
     Section("Presets");
     if (Btn("Clean image")) { cfg.vignette = cfg.lensDirt = cfg.lensFlare = 0; cfg.colorGrading = 1; cfg.taaSharpen = 50; s_dirty = true; D3DSettingsChanged(); }
     ImGui::SameLine(); if (Btn("Original look")) { cfg.vignette = cfg.lensDirt = cfg.lensFlare = cfg.colorGrading = cfg.outlines = 1; cfg.taaSharpen = 0; s_dirty = true; D3DSettingsChanged(); }
-    Note("Clean image: no vignette, lens dirt or lens flare, AA sharpness 50. Pair it with Film Grain off in the game's own menu.");
+    Note("Clean image: no vignette, lens dirt or lens flare, TAA sharpness 50. Pair it with Film Grain off in the game's own menu.");
 }
 static void PageControls() {
     Section("Controllers");

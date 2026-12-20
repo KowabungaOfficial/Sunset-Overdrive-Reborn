@@ -967,8 +967,8 @@ static void Sharpen(ID3D11Texture2D* bb) {
     DevPsHistFrame();
     if (g_devTraceArm) { LONG n = InterlockedExchange(&g_devTraceArm, 0); Log("dev: draw trace of frame %ld", s_frameNo); InterlockedExchange(&s_traceLeft, n); }
 #endif
-    int amount = TaaActive() ? cfg.taaSharpen : 0;      // TAA Sharpness: only while TAA is on (it brings back what TAA softens)
-    if (amount > 0 && TaaAccumOn()) { amount = amount * 3 / 2; if (amount > 100) amount = 100; }   // eight samples soften a little more
+    // TAA Sharpness: only while the mod's TAA is on (it brings back what eight samples soften); nothing with SMAA T2x
+    int amount = TaaAccumOn() ? cfg.taaSharpen * 3 / 2 : 0; if (amount > 100) amount = 100;
     if (amount <= 0 || !s_rtv || !SharpenInit()) return;
     D3D11_TEXTURE2D_DESC d; bb->GetDesc(&d);
     if (d.SampleDesc.Count > 1) return;

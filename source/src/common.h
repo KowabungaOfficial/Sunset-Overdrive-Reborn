@@ -31,7 +31,7 @@ struct Settings {
     int   fixSaveList = 1;       // only .save files in the game's save list (no "corrupted save" from steam_autocloud.vdf)
     int   fixDofGreen = 1;       // clean up depth of field's output (the green glow and green flicker)
     int   ultrawide = 1;         // wider than 16:9: keep the 16:9 vertical view and widen the sides (Hor+)
-    int   taaSharpen = 40;       // AA Sharpness: contrast-adaptive sharpening while SMAA T2x or TAA is on (0 off); nothing sharpens otherwise
+    int   taaSharpen = 40;       // TAA Sharpness: contrast-adaptive sharpening while the mod's TAA is on (0 off); nothing sharpens otherwise
     int   antiAliasing = 4;      // 0 off, 1 FXAA (the mod's), 2 SMAA (the mod's), 3 SMAA T2x (the game's), 4 TAA (the mod's) - options.cpp, d3d.cpp
     int   betterTaa = 1;         // Improved SMAA T2x: the mod's two-frame resolve (history clipped, Catmull-Rom, follows the camera; d3d.cpp)
     int   screenShake = 1;       // camera shake (explosions, landings, hits...): 0 none
