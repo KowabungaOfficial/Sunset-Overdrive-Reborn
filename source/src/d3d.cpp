@@ -456,11 +456,12 @@ static HRESULT STDMETHODCALLTYPE Hook_CreatePS(ID3D11Device* d, const void* code
 // replaces any such value with the average of its good neighbours (it costs one copy of a small picture and one tiny pass).
 static std::unordered_map<void*, int> s_dofCS;          // compute shader -> the UAV slot it writes its output to
 static void* volatile s_curCS = nullptr; static volatile int s_curDofSlot = -1;
-// SMAA's compute passes (anti-aliasing SMAA, and SMAA T2x's first two passes): edge detection (Dispatch) and blend
-// weights (DispatchIndirect). The mod's TAA does not run them.
-static const uint64_t kSmaaEdgeCS = 0x5107caaf5a4e3e04ull, kSmaaBlendCS = 0xe1b432fc37426d9full;
-static void* volatile s_smaaEdgeCS = nullptr; static void* volatile s_smaaBlendCS = nullptr;
-static volatile LONG s_smaaSkipped = 0;
+// SMAA's compute passes (anti-aliasing SMAA, and SMAA T2x's first passes): edge detection (Dispatch), the size of its
+// edge list for the next pass (CS_ResolveAppendBufferSize, one thread group, right after it) and blend weights
+// (DispatchIndirect, that size). The mod's TAA does not run them.
+static const uint64_t kSmaaEdgeCS = 0x5107caaf5a4e3e04ull, kSmaaBlendCS = 0xe1b432fc37426d9full, kAppendSizeCS = 0x1422cd297e504a94ull;
+static void* volatile s_smaaEdgeCS = nullptr; static void* volatile s_smaaBlendCS = nullptr; static void* volatile s_appendSizeCS = nullptr;
+static volatile LONG s_smaaSkipped = 0; static bool s_edgeSkipped = false;
 static volatile LONG s_dofCleaned = 0;
 static void ClassifyCS(const void* code, size_t n, void* cs) {
     ID3D11ShaderReflection* r = nullptr;
@@ -540,7 +541,7 @@ static void DevTrace(ID3D11DeviceContext* c, bool cs, UINT a, UINT b, UINT d) {
 static HRESULT STDMETHODCALLTYPE Hook_CreateCS(ID3D11Device* d, const void* code, SIZE_T n, ID3D11ClassLinkage* l, ID3D11ComputeShader** out) {
     HRESULT h = o_CreateCS(d, code, n, l, out);
     if (SUCCEEDED(h) && out && *out && code) { ShaderInfo* si = Classify(code, n, "CS");
-        if (si->hash == kSmaaEdgeCS) s_smaaEdgeCS = *out; else if (si->hash == kSmaaBlendCS) s_smaaBlendCS = *out;
+        if (si->hash == kSmaaEdgeCS) s_smaaEdgeCS = *out; else if (si->hash == kSmaaBlendCS) s_smaaBlendCS = *out; else if (si->hash == kAppendSizeCS) s_appendSizeCS = *out;
 #ifdef SOR_DEV
         for (int i = 0; i < 6; i++) if (si->hash == kSsaoHash[i]) { AcquireSRWLockExclusive(&s_lock); s_ssaoCS[*out] = i; ReleaseSRWLockExclusive(&s_lock); }
         AcquireSRWLockExclusive(&s_lock); s_csHash[*out] = si->hash; ReleaseSRWLockExclusive(&s_lock);
@@ -675,8 +676,13 @@ static void DevDispatchIndirect(ID3D11DeviceContext* c, UINT off) {
 }
 #endif
 static bool SkipSmaaCS(void* cs) {
-    if (!cs || (cs != s_smaaEdgeCS && cs != s_smaaBlendCS) || !NativeTaaReady()) return false;
-    if (InterlockedIncrement(&s_smaaSkipped) == 1) Log("TAA: SMAA's edge and blend weight passes are not run");
+    // the edge list's size is a pass other effects could use too: only the one right after a skipped edge pass
+    bool afterEdge = s_edgeSkipped; s_edgeSkipped = false;
+    if (!cs || !NativeTaaReady()) return false;
+    if (cs == s_appendSizeCS) return afterEdge;
+    if (cs != s_smaaEdgeCS && cs != s_smaaBlendCS) return false;
+    if (cs == s_smaaEdgeCS) s_edgeSkipped = true;
+    if (InterlockedIncrement(&s_smaaSkipped) == 1) Log("TAA: SMAA's edge detection, edge list and blend weight passes are not run");
     return true;
 }
 typedef void (STDMETHODCALLTYPE *DispatchIndirect_t)(ID3D11DeviceContext*, ID3D11Buffer*, UINT);
