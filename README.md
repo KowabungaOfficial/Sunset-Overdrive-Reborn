@@ -154,7 +154,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.09 --> 2.10): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.10 --> 2.11): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -561,6 +561,9 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.11**
+- Changed: the **Multiplayer** tab icon in the pause menu looks like the other tab icons: as bright as them (white with light grey shading, where it was grey), with outlines as thick as theirs (about twice what it had) and a slight drop shadow like theirs. Same picture otherwise.
 
 **2.10**
 - Fixed: **Skip Intro Videos** goes straight to the main menu, without the logo video at all. The mod pressed Esc for you once, 1.5 seconds into the video, and the game could miss it (it only takes Esc at some moments, and the video is also its loading screen, which it starts again while it is still loading), so the whole video played. Now the mod uses the game's own skip the moment the video is queued, so it never opens: a black screen while the game finishes loading (about a second here), then the main menu. The auto-save notice that followed the video for 5 seconds is gone too. Reported in #35.

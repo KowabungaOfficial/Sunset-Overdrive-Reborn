@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 2.10
+Sunset Overdrive Reborn 2.11
 ============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -76,7 +76,7 @@ Playing together (experimental)
   guest). A friend who falls more than 75 m behind the host is brought next to them ("Follow the host"
   in F10 > Multiplayer). The pause menu's MULTIPLAYER tab > Teleport to a Friend takes you to any
   player at once, and the pause menu's map shows every player live, with their names.
-  Everyone needs this mod (2.10) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (2.11) and the same Steam version of the game. No VPN needed.
   Your name: asked the first time you choose MULTIPLAYER (type one or keep your Steam name; with a
   controller there is an on-screen keyboard: D-pad, A types, X deletes, Y done; with the keyboard and
   mouse you just type). Change it on the Multiplayer screen (Your Name), in Options > Gameplay >
@@ -152,6 +152,10 @@ Files
 
 Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.
 Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not affiliated with them.
+
+New in 2.11
+  - The Multiplayer tab icon in the pause menu looks like the other tab icons: as bright (white, where it was
+    grey), with outlines as thick as theirs and a slight drop shadow.
 
 New in 2.10
   - Skip Intro Videos goes straight to the main menu: the logo video is not played at all (the game's own
