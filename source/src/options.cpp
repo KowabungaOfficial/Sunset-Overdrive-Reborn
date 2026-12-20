@@ -1,7 +1,7 @@
 // Game options the mod takes over from the game's own menu:
 //  - Anti-Aliasing. The engine reads its mode from a global (0 off, 1 SMAA, 2 SMAA T2x: SMAA with a two-frame temporal
-//    resolve, the game's TAA). The mod's own row offers Off / FXAA / SMAA / TAA, TAA by default; FXAA is the mod's own
-//    pass (d3d.cpp) with the engine's anti-aliasing off. The profile apply (0x286db0, which copies the user preferences
+//    resolve, the game's TAA). The mod's own row offers Off / FXAA / SMAA / TAA, TAA by default; FXAA and SMAA are the
+//    mod's own passes (d3d.cpp) with the engine's anti-aliasing off. The profile apply (0x286db0, which copies the user preferences
 //    into the engine's globals) is followed by the mod's choice, so the game's saved choice no longer matters.
 //    (The game's TAA was thought refused on PC: it is not. Choosing it in the game's menu needs "keep changes" answered
 //    within the countdown, or the menu puts the old choice back.)
@@ -23,7 +23,14 @@ static bool Matches(uint32_t rva, const char* hex) {
 static const uint32_t kApplyVideo = 0x286db0, kAaMode = 0x42aed00, kFrameInterval = 0x42aeebc, kAddShake = 0x19b3eb0;
 static bool s_aaOk = false, s_shakeOk = false;
 
-int GameAaMode() { return cfg.antiAliasing >= 3 ? 2 : cfg.antiAliasing == 2 ? 1 : 0; }
+// SMAA is the mod's own once its shaders are ready (d3d.cpp); the game's SMAA runs until then.
+#ifdef SOR_DEV
+volatile LONG g_devGameSmaa = 0;          // developer: "gamesmaa 1" brings back the game's own SMAA, to compare
+#define GAME_SMAA_FORCED g_devGameSmaa
+#else
+#define GAME_SMAA_FORCED 0
+#endif
+int GameAaMode() { extern bool ModSmaaReady(); return cfg.antiAliasing >= 3 ? 2 : cfg.antiAliasing == 2 ? (ModSmaaReady() && !GAME_SMAA_FORCED ? 0 : 1) : 0; }
 bool ModFxaaOn() { return cfg.antiAliasing == 1; }
 // Puts the mod's anti-aliasing choice and "no throttle" into the engine (game thread or the menu's thread: plain stores).
 void ApplyGameVideoOptions() {

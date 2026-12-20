@@ -146,14 +146,15 @@ Features
   checks the last frame against this one (no ghost trails) and stays on while the camera moves (the game's own
   switches itself off then: the mod works out the camera's motion for every pixel). **TAA Sharpness**
   brings back the detail it softens. **FXAA** (the mod's own, at FXAA 3.11's highest quality, before the HUD is drawn)
-  and the game's **SMAA** are the other choices.
+  and **SMAA** (the mod's own too: the reference SMAA at its highest preset, Ultra, also before the HUD) are the other
+  choices. The game's own SMAA barely smoothed anything.
 - **Post-processing the game never offered:** vignette, color grading, lens dirt, lens flare and enemy outlines on
   or off, and motion blur off everywhere (cutscenes included). Presets: Clean Image and Original Look. Motion blur,
   depth of field, film grain, bloom and SSAO stay in the game's own Video > Advanced page.
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.08 --> 2.09): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.09 --> 2.10): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -170,7 +171,7 @@ Features
   pad (Steam Input showing a PlayStation controller as an Xbox pad) is set not to override the real controller's
   pictures (not tested with Steam Input yet). The game's files are
   not changed: the pictures are swapped in memory when the game loads its own.
-- **Quality of life:** skip the intro video, mute in the background, keep running in the background (no pause when
+- **Quality of life:** skip the intro video (straight to the main menu), mute in the background, keep running in the background (no pause when
   you switch windows), PNG screenshots with F12, and full CPU speed (no efficiency cores on Windows 11).
 - **Save safety:** the game never deletes a save: every save it deletes (each autosave deletes the one before, and
   the Load Game menu deletes) or writes over is moved or copied to `SunsetOverdriveReborn\OldSaves` (the last 500).
@@ -560,6 +561,11 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.10**
+- Fixed: **Skip Intro Videos** goes straight to the main menu. The game ignores Esc for the first moments of its logo video, and the mod pressed Esc once, 1.5 seconds after the video opened, so where the video took longer to start the press was lost and the whole video played. Now it waits until the video is playing and presses again while it keeps playing (never once it has closed). The auto-save notice after the video, which stayed 5 seconds, is skipped too. From the video to the main menu: about 2 seconds instead of 7.5. Reported in #35.
+- Fixed: the **field of view** slider stopped changing the field of view after it was moved around a lot, until a restart. Once the slider passed the game's own 69 (or was set to Game Default), the mod took the game's own angle for one it had already widened, and left every camera as it was. (#35)
+- Changed: **SMAA** is the mod's own now: the reference SMAA at its highest quality (Ultra), on the picture before the HUD is drawn, like FXAA. The game's own SMAA barely smoothed anything: compared with anti-aliasing off it changed a few percent of the edge pixels, by a few levels. The mod's smooths stair-stepped edges, power lines and railings without blurring textures. SMAA is by Jorge Jimenez and others (MIT licence, in THIRD-PARTY-NOTICES.txt). Reported in #35.
 
 **2.09**
 - Changed: gyro sensitivity is a number instead of a percentage: 1.00 instead of 100%, 2.50 instead of 250%, the way games with their own gyro aiming show it, so a sensitivity from one of them is easier to carry over. 1.00 still turns the camera as far as the controller turned. Options > Controller has it from 0.50 to 8.00, 0.10 at a time up to 3.00; F10 > Controls goes from 0.10 to 10.00, and a controller moves it 0.10 a press (0.01 holding LB / L1, 1.00 holding RB / R1). Vertical sensitivity is a number too (1.00 turns up and down as much as left and right). Your setting stays as it was. Suggested by AL2009man (#33).

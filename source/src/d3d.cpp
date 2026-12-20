@@ -393,11 +393,17 @@ static void TaaAfter(ID3D11DeviceContext* c, TaaState& s) {
     if (s.b0) { c->CopyResource(s_prevCB, s.b0); s.b0->Release(); }    // where the camera is now, for the next frame
     if (s.rt) { c->CopyResource(s_hist, s.rt); s.rt->Release(); s_histValid = true; s_histFrame = s_frameNo; }
 }
+#ifdef SOR_DEV
+static void DevDumpShader(const void* code, size_t n, uint64_t hash);
+#endif
 static HRESULT STDMETHODCALLTYPE Hook_CreatePS(ID3D11Device* d, const void* code, SIZE_T n, ID3D11ClassLinkage* l, ID3D11PixelShader** out) {
     HRESULT h = o_CreatePS(d, code, n, l, out);
     if (SUCCEEDED(h) && out && *out && code) {
         ShaderInfo* si = Classify(code, n, "PS");
         if (si->hash == kTaaResolveHash) { s_taaPS = *out; Log("TAA: the game's temporal anti-aliasing pass (SMAA T2x resolve) is loaded"); MakeBetterTaa(); }
+#ifdef SOR_DEV
+        if (si->hash == 0x55158fa6748e6293ull || si->hash == 0x0cfb5b4e6d27675aull || si->hash == 0xe58974e2c55477aeull) DevDumpShader(code, n, si->hash);
+#endif
         AcquireSRWLockExclusive(&s_lock);
         si->self = *out; s_ps[*out] = si;
         if (si->kind == kToneMap) { s_tones.push_back(si); if (!s_toneVariant[si->fx & 15]) { s_toneVariant[si->fx & 15] = si; s_toneVariants++; } s_found[0]++; LinkVariants(); }
@@ -428,12 +434,49 @@ static void ClassifyCS(const void* code, size_t n, void* cs) {
 static std::unordered_map<void*, int> s_ssaoCS; static thread_local int t_ssao = -1;
 static const uint64_t kSsaoHash[6] = { 0x95b2bcc3e3a2653full, 0xb48910a5ac909a3full, 0xa19e2b4670a6db54ull, 0x9ab289263549daf3ull, 0xd350857eec02f397ull, 0x0485da4179feec2aull };
 static const char* kSsaoName[6] = { "depth downsample", "generate", "generate interleaved", "blur combine", "upsample", "upsample combine" };
+// Developer: the game's SMAA (Anti-aliasing: SMAA, compute shaders). Its edge and blend weight passes are disassembled to
+// dev_shader_<hash>.txt when made; "smaatrace" logs the passes from the next edge pass on: each shader with the textures
+// it reads (t) and writes (u, o), their sizes and formats.
+static std::unordered_map<void*, uint64_t> s_csHash;
+static const uint64_t kSmaaEdgeCS = 0x5107caaf5a4e3e04ull, kSmaaBlendCS = 0xe1b432fc37426d9full;
+volatile LONG g_devSmaaTrace = 0; static volatile LONG s_traceLeft = 0;
+static void DevDumpShader(const void* code, size_t n, uint64_t hash) {
+    typedef HRESULT (WINAPI *Dis_t)(LPCVOID, SIZE_T, UINT, LPCSTR, ID3DBlob**);
+    static Dis_t dis = nullptr; if (!dis) if (HMODULE m = LoadLibraryA("d3dcompiler_47.dll")) dis = (Dis_t)GetProcAddress(m, "D3DDisassemble");
+    ID3DBlob* b = nullptr; if (!dis || FAILED(dis(code, n, 0, nullptr, &b)) || !b) { Log("dev: shader %016llx: no disassembly", (unsigned long long)hash); return; }
+    char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dev_shader_%016llx.txt", ModDir(), (unsigned long long)hash);
+    if (FILE* f = fopen(p, "wb")) { fwrite(b->GetBufferPointer(), 1, b->GetBufferSize(), f); fclose(f); }
+    b->Release(); Log("dev: shader %016llx disassembled", (unsigned long long)hash);
+}
+static int DevViewText(ID3D11View* v, int vf, char* o, int cap) {
+    if (cap <= 1) return 0; ID3D11Resource* r = nullptr; v->GetResource(&r); if (!r) return snprintf(o, cap, "?");
+    D3D11_RESOURCE_DIMENSION dim; r->GetType(&dim); int k;
+    if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D) { D3D11_TEXTURE2D_DESC d; ((ID3D11Texture2D*)r)->GetDesc(&d); k = snprintf(o, cap, "%ux%u f%d v%d m%u%s #%04x", d.Width, d.Height, (int)d.Format, vf, d.MipLevels, d.SampleDesc.Count > 1 ? " msaa" : "", (unsigned)(((uintptr_t)r >> 4) & 0xffff)); }
+    else if (dim == D3D11_RESOURCE_DIMENSION_BUFFER) { D3D11_BUFFER_DESC d; ((ID3D11Buffer*)r)->GetDesc(&d); k = snprintf(o, cap, "buffer %u", d.ByteWidth); }
+    else k = snprintf(o, cap, "dim %d", (int)dim);
+    r->Release(); return k < 0 ? 0 : k < cap ? k : cap - 1;
+}
+static void DevTrace(ID3D11DeviceContext* c, bool cs, UINT a, UINT b, UINT d) {
+    char line[2000]; int k = 0, cap = sizeof line; uint64_t hash = 0; int kind = -1;
+    if (cs) { ID3D11ComputeShader* sh = nullptr; c->CSGetShader(&sh, nullptr, nullptr); if (sh) { AcquireSRWLockShared(&s_lock); auto it = s_csHash.find(sh); if (it != s_csHash.end()) hash = it->second; ReleaseSRWLockShared(&s_lock); sh->Release(); } }
+    else { ID3D11PixelShader* sh = nullptr; c->PSGetShader(&sh, nullptr, nullptr); if (sh) { AcquireSRWLockShared(&s_lock); auto it = s_ps.find(sh); if (it != s_ps.end()) { hash = it->second->hash; kind = it->second->kind; } ReleaseSRWLockShared(&s_lock); sh->Release(); } }
+    k += snprintf(line + k, cap - k, "dev: trace %s %016llx%s (%u %u %u)", cs ? "CS" : "PS", (unsigned long long)hash, kind == kToneMap ? " tone map" : "", a, b, d);
+    ID3D11ShaderResourceView* sr[12] = {}; if (cs) c->CSGetShaderResources(0, 12, sr); else c->PSGetShaderResources(0, 12, sr);
+    for (int i = 0; i < 12; i++) if (sr[i]) { D3D11_SHADER_RESOURCE_VIEW_DESC vd; sr[i]->GetDesc(&vd); k += snprintf(line + k, cap - k, "  t%d=", i); if (k < cap) k += DevViewText(sr[i], (int)vd.Format, line + k, cap - k); sr[i]->Release(); }
+    if (cs) { ID3D11UnorderedAccessView* u[4] = {}; c->CSGetUnorderedAccessViews(0, 4, u);
+        for (int i = 0; i < 4; i++) if (u[i]) { D3D11_UNORDERED_ACCESS_VIEW_DESC vd; u[i]->GetDesc(&vd); k += snprintf(line + k, cap - k, "  u%d=", i); if (k < cap) k += DevViewText(u[i], (int)vd.Format, line + k, cap - k); u[i]->Release(); } }
+    else { ID3D11RenderTargetView* o[4] = {}; c->OMGetRenderTargets(4, o, nullptr);
+        for (int i = 0; i < 4; i++) if (o[i]) { D3D11_RENDER_TARGET_VIEW_DESC vd; o[i]->GetDesc(&vd); k += snprintf(line + k, cap - k, "  o%d=", i); if (k < cap) k += DevViewText(o[i], (int)vd.Format, line + k, cap - k); o[i]->Release(); } }
+    Log("%s", line);
+}
 #endif
 static HRESULT STDMETHODCALLTYPE Hook_CreateCS(ID3D11Device* d, const void* code, SIZE_T n, ID3D11ClassLinkage* l, ID3D11ComputeShader** out) {
     HRESULT h = o_CreateCS(d, code, n, l, out);
     if (SUCCEEDED(h) && out && *out && code) { ShaderInfo* si = Classify(code, n, "CS");
 #ifdef SOR_DEV
         for (int i = 0; i < 6; i++) if (si->hash == kSsaoHash[i]) { AcquireSRWLockExclusive(&s_lock); s_ssaoCS[*out] = i; ReleaseSRWLockExclusive(&s_lock); }
+        AcquireSRWLockExclusive(&s_lock); s_csHash[*out] = si->hash; ReleaseSRWLockExclusive(&s_lock);
+        if (si->hash == kSmaaEdgeCS || si->hash == kSmaaBlendCS) DevDumpShader(code, n, si->hash);
 #endif
         delete si; ClassifyCS(code, n, *out); }
     return h;
@@ -529,10 +572,50 @@ static void CleanDof(ID3D11DeviceContext* c, int slot) {
     }
     dev->Release(); tex->Release(); res->Release(); uav->Release();
 }
+#ifdef SOR_DEV
+// Developer: what a texture holds (a copy read back): per channel the mean and how many texels are not 0.
+static void DevTexStats(ID3D11DeviceContext* c, const char* what, ID3D11View* v) {
+    if (!v) { Log("dev: smaa %s: none bound", what); return; }
+    ID3D11Resource* r = nullptr; v->GetResource(&r); ID3D11Texture2D* t = nullptr; if (r) { r->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&t); r->Release(); }
+    if (!t) { Log("dev: smaa %s: not a texture", what); return; }
+    D3D11_TEXTURE2D_DESC d; t->GetDesc(&d); D3D11_TEXTURE2D_DESC sd = d; sd.MipLevels = 1; sd.ArraySize = 1; sd.Usage = D3D11_USAGE_STAGING; sd.BindFlags = 0; sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ; sd.MiscFlags = 0;
+    ID3D11Texture2D* st = nullptr; ID3D11Device* dev = nullptr; c->GetDevice(&dev);
+    int bpp = d.Format == DXGI_FORMAT_R8G8_UNORM ? 2 : d.Format == DXGI_FORMAT_R8_UNORM ? 1 : (d.Format == DXGI_FORMAT_R8G8B8A8_UNORM || d.Format == DXGI_FORMAT_R8G8B8A8_TYPELESS || d.Format == DXGI_FORMAT_B8G8R8A8_UNORM) ? 4 : 0;
+    if (bpp && dev && SUCCEEDED(dev->CreateTexture2D(&sd, nullptr, &st))) {
+        c->CopySubresourceRegion(st, 0, 0, 0, 0, t, 0, nullptr); D3D11_MAPPED_SUBRESOURCE m;
+        if (SUCCEEDED(c->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
+            double sum[4] = {}; long long nz[4] = {}; 
+            for (UINT y = 0; y < d.Height; y++) { const uint8_t* row = (const uint8_t*)m.pData + (size_t)y * m.RowPitch;
+                for (UINT x = 0; x < d.Width; x++) for (int k = 0; k < bpp; k++) { uint8_t b = row[x * bpp + k]; sum[k] += b; if (b) nz[k]++; } }
+            double n = (double)d.Width * d.Height;
+            Log("dev: smaa %s: %ux%u format %d: mean %.2f %.2f %.2f %.2f, not 0: %.3f%% %.3f%% %.3f%% %.3f%%", what, d.Width, d.Height, (int)d.Format,
+                sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n, nz[0] * 100 / n, nz[1] * 100 / n, nz[2] * 100 / n, nz[3] * 100 / n);
+            c->Unmap(st, 0);
+        }
+        st->Release();
+    } else Log("dev: smaa %s: %ux%u format %d (not read)", what, d.Width, d.Height, (int)d.Format);
+    if (dev) dev->Release(); t->Release();
+}
+volatile LONG g_devSmaaStats = 0;
+typedef void (STDMETHODCALLTYPE *DispatchIndirect_t)(ID3D11DeviceContext*, ID3D11Buffer*, UINT);
+static DispatchIndirect_t o_DispatchIndirect;
+static void STDMETHODCALLTYPE Hook_DispatchIndirect(ID3D11DeviceContext* c, ID3D11Buffer* b, UINT off) {
+    o_DispatchIndirect(c, b, off);
+    if (s_traceLeft > 0) { InterlockedDecrement(&s_traceLeft); DevTrace(c, true, 0xffffffff, off, 0); }
+    if (g_devSmaaStats && s_curCS) { uint64_t hh = 0; AcquireSRWLockShared(&s_lock); auto it = s_csHash.find((void*)s_curCS); if (it != s_csHash.end()) hh = it->second; ReleaseSRWLockShared(&s_lock);
+        if (hh == kSmaaBlendCS) { InterlockedExchange(&g_devSmaaStats, 0);
+            ID3D11ShaderResourceView* sr[3] = {}; c->CSGetShaderResources(5, 3, sr); ID3D11UnorderedAccessView* u = nullptr; c->CSGetUnorderedAccessViews(1, 1, &u);
+            DevTexStats(c, "edges (t5)", sr[0]); DevTexStats(c, "area texture (t6)", sr[1]); DevTexStats(c, "search texture (t7)", sr[2]); DevTexStats(c, "blend weights (u1, after)", u);
+            for (auto* x : sr) if (x) x->Release(); if (u) u->Release(); } }
+}
+#endif
 static void STDMETHODCALLTYPE Hook_Dispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z) {
     o_Dispatch(c, x, y, z);
 #ifdef SOR_DEV
     if (t_ssao >= 0 && s_frameNo > 900) { static volatile LONG n = 0; if (InterlockedIncrement(&n) <= 24) Log("dev: SSAO %s: %u x %u x %u groups", kSsaoName[t_ssao], x, y, z); }
+    if (g_devSmaaTrace && s_curCS) { uint64_t hh = 0; AcquireSRWLockShared(&s_lock); auto it = s_csHash.find((void*)s_curCS); if (it != s_csHash.end()) hh = it->second; ReleaseSRWLockShared(&s_lock);
+        if (hh == kSmaaEdgeCS) { InterlockedExchange(&g_devSmaaTrace, 0); InterlockedExchange(&s_traceLeft, 16); } }
+    if (s_traceLeft > 0) { InterlockedDecrement(&s_traceLeft); DevTrace(c, true, x, y, z); }
 #endif
     int slot = s_curDofSlot;
     if (slot >= 0 && cfg.fixDofGreen && s_curCS) CleanDof(c, slot);
@@ -615,13 +698,25 @@ static bool BeforeDraw(ID3D11DeviceContext* c, Blank& b) {
     }
     return true;
 }
-static void Fxaa(ID3D11DeviceContext* c);
+#ifdef SOR_DEV
+#define DEVTRACE(a, b, d) if (s_traceLeft > 0) { InterlockedDecrement(&s_traceLeft); DevTrace(c, false, a, b, d); }
+#else
+#define DEVTRACE(a, b, d)
+#endif
+static void Fxaa(ID3D11DeviceContext* c); static void Smaa(ID3D11DeviceContext* c); bool ModSmaaReady();
+#ifdef SOR_DEV
+extern volatile LONG g_devGameSmaa;
+#endif
 static void AfterDraw(ID3D11DeviceContext* c, Blank& b) { for (int i = 0; i < b.n; i++) { c->PSSetShaderResources(b.slot[i], 1, &b.was[i]); if (b.was[i]) b.was[i]->Release(); }
-    extern bool ModFxaaOn(); if (t_curPS && t_curPS->kind == kToneMap && ModFxaaOn()) Fxaa(c); }
-static void STDMETHODCALLTYPE Hook_Draw(ID3D11DeviceContext* c, UINT a, UINT s) { if (t_taa) { TaaState ts; TaaBefore(c, ts); o_Draw(c, a, s); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { o_Draw(c, a, s); return; } if (BeforeDraw(c, b)) { o_Draw(c, a, s); AfterDraw(c, b); } }
-static void STDMETHODCALLTYPE Hook_DrawIndexed(ID3D11DeviceContext* c, UINT a, UINT s, INT v) { if (t_taa) { TaaState ts; TaaBefore(c, ts); o_DrawIndexed(c, a, s, v); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { o_DrawIndexed(c, a, s, v); return; } if (BeforeDraw(c, b)) { o_DrawIndexed(c, a, s, v); AfterDraw(c, b); } }
-static void STDMETHODCALLTYPE Hook_DrawInst(ID3D11DeviceContext* c, UINT a, UINT i, UINT s, UINT si) { if (t_taa) { TaaState ts; TaaBefore(c, ts); o_DrawInst(c, a, i, s, si); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { o_DrawInst(c, a, i, s, si); return; } if (BeforeDraw(c, b)) { o_DrawInst(c, a, i, s, si); AfterDraw(c, b); } }
-static void STDMETHODCALLTYPE Hook_DrawIdxInst(ID3D11DeviceContext* c, UINT a, UINT i, UINT s, INT v, UINT si) { if (t_taa) { TaaState ts; TaaBefore(c, ts); o_DrawIdxInst(c, a, i, s, v, si); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { o_DrawIdxInst(c, a, i, s, v, si); return; } if (BeforeDraw(c, b)) { o_DrawIdxInst(c, a, i, s, v, si); AfterDraw(c, b); } }
+    extern bool ModFxaaOn(); if (t_curPS && t_curPS->kind == kToneMap) { if (ModFxaaOn()) Fxaa(c); else if (cfg.antiAliasing == 2 && ModSmaaReady()
+#ifdef SOR_DEV
+        && !g_devGameSmaa
+#endif
+        ) Smaa(c); } }
+static void STDMETHODCALLTYPE Hook_Draw(ID3D11DeviceContext* c, UINT a, UINT s) { DEVTRACE(a, s, 0); if (t_taa) { TaaState ts; TaaBefore(c, ts); o_Draw(c, a, s); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { o_Draw(c, a, s); return; } if (BeforeDraw(c, b)) { o_Draw(c, a, s); AfterDraw(c, b); } }
+static void STDMETHODCALLTYPE Hook_DrawIndexed(ID3D11DeviceContext* c, UINT a, UINT s, INT v) { DEVTRACE(a, s, (UINT)v); if (t_taa) { TaaState ts; TaaBefore(c, ts); o_DrawIndexed(c, a, s, v); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { o_DrawIndexed(c, a, s, v); return; } if (BeforeDraw(c, b)) { o_DrawIndexed(c, a, s, v); AfterDraw(c, b); } }
+static void STDMETHODCALLTYPE Hook_DrawInst(ID3D11DeviceContext* c, UINT a, UINT i, UINT s, UINT si) { DEVTRACE(a, i, s); if (t_taa) { TaaState ts; TaaBefore(c, ts); o_DrawInst(c, a, i, s, si); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { o_DrawInst(c, a, i, s, si); return; } if (BeforeDraw(c, b)) { o_DrawInst(c, a, i, s, si); AfterDraw(c, b); } }
+static void STDMETHODCALLTYPE Hook_DrawIdxInst(ID3D11DeviceContext* c, UINT a, UINT i, UINT s, INT v, UINT si) { DEVTRACE(a, i, s); if (t_taa) { TaaState ts; TaaBefore(c, ts); o_DrawIdxInst(c, a, i, s, v, si); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { o_DrawIdxInst(c, a, i, s, v, si); return; } if (BeforeDraw(c, b)) { o_DrawIdxInst(c, a, i, s, v, si); AfterDraw(c, b); } }
 
 int EffectStats(EffectStat* out, int max) {
     int n = 0; for (int i = 0; i < 5 && n < max; i++) { out[n].name = kFxNames[i]; out[n].shaders = s_found[i]; out[n].hits = s_hits[i]; n++; }
@@ -629,7 +724,8 @@ int EffectStats(EffectStat* out, int max) {
 }
 void D3DSettingsChanged() {
     extern bool ModFxaaOn(); extern void ApplyGameVideoOptions(); ApplyGameVideoOptions();
-    bool any = !cfg.vignette || !cfg.colorGrading || !cfg.lensDirt || !cfg.lensFlare || !cfg.outlines || ModFxaaOn();
+    extern void SmaaWanted(); SmaaWanted();
+    bool any = !cfg.vignette || !cfg.colorGrading || !cfg.lensDirt || !cfg.lensFlare || !cfg.outlines || ModFxaaOn() || cfg.antiAliasing == 2;
     InterlockedExchange(&s_effectsOn, any ? 1 : 0);
 }
 
@@ -706,6 +802,9 @@ static void HookDevice(ID3D11Device* d, ID3D11DeviceContext* c) {
     Hook(VT(c, 9), (void*)Hook_PSSetShader, (void**)&o_PSSetShader, "PSSetShader");
     Hook(VT(c, 69), (void*)Hook_CSSetShader, (void**)&o_CSSetShader, "CSSetShader");
     Hook(VT(c, 41), (void*)Hook_Dispatch, (void**)&o_Dispatch, "Dispatch");
+#ifdef SOR_DEV
+    Hook(VT(c, 42), (void*)Hook_DispatchIndirect, (void**)&o_DispatchIndirect, "DispatchIndirect");
+#endif
     Hook(VT(c, 12), (void*)Hook_DrawIndexed, (void**)&o_DrawIndexed, "DrawIndexed");
     Hook(VT(c, 13), (void*)Hook_Draw, (void**)&o_Draw, "Draw");
     Hook(VT(c, 20), (void*)Hook_DrawIdxInst, (void**)&o_DrawIdxInst, "DrawIndexedInstanced");
@@ -929,6 +1028,149 @@ static void Fxaa(ID3D11DeviceContext* c) {
         c->IASetPrimitiveTopology(topo); c->IASetInputLayout(il);
         if (bs) bs->Release(); if (dss) dss->Release(); if (rs) rs->Release(); if (vs) vs->Release(); if (ps) ps->Release(); if (gs) gs->Release();
         if (srv0) srv0->Release(); if (cb0) cb0->Release(); if (smp0) smp0->Release(); if (il) il->Release();
+    }
+    ReleaseSRWLockExclusive(&s_fxLock);
+    for (auto* r : rt) if (r) r->Release(); if (ds) ds->Release(); if (tex) tex->Release();
+}
+
+// ---- SMAA (Anti-aliasing: SMAA). The mod's own pass: the reference SMAA by Jimenez, Echevarria, Sousa and Gutierrez
+// (third_party/smaa, MIT licence) at its highest preset (Ultra: threshold 0.05, 32 search steps, 16 diagonal, corner
+// rounding 25), on the tone-mapped picture right after the game's tone map pass like FXAA, with the game's own SMAA off.
+// The game's own (a compute shader version, threshold 0.1, 16 steps) left the edges nearly as they were: compared with
+// anti-aliasing off it changed a few percent of the edge pixels, by a few levels. Its shaders are compiled on a thread of
+// their own the first time SMAA is chosen (the blend weight pass takes a moment); until they are ready the game's SMAA runs.
+#include "smaa_hlsl.h"
+#include "../third_party/smaa/AreaTex.h"
+#include "../third_party/smaa/SearchTex.h"
+static const char* kSmaaHead =
+"#define SMAA_CUSTOM_SL 1\n"
+"SamplerState LinearSampler:register(s0); SamplerState PointSampler:register(s1);\n"
+"#define SMAATexture2D(tex) Texture2D tex\n#define SMAATexturePass2D(tex) tex\n"
+"#define SMAASampleLevelZero(tex, coord) tex.SampleLevel(LinearSampler, coord, 0)\n"
+"#define SMAASampleLevelZeroPoint(tex, coord) tex.SampleLevel(PointSampler, coord, 0)\n"
+"#define SMAASampleLevelZeroOffset(tex, coord, offset) tex.SampleLevel(LinearSampler, coord, 0, offset)\n"
+"#define SMAASample(tex, coord) tex.Sample(LinearSampler, coord)\n#define SMAASamplePoint(tex, coord) tex.Sample(PointSampler, coord)\n"
+"#define SMAASampleOffset(tex, coord, offset) tex.Sample(LinearSampler, coord, offset)\n"
+"#define SMAA_FLATTEN [flatten]\n#define SMAA_BRANCH [branch]\n"
+"#define SMAATexture2DMS2(tex) Texture2DMS<float4, 2> tex\n#define SMAALoad(tex, pos, sample) tex.Load(pos, sample)\n"
+"#define SMAAGather(tex, coord) tex.Gather(LinearSampler, coord, 0)\n"
+"cbuffer SmaaCB:register(b0){ float4 g_rt; };\n#define SMAA_RT_METRICS g_rt\n#define SMAA_PRESET_ULTRA 1\n";
+static const char* kSmaaTail =
+"Texture2D colorTex:register(t0); Texture2D edgesTex:register(t1); Texture2D blendTex:register(t2); Texture2D areaTex:register(t3); Texture2D searchTex:register(t4);\n"
+"void Full(uint id, out float4 p, out float2 uv){ uv=float2((id<<1)&2,id&2); p=float4(uv*float2(2,-2)+float2(-1,1),0,1); }\n"
+"struct V1{ float4 p:SV_Position; float2 uv:TEXCOORD0; float4 o0:TEXCOORD1; float4 o1:TEXCOORD2; float4 o2:TEXCOORD3; };\n"
+"V1 vsEdge(uint id:SV_VertexID){ V1 v; Full(id,v.p,v.uv); float4 o[3]; SMAAEdgeDetectionVS(v.uv,o); v.o0=o[0]; v.o1=o[1]; v.o2=o[2]; return v; }\n"
+"float2 psEdge(V1 i):SV_Target{ float4 o[3]={i.o0,i.o1,i.o2}; return SMAAColorEdgeDetectionPS(i.uv,o,colorTex); }\n"
+"struct V2{ float4 p:SV_Position; float2 uv:TEXCOORD0; float2 pix:TEXCOORD1; float4 o0:TEXCOORD2; float4 o1:TEXCOORD3; float4 o2:TEXCOORD4; };\n"
+"V2 vsBlend(uint id:SV_VertexID){ V2 v; Full(id,v.p,v.uv); float4 o[3]; SMAABlendingWeightCalculationVS(v.uv,v.pix,o); v.o0=o[0]; v.o1=o[1]; v.o2=o[2]; return v; }\n"
+"float4 psBlend(V2 i):SV_Target{ float4 o[3]={i.o0,i.o1,i.o2}; return SMAABlendingWeightCalculationPS(i.uv,i.pix,o,edgesTex,areaTex,searchTex,float4(0,0,0,0)); }\n"
+"struct V3{ float4 p:SV_Position; float2 uv:TEXCOORD0; float4 o:TEXCOORD1; };\n"
+"V3 vsNb(uint id:SV_VertexID){ V3 v; Full(id,v.p,v.uv); SMAANeighborhoodBlendingVS(v.uv,v.o); return v; }\n"
+"float4 psNb(V3 i):SV_Target{ return SMAANeighborhoodBlendingPS(i.uv,i.o,colorTex,blendTex); }\n";
+static ID3D11VertexShader* s_smVS[3]; static ID3D11PixelShader* s_smPS[3]; static ID3D11Buffer* s_smCB; static ID3D11SamplerState* s_smSmp[2];
+static ID3D11ShaderResourceView *s_smAreaSRV, *s_smSearchSRV;
+static ID3D11Texture2D *s_smCopy, *s_smEdges, *s_smBlend; static ID3D11ShaderResourceView *s_smCopySRV, *s_smEdgesSRV, *s_smBlendSRV;
+static ID3D11RenderTargetView *s_smEdgesRTV, *s_smBlendRTV; static D3D11_TEXTURE2D_DESC s_smDesc; static DXGI_FORMAT s_smView;
+static volatile LONG s_smState = 0;       // 0 not started, 1 compiling, 2 ready, 3 unavailable
+bool ModSmaaReady() { return s_smState == 2; }
+static DWORD WINAPI SmaaCompile(void*) {
+    DWORD t0 = GetTickCount(); bool ok = p_Compile && o_CreatePS && s_dev;
+    std::string src = std::string(kSmaaHead) + kSmaaLib + "\n" + kSmaaTail;
+    static const char* kVS[3] = { "vsEdge", "vsBlend", "vsNb" }; static const char* kPS[3] = { "psEdge", "psBlend", "psNb" };
+    for (int i = 0; i < 3 && ok; i++) {
+        ID3DBlob *v = nullptr, *p = nullptr, *e = nullptr;
+        ok = SUCCEEDED(p_Compile(src.data(), src.size(), "SMAA.hlsl", nullptr, nullptr, kVS[i], "vs_5_0", 1 << 15, 0, &v, &e));
+        if (e) { if (!ok) Log("SMAA shader: %s", (const char*)e->GetBufferPointer()); e->Release(); e = nullptr; }
+        if (ok) ok = SUCCEEDED(p_Compile(src.data(), src.size(), "SMAA.hlsl", nullptr, nullptr, kPS[i], "ps_5_0", 1 << 15, 0, &p, &e));
+        if (e) { if (!ok) Log("SMAA shader: %s", (const char*)e->GetBufferPointer()); e->Release(); }
+        if (ok) ok = SUCCEEDED(s_dev->CreateVertexShader(v->GetBufferPointer(), v->GetBufferSize(), nullptr, &s_smVS[i])) &&
+                     SUCCEEDED(o_CreatePS(s_dev, p->GetBufferPointer(), p->GetBufferSize(), nullptr, &s_smPS[i]));
+        if (v) v->Release(); if (p) p->Release();
+    }
+    if (ok) { D3D11_BUFFER_DESC bd = { 16, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0 }; ok = SUCCEEDED(s_dev->CreateBuffer(&bd, nullptr, &s_smCB)); }
+    for (int i = 0; i < 2 && ok; i++) {
+        D3D11_SAMPLER_DESC sd = {}; sd.Filter = i == 0 ? D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT : D3D11_FILTER_MIN_MAG_MIP_POINT;
+        sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sd.MaxLOD = D3D11_FLOAT32_MAX; ok = SUCCEEDED(s_dev->CreateSamplerState(&sd, &s_smSmp[i]));
+    }
+    struct { UINT w, h, pitch; DXGI_FORMAT f; const void* data; ID3D11ShaderResourceView** srv; } tex[2] = {
+        { AREATEX_WIDTH, AREATEX_HEIGHT, AREATEX_PITCH, DXGI_FORMAT_R8G8_UNORM, areaTexBytes, &s_smAreaSRV },
+        { SEARCHTEX_WIDTH, SEARCHTEX_HEIGHT, SEARCHTEX_PITCH, DXGI_FORMAT_R8_UNORM, searchTexBytes, &s_smSearchSRV } };
+    for (auto& t : tex) if (ok) {
+        D3D11_TEXTURE2D_DESC d = {}; d.Width = t.w; d.Height = t.h; d.MipLevels = 1; d.ArraySize = 1; d.Format = t.f; d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_IMMUTABLE; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA sd = { t.data, t.pitch, 0 }; ID3D11Texture2D* tx = nullptr;
+        ok = SUCCEEDED(s_dev->CreateTexture2D(&d, &sd, &tx)) && SUCCEEDED(s_dev->CreateShaderResourceView(tx, nullptr, t.srv)); if (tx) tx->Release();
+    }
+    InterlockedExchange(&s_smState, ok ? 2 : 3);
+    if (ok) Log("SMAA: the mod's own (Ultra) ready, %.1f s to compile; the game's SMAA is off", (GetTickCount() - t0) / 1000.0);
+    else Log("SMAA: the mod's own could not be set up; the game's SMAA stays");
+    extern void ApplyGameVideoOptions(); ApplyGameVideoOptions();
+    return 0;
+}
+void SmaaWanted() {
+    if (cfg.antiAliasing != 2 || !s_dev || InterlockedCompareExchange(&s_smState, 1, 0) != 0) return;
+    if (HANDLE h = CreateThread(nullptr, 0, SmaaCompile, nullptr, 0, nullptr)) CloseHandle(h); else InterlockedExchange(&s_smState, 3);
+}
+static bool SmaaTargets(const D3D11_TEXTURE2D_DESC& d, DXGI_FORMAT view) {
+    if (s_smCopy && s_smDesc.Width == d.Width && s_smDesc.Height == d.Height && s_smDesc.Format == d.Format && s_smView == view) return true;
+    ID3D11DeviceChild** all[8] = { (ID3D11DeviceChild**)&s_smCopySRV, (ID3D11DeviceChild**)&s_smCopy, (ID3D11DeviceChild**)&s_smEdgesSRV, (ID3D11DeviceChild**)&s_smEdgesRTV,
+                                   (ID3D11DeviceChild**)&s_smEdges, (ID3D11DeviceChild**)&s_smBlendSRV, (ID3D11DeviceChild**)&s_smBlendRTV, (ID3D11DeviceChild**)&s_smBlend };
+    for (auto* x : all) if (*x) { (*x)->Release(); *x = nullptr; }
+    D3D11_TEXTURE2D_DESC cd = d; cd.MipLevels = 1; cd.ArraySize = 1; cd.Usage = D3D11_USAGE_DEFAULT; cd.BindFlags = D3D11_BIND_SHADER_RESOURCE; cd.CPUAccessFlags = 0; cd.MiscFlags = 0; cd.Format = Typeless(d.Format);
+    D3D11_SHADER_RESOURCE_VIEW_DESC sv = {}; sv.Format = view; sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sv.Texture2D.MipLevels = 1;
+    bool ok = SUCCEEDED(s_dev->CreateTexture2D(&cd, nullptr, &s_smCopy)) && SUCCEEDED(s_dev->CreateShaderResourceView(s_smCopy, &sv, &s_smCopySRV));
+    D3D11_TEXTURE2D_DESC td = {}; td.Width = d.Width; td.Height = d.Height; td.MipLevels = 1; td.ArraySize = 1; td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    td.Format = DXGI_FORMAT_R8G8_UNORM;
+    if (ok) ok = SUCCEEDED(s_dev->CreateTexture2D(&td, nullptr, &s_smEdges)) && SUCCEEDED(s_dev->CreateShaderResourceView(s_smEdges, nullptr, &s_smEdgesSRV)) && SUCCEEDED(s_dev->CreateRenderTargetView(s_smEdges, nullptr, &s_smEdgesRTV));
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    if (ok) ok = SUCCEEDED(s_dev->CreateTexture2D(&td, nullptr, &s_smBlend)) && SUCCEEDED(s_dev->CreateShaderResourceView(s_smBlend, nullptr, &s_smBlendSRV)) && SUCCEEDED(s_dev->CreateRenderTargetView(s_smBlend, nullptr, &s_smBlendRTV));
+    if (ok) { s_smDesc = d; s_smView = view; Log("SMAA: on the tone-mapped picture, %ux%u format %d", d.Width, d.Height, (int)d.Format); }
+    else { static int n = 0; if (n++ < 3) Log("SMAA: no room for its textures (%ux%u format %d)", d.Width, d.Height, (int)d.Format);
+        for (auto* x : all) if (*x) { (*x)->Release(); *x = nullptr; } }
+    return ok;
+}
+static void Smaa(ID3D11DeviceContext* c) {
+    if (!s_dev || s_smState != 2) return;
+    ID3D11RenderTargetView* rt[8] = {}; ID3D11DepthStencilView* ds = nullptr; c->OMGetRenderTargets(8, rt, &ds);
+    ID3D11Texture2D* tex = nullptr; D3D11_RENDER_TARGET_VIEW_DESC rvd = {};
+    if (rt[0]) { ID3D11Resource* r = nullptr; rt[0]->GetResource(&r); rt[0]->GetDesc(&rvd); if (r) { r->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&tex); r->Release(); } }
+    D3D11_TEXTURE2D_DESC d = {}; if (tex) tex->GetDesc(&d);
+    bool ok = tex && d.SampleDesc.Count == 1 && rvd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D && d.Width >= 64;
+    AcquireSRWLockExclusive(&s_fxLock);
+    if (ok) ok = SmaaTargets(d, rvd.Format);
+    if (ok) {
+        if (d.MipLevels == 1 && d.ArraySize == 1) c->CopyResource(s_smCopy, tex); else c->CopySubresourceRegion(s_smCopy, 0, 0, 0, 0, tex, rvd.Texture2D.MipSlice, nullptr);
+        ID3D11BlendState* bs = nullptr; float bf[4]; UINT sm; c->OMGetBlendState(&bs, bf, &sm);
+        ID3D11DepthStencilState* dss = nullptr; UINT sref; c->OMGetDepthStencilState(&dss, &sref);
+        ID3D11RasterizerState* rs = nullptr; c->RSGetState(&rs); UINT nv = 16; D3D11_VIEWPORT vp[16]; c->RSGetViewports(&nv, vp);
+        ID3D11VertexShader* vs = nullptr; c->VSGetShader(&vs, nullptr, nullptr); ID3D11PixelShader* ps = nullptr; c->PSGetShader(&ps, nullptr, nullptr);
+        ID3D11GeometryShader* gs = nullptr; c->GSGetShader(&gs, nullptr, nullptr);
+        ID3D11ShaderResourceView* srv[5] = {}; c->PSGetShaderResources(0, 5, srv); ID3D11Buffer* pcb = nullptr; c->PSGetConstantBuffers(0, 1, &pcb);
+        ID3D11Buffer* vcb = nullptr; c->VSGetConstantBuffers(0, 1, &vcb); ID3D11SamplerState* smp[2] = {}; c->PSGetSamplers(0, 2, smp);
+        D3D11_PRIMITIVE_TOPOLOGY topo; c->IAGetPrimitiveTopology(&topo); ID3D11InputLayout* il = nullptr; c->IAGetInputLayout(&il);
+        D3D11_MAPPED_SUBRESOURCE m; if (SUCCEEDED(c->Map(s_smCB, 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { float k[4] = { 1.0f / d.Width, 1.0f / d.Height, (float)d.Width, (float)d.Height }; memcpy(m.pData, k, 16); c->Unmap(s_smCB, 0); }
+        D3D11_VIEWPORT v = { 0, 0, (float)d.Width, (float)d.Height, 0, 1 }; static const float zero[4] = {};
+        ID3D11ShaderResourceView* none[5] = {};
+        c->OMSetBlendState(nullptr, nullptr, 0xffffffff); c->OMSetDepthStencilState(nullptr, 0); c->RSSetState(nullptr); c->RSSetViewports(1, &v);
+        c->IASetInputLayout(nullptr); c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); c->GSSetShader(nullptr, nullptr, 0);
+        c->VSSetConstantBuffers(0, 1, &s_smCB); c->PSSetConstantBuffers(0, 1, &s_smCB); c->PSSetSamplers(0, 2, s_smSmp);
+        // 1: edges (from the copy of the picture)
+        c->PSSetShaderResources(0, 5, none); c->ClearRenderTargetView(s_smEdgesRTV, zero); c->OMSetRenderTargets(1, &s_smEdgesRTV, nullptr);
+        c->VSSetShader(s_smVS[0], nullptr, 0); o_PSSetShader(c, s_smPS[0], nullptr, 0); c->PSSetShaderResources(0, 1, &s_smCopySRV); o_Draw(c, 3, 0);
+        // 2: blend weights (from the edges, with the area and search textures)
+        c->ClearRenderTargetView(s_smBlendRTV, zero); c->OMSetRenderTargets(1, &s_smBlendRTV, nullptr);
+        ID3D11ShaderResourceView* b2[5] = { nullptr, s_smEdgesSRV, nullptr, s_smAreaSRV, s_smSearchSRV }; c->PSSetShaderResources(0, 5, b2);
+        c->VSSetShader(s_smVS[1], nullptr, 0); o_PSSetShader(c, s_smPS[1], nullptr, 0); o_Draw(c, 3, 0);
+        // 3: neighbourhood blending, into the picture itself
+        c->PSSetShaderResources(0, 5, none); c->OMSetRenderTargets(1, rt, nullptr);
+        ID3D11ShaderResourceView* b3[5] = { s_smCopySRV, nullptr, s_smBlendSRV, nullptr, nullptr }; c->PSSetShaderResources(0, 5, b3);
+        c->VSSetShader(s_smVS[2], nullptr, 0); o_PSSetShader(c, s_smPS[2], nullptr, 0); o_Draw(c, 3, 0);
+        c->PSSetShaderResources(0, 5, none);
+        c->OMSetRenderTargets(8, rt, ds); c->OMSetBlendState(bs, bf, sm); c->OMSetDepthStencilState(dss, sref); c->RSSetState(rs); c->RSSetViewports(nv, vp);
+        c->VSSetShader(vs, nullptr, 0); o_PSSetShader(c, ps, nullptr, 0); c->GSSetShader(gs, nullptr, 0); c->PSSetShaderResources(0, 5, srv);
+        c->PSSetConstantBuffers(0, 1, &pcb); c->VSSetConstantBuffers(0, 1, &vcb); c->PSSetSamplers(0, 2, smp);
+        c->IASetPrimitiveTopology(topo); c->IASetInputLayout(il);
+        if (bs) bs->Release(); if (dss) dss->Release(); if (rs) rs->Release(); if (vs) vs->Release(); if (ps) ps->Release(); if (gs) gs->Release();
+        for (auto* x : srv) if (x) x->Release(); if (pcb) pcb->Release(); if (vcb) vcb->Release(); for (auto* x : smp) if (x) x->Release(); if (il) il->Release();
     }
     ReleaseSRWLockExclusive(&s_fxLock);
     for (auto* r : rt) if (r) r->Release(); if (ds) ds->Release(); if (tex) tex->Release();

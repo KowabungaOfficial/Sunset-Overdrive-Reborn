@@ -293,6 +293,9 @@ static void Run(char* line) {
         if (a1 && IEquals(a1, "stop")) SplitStop();
         else { int n = a1 ? atoi(a1) : 2; bool ok = SplitStart(n < 2 ? 2 : n > 8 ? 8 : n, a2 ? atoi(a2) : 0, a3 && atoi(a3)); Log("dev: split screen start -> %s", ok ? "started" : "failed"); }
         Sleep(300); Log("dev: split screen copies running: %d", SplitRunning()); }
+    else if (IEquals(cmd, "gamesmaa") && a1) { extern volatile LONG g_devGameSmaa; extern void ApplyGameVideoOptions(); InterlockedExchange(&g_devGameSmaa, atoi(a1)); ApplyGameVideoOptions(); Log("dev: SMAA is the %s", atoi(a1) ? "game's own" : "mod's own"); }
+    else if (IEquals(cmd, "smaastats")) { extern volatile LONG g_devSmaaStats; InterlockedExchange(&g_devSmaaStats, 1); Log("dev: SMAA stats armed"); }
+    else if (IEquals(cmd, "smaatrace")) { extern volatile LONG g_devSmaaTrace; InterlockedExchange(&g_devSmaaTrace, 1); Log("dev: SMAA trace armed (Anti-aliasing must be SMAA)"); }
     else if (IEquals(cmd, "viewdump")) { extern void DevViewDump(const char*); DevViewDump(a1); }
     else if (IEquals(cmd, "taadef")) { extern void DevTaaDefs(const char*); DevTaaDefs(a1 ? a1 : ""); Sleep(200); }
     else if (IEquals(cmd, "stickhold") && a1 && a2 && a3) { DevPadConnect(); int x = (int)(atof(a2) * 32767), y = (int)(atof(a3) * 32767); bool L = toupper(*a1) == 'L';

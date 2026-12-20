@@ -458,6 +458,17 @@ class Patch:
             E = Asm(); E.op('getlex', s.harvest_any('getlex', 'ExternalInterface')); E.op('pushstring', s.string('localize'))
             E.op('pushstring', s.string('SOR_TITLE_CHOSE|' + what)); E.op('callpropvoid', s.harvest_any('callpropvoid', 'call'), 2)
             s.patch_body(mm, [(ps[0] + ps[3], E.build())], 3)
+        # Skip Intro Videos: the legal and auto-save notice after the logo video stays 5 seconds before the main menu
+        # (OnImageReady: delayFunc('OnLegalHide', Number(5))). The mod gives the number instead: 0 with Skip Intro Videos
+        # on, so start-up goes straight to the main menu, else 5.  ... pushbyte 5; pop; ExternalInterface.call('localize',
+        # 'SOR_LEGAL_DELAY') -> Number(...)
+        mm = s.method_of(ci, 'OnImageReady'); ii = instrs(a, s.code(mm))
+        k = [j for j in range(1, len(ii) - 1) if ii[j][1] == 0x24 and ii[j][2][0] == 5 and ii[j - 1][1] == 0x5d and a.mn(ii[j - 1][2][0]) == 'Number']
+        assert len(k) == 1, 'OnImageReady: Number(5) found %d times' % len(k)
+        at, c, ops, ln = ii[k[0]]
+        F = Asm(); F.op('pop'); F.op('getlex', s.harvest_any('getlex', 'ExternalInterface')); F.op('pushstring', s.string('localize'))
+        F.op('pushstring', s.string('SOR_LEGAL_DELAY')); F.op('callproperty', s.harvest_any('callpropvoid', 'call'), 2)
+        s.patch_body(mm, [(at + ln, F.build())], 3)
         # itemsToShow 5 -> 7 where the stage sets up playAsList (pushbyte 5; setproperty itemsToShow after getproperty playAsList)
         n = 0
         for mm, b in s.P.bodies.items():
