@@ -254,10 +254,11 @@ static bool MergeStory(const std::string& s, const std::string& p, std::string& 
     for (const SaveSec& x : order) {
         while (out.size() % 16) out.push_back(0);
         std::string data = x.id == kMissionSec ? p.substr(pm->off, pm->size) : s.substr(x.off, x.size);
-        if (x.id == kGameSec) {     // the mission shown as the one to do: a mission id after the same fields in both
-            const SaveSec* pg = FindSec(ps, kGameSec); static const char mid[8] = { 0, 0, 0, 0, 3, 0, 0, 0 };
-            if (pg && pg->size >= 0x7c && data.size() >= 0x7c && !memcmp(data.data(), p.data() + pg->off, 0x60) && !memcmp(data.data() + 0x70, mid, 8) && !memcmp(p.data() + pg->off + 0x70, mid, 8))
-                memcpy(&data[0x78], p.data() + pg->off + 0x78, 4);
+        if (x.id == kGameSec) {     // the mission shown as the one to do (+0x70: 0, its kind, the mission's id; +0x6c is
+            // the save's time): the player's own, when the fields before them are the same in both
+            const SaveSec* pg = FindSec(ps, kGameSec);
+            if (pg && pg->size >= 0x7c && data.size() >= 0x7c && !memcmp(data.data(), p.data() + pg->off, 0x60))
+                memcpy(&data[0x70], p.data() + pg->off + 0x70, 12);
             else Log("Saves: the save's GAME section is not laid out as expected: its mission to do is left as the session's");
         }
         for (SaveSec& y : placed) if (y.id == x.id) { y.off = (uint32_t)out.size(); y.size = (uint32_t)data.size(); }

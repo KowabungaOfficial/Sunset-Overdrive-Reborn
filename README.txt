@@ -92,15 +92,17 @@ Playing together (experimental)
   to the host ends, when the host sends you back to the title screen and when you leave with Back
   to Single Player.
   Mission Fast-Forward: a story mission or side quest finished in a friend's game is noted for your
-  character (SunsetOverdriveReborn\MissionRecords). When it starts in your own story, choose Skip It
-  (the game completes it: your story goes on, its unlocks and items are yours; its cash and
-  Overcharge are not paid again) or Play It (as usual; asked again next time). Not for Chaos Squad
-  missions, riots, collectables or repeatable missions.
+  character (SunsetOverdriveReborn\MissionRecords). When it starts in your own story (one you had
+  started already: soon after your world loads), choose Skip It (the game completes it: your story
+  goes on, its unlocks and items are yours; its cash and Overcharge are not paid again) or Play It
+  (as usual; asked again next time). Not for Chaos Squad missions, riots, collectables or
+  repeatable missions.
   Reconnecting: a lost connection to the host's game (not the host quitting, not you leaving) is
-  joined again from the title screen by itself, up to 4 tries.
+  joined again from the title screen by itself, up to 4 tries; if the host's game is gone, your own
+  game goes on.
   When the host leaves: the world is on the host's PC, so no one else can carry it on. In a
   matchmade Chaos Squad match the others find each other again: one hosts a new lobby and the rest
-  join it. In story co-op and free roam everyone's character is saved and goes back to their game.
+  join it. In story co-op and free roam everyone's character is saved and their own game goes on.
   Your name: asked the first time you choose MULTIPLAYER (type one or keep your Steam name; with a
   controller there is an on-screen keyboard: D-pad, A types, X deletes, Y done; with the keyboard and
   mouse you just type). Change it on the Multiplayer screen (Your Name), in Options > Gameplay >
@@ -200,6 +202,8 @@ New in 2.13
     countdown; then the host is taken to the first mission to start it (game in front or not).
   - The game's idle check is off: players waiting in a Chaos Squad lobby were warned "No player
     activity detected", and the warning stayed after leaving the match.
+  - Chaos Squad matches always start with a mission up (missions left started in a save from an
+    earlier version or match are set back first).
   - Mission Fast-Forward: skip a mission you already finished in a friend's game (no second payment of
     its cash and Overcharge), or play it again.
   - Reconnecting: a lost connection to the host is joined again by itself.

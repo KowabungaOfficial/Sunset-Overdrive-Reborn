@@ -73,10 +73,19 @@ int FastForwardCount(bool mp) { static char v[256][64]; AcquireSRWLockShared(&s_
 
 // The mission being offered (the game's mission system and the mission's name, as StartMission had them).
 static void* s_sys = nullptr; static char s_offer[64]; static volatile LONG s_offering = 0;
+// A mission's state in the game's table of mission states (0x39e5bd0, read with 0x2c55d0: what a save keeps; -1: no such
+// mission). In a friend's game it keeps the guest's own story's states (the mission system's live states follow the
+// host's game).
+static int SavedStateOf(const char* name) {
+    uint8_t* B = (uint8_t*)g_exe; uint32_t crc = ((uint32_t (*)(const char*, uint32_t))(B + 0x1e422f0))(name, 0xedb88320);
+    int idx = -1; ((void* (*)(void*, int*, uint32_t))(B + 0x1240f90))(B + 0x39e5bd0, &idx, crc);
+    return idx < 0 ? -1 : ((int (*)(void*, int))(B + 0x2c55d0))(B + 0x39e5bd0, idx);
+}
 static void Hook_Complete(void* sys, const char* name, bool flag) {
     bool net = sys && ((uint8_t*)sys)[kFromNetwork];
     if (Eligible(name)) {
-        if (net && SavesGuest() && !ChaosMatch()) Note(SavesProfileOn(), name);
+        // one the guest's own story has done already has nothing to skip later
+        if (net && SavesGuest() && !ChaosMatch()) { if (SavedStateOf(name) == 2) Log("Mission Fast-Forward: %s done in a friend's game, and in your own story already: not noted", name); else Note(SavesProfileOn(), name); }
         else if (!net && !SavesGuest()) { Forget(SavesProfileOn(), name); if (s_offering && !strcmp(s_offer, name)) InterlockedExchange(&s_offering, 0); }
     }
     o_Complete(sys, name, flag);
@@ -89,7 +98,12 @@ static int MissionStateOf(void* sys, const char* name) {
     return idx < 0 ? -1 : ((int (*)(void*, int))(B + 0x1241140))(sys, idx);
 }
 // Noted missions that the player's own story has since finished (played the normal way, or skipped in another copy of the
-// story) are crossed off, once the player has been in their own world for 10 s, then every minute.
+// story) are crossed off, once the player has been in their own world for 10 s, then every minute. A noted mission that
+// is already under way in the player's story (it was started before it was finished in the friend's game, as a side
+// quest picked up earlier; the game does not start it again when the world loads) is offered then, once a run.
+static char s_played[32][64]; static int s_playedN = 0;        // PLAY IT was chosen for these in this run
+static bool Played(const char* name) { for (int i = 0; i < s_playedN; i++) if (!strcmp(s_played[i], name)) return true; return false; }
+static bool Offer(void* sys, const char* name);
 static void PruneJob(void*) {
     void* sys = *(void**)((uint8_t*)g_exe + 0x41fb948); if (!sys || SavesGuest() || ChaosMatch()) return;
     bool mp = SavesProfileOn(); static char v[256][64]; AcquireSRWLockExclusive(&s_lock); int n = ReadRecords(mp, v, 256), k = 0;
@@ -97,6 +111,10 @@ static void PruneJob(void*) {
     if (k != n) WriteRecords(mp, v, k);
     ReleaseSRWLockExclusive(&s_lock);
     if (k != n) Log("Mission Fast-Forward: %d noted mission(s) are done in your own story now: crossed off", n - k);
+    extern bool InCutscene(); extern bool MpOpen();
+    if (s_offering && !MpOpen()) InterlockedExchange(&s_offering, 0);       // the screen went away unanswered (another screen took its place)
+    if (s_offering || InCutscene() || MpOpen() || LinkRole() >= 2 || (LinkRole() == 1 && LinkPlayers() > 1)) return;
+    for (int i = 0; i < k; i++) if (MissionStateOf(sys, v[i]) == 1 && !Played(v[i]) && Offer(sys, v[i])) { Log("Mission Fast-Forward: %s is under way in your story, and you finished it in a friend's game: skip or play", v[i]); break; }
 }
 // players.cpp, on the game thread, after the player's own game started a mission (not one sent by a host).
 void FastForwardStarted(void* sys, const char* name) {
@@ -104,10 +122,15 @@ void FastForwardStarted(void* sys, const char* name) {
     if (!Noted(SavesProfileOn(), name)) return;
     int st = MissionStateOf(sys, name);
     if (st != 1) { if (st == 2) Forget(SavesProfileOn(), name); return; }      // not running (already done: crossed off)
-    { extern bool MissionTitle(const char*, char*, size_t); char t[96]; if (!MissionTitle(name, t, sizeof t)) return; }   // no name in the game's text: not a mission the player sees
+    if (s_offering) { Log("Mission Fast-Forward: %s starts too: asked once this one is answered", name); return; }   // (PruneJob asks for it)
+    if (Offer(sys, name)) Log("Mission Fast-Forward: %s starts, and you finished it in a friend's game: skip or play", name);
+}
+// The SKIP IT / PLAY IT screen for a running noted mission (false: a mission the player does not see: no name in the game's text).
+static bool Offer(void* sys, const char* name) {
+    { extern bool MissionTitle(const char*, char*, size_t); char t[96]; if (!MissionTitle(name, t, sizeof t)) return false; }
     s_sys = sys; snprintf(s_offer, sizeof s_offer, "%s", name); InterlockedExchange(&s_offering, 1);
-    Log("Mission Fast-Forward: %s starts, and you finished it in a friend's game: skip or play", name);
     extern void MpFastForward(const char*); MpFastForward(name);
+    return true;
 }
 // A mission's definition: the mission list at +0x20 has 0x30 bytes a mission, the definition first (its name at +0x18).
 // A definition's cash reward is at +0xc0 and its Overcharge reward at +0xc4 (the amounts the success screen shows, and
@@ -151,7 +174,9 @@ void FastForwardTick() {
 void FastForwardChoose(bool skip) {
     if (!s_offering) return;
     if (skip) { if (!RunOnGameThread(SkipJob, nullptr)) Log("Mission Fast-Forward: not in the world: nothing skipped"); else OverlayNotify("Mission skipped: you did it with a friend"); }
-    else { Log("Mission Fast-Forward: playing %s (it stays noted until you finish it)", s_offer); InterlockedExchange(&s_offering, 0); }
+    else { Log("Mission Fast-Forward: playing %s (it stays noted until you finish it)", s_offer);
+        if (!Played(s_offer) && s_playedN < 32) snprintf(s_played[s_playedN++], 64, "%s", s_offer);
+        InterlockedExchange(&s_offering, 0); }
 }
 void InstallFastForward() {
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
@@ -174,7 +199,8 @@ static char s_devName[64];
 static void DevCompleteJob(void*) {
     void* sys = *(void**)((uint8_t*)g_exe + 0x41fb948); if (!sys || !o_Complete) return;
     Log("dev: completing %s (state %d)", s_devName, MissionStateOf(sys, s_devName));
-    o_Complete(sys, s_devName, false); ((void (*)(void*, const char*))((uint8_t*)g_exe + kSaveMissionState))(sys, s_devName);
+    // the game's own entry (hooked), as when the mission is played to its end
+    ((Complete_t)((uint8_t*)g_exe + kCompleteMission))(sys, s_devName, false); ((void (*)(void*, const char*))((uint8_t*)g_exe + kSaveMissionState))(sys, s_devName);
     Log("dev: %s state now %d", s_devName, MissionStateOf(sys, s_devName));
 }
 static void DevDumpJob(void*) {      // the mission's definition: 0x400 bytes as dwords, to find its reward fields

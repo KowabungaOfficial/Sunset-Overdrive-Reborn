@@ -40,7 +40,7 @@ static volatile LONG s_st = kOff;
 static ULONGLONG s_at = 0, s_lastLook = 0, s_alone = 0, s_count = 0, s_startAt = 0, s_stepAt = 0;
 static int s_started = 0, s_step = 0, s_joins = 0, s_presses = 0; static float s_markAt[3];
 static ULONGLONG s_worldAt = 0, s_pressAt = 0, s_hostAt = 0;      // when the match's world was there (hosting); the last Y press
-ULONGLONG ChaosMissionStartedAt(), CutsceneStartedAt(), MissionMarkerPutUpElsewhere(const float*); bool MissionMarkerPutUp(float*, ULONGLONG);
+ULONGLONG ChaosMissionStartedAt(), CutsceneStartedAt(), MissionMarkerPutUpElsewhere(const float*); bool MissionMarkerPutUp(float*, ULONGLONG, int);
 static char s_tried[16][20]; static int s_triedN = 0;
 static char s_group[20]; static bool s_regroup = false; static ULONGLONG s_groupUntil = 0;
 static char s_hostNow[20], s_leftHost[20]; static ULONGLONG s_leftAt = 0, s_lookDue = 0;     // the host joined; the host who left (its old entry stays on the lists a while)
@@ -176,10 +176,11 @@ void MmTick() {
     }
     LinkSetLobby(3, 0, n);
     // the first mission: the host onto its marker, then Y
-    // The mission's marker: the one the game put up in this world, else the last one the HUD was told of.
+    // The mission's marker: the Chaos Squad mission marker the game put up in this world (a story mission's can be up
+    // too); after 15 seconds without one, any mission marker put up, or the last one the HUD was told of.
     if (s_step == 1 && now - s_startAt > 1500) {
         float at[3];
-        if (MissionMarkerPutUp(at, s_hostAt) || ObjectiveMarker(at, now - s_worldAt + 1000)) { if (CoopWarpMe(at)) { s_step = 2; s_stepAt = now; s_presses = 0; memcpy(s_markAt, at, sizeof at); Log("Chaos Squad matchmaking: the host is at the first mission (%.0f %.0f %.0f)", at[0], at[1], at[2]); } }
+        if (MissionMarkerPutUp(at, s_hostAt, 4) || (now - s_startAt > 15000 && (MissionMarkerPutUp(at, s_hostAt, -1) || ObjectiveMarker(at, now - s_worldAt + 1000)))) { if (CoopWarpMe(at)) { s_step = 2; s_stepAt = now; s_presses = 0; memcpy(s_markAt, at, sizeof at); Log("Chaos Squad matchmaking: the host is at the first mission (%.0f %.0f %.0f)", at[0], at[1], at[2]); } }
         else if (now - s_startAt > 40000) { s_step = 0; Log("Chaos Squad matchmaking: no mission marker came: the host starts a mission themselves");
             OverlayNotify("Go to a Chaos Squad mission's marker and press Y to start the match"); }
     } else if (s_step == 2 && now - s_stepAt > 3000) {      // after the warp's fade
@@ -192,7 +193,7 @@ void MmTick() {
         bool started = CutsceneStartedAt() > s_pressAt || ChaosMissionStartedAt() > s_pressAt || MissionMarkerPutUpElsewhere(s_markAt) > s_pressAt;
         if (started) { s_step = 0; Log("Chaos Squad matchmaking: the first mission has started"); return; }
         if (now - s_pressAt < 40000) return;
-        float at[3]; bool up = MissionMarkerPutUp(at, s_hostAt) || ObjectiveMarker(at, 2000);
+        float at[3]; bool up = MissionMarkerPutUp(at, s_hostAt, 4) || ObjectiveMarker(at, 2000);
         if (up && s_presses < 3) {         // still up (the hero landed beside it, or was knocked down): onto it again
             s_presses++; memcpy(s_markAt, at, sizeof at); CoopWarpMe(at); s_step = 2; s_stepAt = now;
             Log("Chaos Squad matchmaking: the first mission's marker is still up (%.0f %.0f %.0f): the host goes onto it again (%d)", at[0], at[1], at[2], s_presses); }

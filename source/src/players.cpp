@@ -97,7 +97,7 @@ bool ObjectiveMarker(float* at, ULONGLONG fresh) {
 // (still 3: still up); the game frees the marker when its mission starts, so nothing of it is called after that.
 static const uint32_t kSetMissionMark = 0x523270, kPoiPlace = 0x17ecf30;
 typedef void (*SetMark_t)(void* poi, int slot, const char* text, int a4, uint8_t a5, int a6, int a7); static SetMark_t o_SetMark;
-struct PutUp { uint8_t* poi; int slot; ULONGLONG when; float at[3]; bool hasAt; }; static PutUp s_putUp[8]; static int s_putNext = 0;
+struct PutUp { uint8_t* poi; int slot; ULONGLONG when; float at[3]; bool hasAt; int style; }; static PutUp s_putUp[8]; static int s_putNext = 0;
 static void Hook_SetMark(void* poi, int slot, const char* text, int a4, uint8_t a5, int a6, int a7) {
     o_SetMark(poi, slot, text, a4, a5, a6, a7);
     if (!poi || slot < 0 || slot > 1) return;
@@ -108,17 +108,18 @@ static void Hook_SetMark(void* poi, int slot, const char* text, int a4, uint8_t 
     AcquireSRWLockExclusive(&s_objLock);
     int k = -1; for (int i = 0; i < 8; i++) if (s_putUp[i].poi == poi && s_putUp[i].slot == slot) k = i;
     if (k < 0) k = s_putNext++ & 7;
-    s_putUp[k].poi = (uint8_t*)poi; s_putUp[k].slot = slot; s_putUp[k].when = GetTickCount64(); memcpy(s_putUp[k].at, at, sizeof at); s_putUp[k].hasAt = hasAt;
+    s_putUp[k].poi = (uint8_t*)poi; s_putUp[k].slot = slot; s_putUp[k].when = GetTickCount64(); memcpy(s_putUp[k].at, at, sizeof at); s_putUp[k].hasAt = hasAt; s_putUp[k].style = a6;
     ReleaseSRWLockExclusive(&s_objLock);
 #ifdef SOR_DEV
     Log("dev: a mission marker put up: poi %p slot %d at %.1f %.1f %.1f%s text \"%.40s\" (%d %u %d %d)", poi, slot, at[0], at[1], at[2], hasAt ? "" : " (not known)", text ? text : "", a4, a5, a6, a7);
 #endif
 }
-// The newest mission marker put up since `since` that is still up, and where it is.
-bool MissionMarkerPutUp(float* at, ULONGLONG since) {
+// The newest mission marker put up since `since` that is still up, and where it is. style >= 0: only markers of that
+// style (the setter's 6th value: 4 for a Chaos Squad mission's start, 0 for a story mission's).
+bool MissionMarkerPutUp(float* at, ULONGLONG since, int style) {
     if (!o_SetMark) return false;
     PutUp best = {}; AcquireSRWLockShared(&s_objLock);
-    for (const PutUp& u : s_putUp) if (u.poi && u.hasAt && u.when >= since && u.when > best.when) best = u;
+    for (const PutUp& u : s_putUp) if (u.poi && u.hasAt && u.when >= since && u.when > best.when && (style < 0 || u.style == style)) best = u;
     ReleaseSRWLockShared(&s_objLock);
     if (!best.poi || !Readable(best.poi, 0x3a0)) return false;
     uintptr_t vt = *(uintptr_t*)best.poi; uint32_t kind = *(uint32_t*)(best.poi + 0x50 + best.slot * 0x190);

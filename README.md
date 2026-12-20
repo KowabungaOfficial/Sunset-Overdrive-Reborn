@@ -414,15 +414,17 @@ MULTIPLAYER tab) chooses which one:
   of your friend's that was done with you does not change your story (see Mission Fast-Forward). If the game closes
   during a session, the save is written the next time it starts.
 - **Mission Fast-Forward** (like Borderlands): a story mission or side quest finished in a friend's game is noted for
-  the character that was there (in `SunsetOverdriveReborn\MissionRecords`). When that mission starts in your own story
-  later, a screen asks: **Skip It** (the game completes it for you the way it completes any mission: your story goes
-  on, its unlocks and items are yours; its cash and Overcharge are not paid again, you got them in your friend's game)
-  or **Play It** (you play it as usual, rewards and all, and you are asked again next time it starts). Missions you
-  finish in your own story are crossed off. Your friend's story is never changed, and neither is yours until you
-  choose. Not for Chaos Squad missions, riots, collectables or repeatable missions.
+  the character that was there (in `SunsetOverdriveReborn\MissionRecords`), unless your own story has done it already.
+  When that mission starts in your own story later (or, for one you had already started, such as a side quest you had
+  picked up, a few seconds after your world loads), a screen asks: **Skip It** (the game completes it for you the way
+  it completes any mission: your story goes on, its unlocks and items are yours; its cash and Overcharge are not paid
+  again, you got them in your friend's game) or **Play It** (you play it as usual, rewards and all, and you are asked
+  again next time). Missions you finish in your own story are crossed off. Your friend's story is never changed, and
+  neither is yours until you choose. Not for Chaos Squad missions, riots, collectables or repeatable missions.
 - **Reconnecting:** if the connection to the host is lost while you play in their game (not when the host quits or
   sends you back, not when you leave), your character is saved and the game joins the same game again from the title
-  screen by itself: up to 4 tries, 15 seconds apart.
+  screen by itself: up to 4 tries, 10 seconds apart. If the host's game is gone for good, your own game goes on
+  (CONTINUE), with everything your character earned.
 - **When the host leaves:** the host's world is on the host's PC, so no one else can carry it on (there is no host
   migration in this game). In a matchmade Chaos Squad match the others find each other again: back on the title
   screen, one of them hosts a new lobby and the rest join it (15 second countdown), with everything their characters
@@ -644,7 +646,8 @@ Changelog
 - New: **Mission Fast-Forward.** A story mission or side quest finished in a friend's game can be skipped when it
   starts in your own story (the game completes it: unlocks and items, no second payment of its cash and Overcharge),
   or played again. See Your character online.
-- New: **reconnecting.** A lost connection to the host's game is joined again by itself (up to 4 tries).
+- New: **reconnecting.** A lost connection to the host's game is joined again by itself (up to 4 tries); if the host's
+  game is gone, your own game goes on.
 - New: **the group stays together** in a matchmade Chaos Squad match when the host leaves: one of them hosts a new
   lobby and the others join it.
 - New: **Find a Chaos Squad Match** (Multiplayer screen, pause menu): joins whoever else is playing one, or hosts a
@@ -674,6 +677,14 @@ Changelog
   directly (the game's saves did not go to a session).
 - Fixed: a request for the title screen (Back to Single Player, hosting from the title screen) could be dropped, or
   carried out while the world was still being left.
+- Fixed: a Chaos Squad match could start with no mission up (now and then: the riot picks its missions at random, and
+  it starts one only if the world has it not started; Chaos Squad missions left started or done in a save, from an
+  earlier version or an earlier match, never came up). They are set back to not started when a match begins (the
+  match's mission states stay out of your saves).
+- Fixed (during 2.13 testing): back from a friend's game, a character early in the story kept the host's mission as
+  the one to do in its save (the game put the right one back once your world loaded).
+- Fixed (during 2.13 testing): a guest who joined from their own world (the pause menu) was not saved every 5 minutes
+  or when the connection ended (only the game's own saves counted then).
 - Fixed (during 2.13 testing): matchmaking could try to join a Chaos Squad game that had already ended (the online
   list keeps a game for a few minutes after its host is gone); it now only joins games heard of in the last search.
 - Changed: split screen players keep what they earn in a Chaos Squad match (in their own saves, as in story co-op).

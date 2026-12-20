@@ -478,7 +478,7 @@ void MpView(MpViewData* v) {
                                               : o.phase >= 3 ? (gt == 2 ? "You are in a friend's Chaos Squad match." : "You are in a friend's game.") : "You are playing single player."); }
         if (o.phase == 1 || o.phase >= 3) { int p = LinkPlayers(); snprintf(v->status, sizeof v->status, "%d player%s in the game", p, p == 1 ? "" : "s"); }
         break;
-    case kFF: v->title = "MISSION FAST-FORWARD"; snprintf(v->sub, sizeof v->sub, "You finished \"%s\" in a friend's game. Skip it (the game completes it, rewards and all, and your story goes on), or play it yourself?", s_ffTitle); break;
+    case kFF: v->title = "MISSION FAST-FORWARD"; snprintf(v->sub, sizeof v->sub, "You finished \"%s\" in a friend's game. Skip it (the game completes it; its money and Overcharge came in that game), or play it yourself?", s_ffTitle); break;
     case kFind: v->title = "FIND A CHAOS SQUAD MATCH"; snprintf(v->sub, sizeof v->sub, "%s", cfg.mpCharacter ? "Your multiplayer character comes along and keeps all it earns. You join whoever is playing, or start a lobby others join."
                                                                                                            : "Your story character comes along and keeps all it earns (your story stays your own). You join whoever is playing, or start a lobby others join."); break;
     case kTeleport: v->title = "TELEPORT TO A FRIEND"; snprintf(v->sub, sizeof v->sub, "You appear next to them."); break;

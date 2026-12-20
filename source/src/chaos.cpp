@@ -180,6 +180,25 @@ static bool AreaStart(uint8_t* gm, float* at) {
     if (!isfinite(m[12]) || !isfinite(m[13]) || !isfinite(m[14]) || (m[12] == 0 && m[13] == 0 && m[14] == 0)) return false;
     at[0] = m[12]; at[1] = m[13]; at[2] = m[14]; return true;
 }
+// The riot starts a mission only if the mission system has it not started (0x55fd2b: state 0, else nothing happens, and
+// the match waits with no mission up). Chaos Squad missions left started or done in the world's mission states (a save
+// from an earlier version, or from a match before 2.13 that went into the story) were picked at random and never came
+// up. The match's mission states stay out of every save (saves.cpp), so before the riot starts, its missions are set
+// back to not started (the mission system at 0x39e5bd0: its list at +0x20, 0x30 bytes a mission, the name at
+// [entry]+0x18; the states the game reads, 0x1241140: the array behind the pointer at +0x4d698, one int a mission).
+static void ResetRiotMissions() {
+    uint8_t* sys = *(uint8_t**)(B() + 0x41fb948); if (!sys) return;
+    uint8_t* list = *(uint8_t**)(sys + 0x20); int cnt = *(int*)(sys + 0x28);
+    int** live = *(int***)(sys + 0x4d698); int* st = live ? *live : nullptr;
+    if (!list || !st || cnt <= 0 || cnt > 1024) return;
+    int n = 0;
+    for (int i = 0; i < cnt; i++) {
+        uint8_t* def = *(uint8_t**)(list + i * 0x30); const char* nm = def ? *(const char**)(def + 0x18) : nullptr;
+        if (!nm || (strncmp(nm, "RS_", 3) && strncmp(nm, "CS_", 3)) || !st[i]) continue;
+        st[i] = 0; n++;
+    }
+    if (n) Log("Chaos Squad: %d Chaos Squad mission(s) were left started or done in this world: set back to not started, so the riot can start them", n);
+}
 static int s_sendSquad = 0;        // ticks left before the host's hero is sent to the match's area
 // Game thread, every tick: once the host's world is in, give the riot manager its areas and start it.
 void ChaosTick() {
@@ -199,6 +218,7 @@ void ChaosTick() {
     if (!Areas(&first) && s_loadSys) o_Pick(s_loadSys);
     if (!Areas(&first)) SetAreasOfPhase();
     int n = Areas(&first);
+    ResetRiotMissions();
     ((void (*)(void*))(B() + kRiotStart))(gm);
     Log("Chaos Squad: match started (%d area(s), first %08x, area mission %08x)", n, first, *(uint32_t*)(gm + 0xa8));
     if (*(uint32_t*)(gm + 0xa8)) { s_tries = 5; s_sendSquad = 60; }
