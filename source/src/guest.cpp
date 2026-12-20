@@ -145,6 +145,49 @@ static void Start(const char* hostId, const char* hostName) {
 }
 // The link to the host is up and the game is at the title screen: load this player's character for that host first.
 // False: not for this copy (a split screen player's copy keeps its own saves; a game already in a world joins from it).
+// CONTINUE on the title screen (0x2ba370) loads the save the game remembers playing last: its id (0x42acb9c), from
+// the title's list (0x2ba6f0: the newest save in the game's list of saves, a map at 0x42acba8 keyed by id) or from the
+// last save written. After a guest character is put away, that id is the character's last save, and once the game has
+// listed the player's own folder again the id is in no list: the save code (0x1881ce0) found nothing to read, and
+// CONTINUE started a new story from Horror Night in the player's own folder. So when the remembered id is not in the
+// list, CONTINUE goes on from the newest save in it, as the title screen would have picked after the listing.
+static const uint32_t kContinue = 0x2ba370, kLastPlayed = 0x42acb9c, kSaveMap = 0x42acba8;
+typedef void (*Continue_t)(void*); static Continue_t o_Continue;
+static bool Mapped(const void* p, size_t n) {
+    MEMORY_BASIC_INFORMATION mi; if (!p || !VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) return false;
+    return (const uint8_t*)p + n <= (const uint8_t*)mi.BaseAddress + mi.RegionSize;
+}
+static void Hook_Continue(void* title) {
+    uint8_t* B = (uint8_t*)g_exe; uint8_t* head = *(uint8_t**)(B + kSaveMap);
+    uint32_t want = *(uint32_t*)(B + kLastPlayed);
+    // the map (MSVC std::map): a node is left +0, parent +8, right +0x10, "nil" +0x19, the id +0x20, its time +0x28,
+    // its file name (std::wstring) +0x58; the head's parent is the root
+    uint8_t* stack[64]; int sp = 0, n = 0; bool found = false; uint8_t* best = nullptr; int64_t bestT = 0;
+    uint8_t* root = head && Mapped(head, 0x20) ? *(uint8_t**)(head + 8) : nullptr;
+    if (root && Mapped(root, 0x78) && !root[0x19]) stack[sp++] = root;
+    while (sp && n < 2000) {
+        uint8_t* x = stack[--sp]; n++;
+        uint32_t id = *(uint32_t*)(x + 0x20); int64_t t = *(int64_t*)(x + 0x28);
+        if (id == want) found = true;
+        if (!best || t > bestT) { best = x; bestT = t; }
+        for (int k = 0; k < 2; k++) { uint8_t* c = *(uint8_t**)(x + (k ? 0x10 : 0)); if (c && sp < 64 && Mapped(c, 0x78) && !c[0x19]) stack[sp++] = c; }
+    }
+    if (!found && best) {
+        uint32_t id = *(uint32_t*)(best + 0x20);
+        const uint8_t* s = best + 0x58; const wchar_t* name = *(uint64_t*)(s + 0x18) >= 8 ? *(const wchar_t* const*)s : (const wchar_t*)s;
+        wchar_t nm[64] = L"?"; if (Mapped(name, 2)) { wcsncpy(nm, name, 63); nm[63] = 0; }
+        Log("Saves: CONTINUE: the save the game remembered (%u) is not in its list of saves: it continues the newest one there (%ls)", want, nm);
+        *(uint32_t*)(B + kLastPlayed) = id;
+    }
+    o_Continue(title);
+}
+void InstallContinueFix() {
+    static bool done = false; if (done || !GameBuildKnown()) return; done = true;
+    uint8_t* p = (uint8_t*)g_exe + kContinue;
+    static const uint8_t want[] = { 0x40, 0x53, 0x48, 0x83, 0xec, 0x50, 0x48, 0xc7, 0x44, 0x24, 0x20, 0xfe, 0xff, 0xff, 0xff };
+    if (memcmp(p, want, sizeof want) || MH_CreateHook(p, (void*)Hook_Continue, (void**)&o_Continue) != MH_OK || MH_EnableHook(p) != MH_OK)
+        Log("Saves: the game's CONTINUE code is not as expected: left alone");
+}
 #ifdef SOR_DEV
 static bool s_devPlain = false;              // developer: join the way 2.12 did (from the title screen, no guest character)
 #endif
@@ -210,6 +253,7 @@ void GuestDev(const char* a, const char* b, const char* c) {
     else if (a && !strcmp(a, "restartnew") && b) { wchar_t dir[MAX_PATH]; if (CharacterDir(b, c ? c : "Dev host", dir)) RestartForNewCharacter(dir, b, c ? c : "Dev host", true); }
     else if (a && !strcmp(a, "save")) { if (!SavesProfileOn()) Log("dev: no guest character in use"); GuestSaveNow("asked by dev"); }
 #ifdef SOR_DEV
+    else if (a && !strcmp(a, "lastsave") && b) { *(uint32_t*)((uint8_t*)g_exe + kLastPlayed) = (uint32_t)strtoul(b, nullptr, 10); Log("dev: the save the game remembers is now %s", b); }
     else if (a && !strcmp(a, "plain")) { s_devPlain = !(b && !strcmp(b, "off")); Log("dev: plain joins %s", s_devPlain ? "on" : "off"); }
 #endif
     else if (a && !strcmp(a, "off")) { InterlockedExchange(&s_phase, 0); s_devSticky = false; SavesSetProfile(nullptr); }

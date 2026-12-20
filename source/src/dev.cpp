@@ -240,6 +240,7 @@ static void Run(char* line) {
     else if (IEquals(cmd, "vgyro") && a1 && a2) { extern void DevVirtualGyro(float, float, int); DevVirtualGyro((float)atof(a1), (float)atof(a2), a3 ? atoi(a3) : 1000); }
     else if (IEquals(cmd, "gyrocal")) { extern void GyroCalibrate(); GyroCalibrate(); }
     else if (IEquals(cmd, "keepold") && a1) { extern void DevKeepOld(const char*); DevKeepOld(a1); }
+    else if (IEquals(cmd, "oldback") && a1) { extern void DevOldBack(const char*); DevOldBack(a1); }
     else if (IEquals(cmd, "savetwice")) { extern void DevSaveTwiceTest(); DevSaveTwiceTest(); }
     else if (IEquals(cmd, "oldsavesback") && a1) { extern void DevOldSavesBack(const char*, const char*); DevOldSavesBack(a1, a2); }
     else if (IEquals(cmd, "oldsaves")) { extern void DevOldSaves(const char*); DevOldSaves(a1); }

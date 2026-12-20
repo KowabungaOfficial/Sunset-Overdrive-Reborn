@@ -375,6 +375,15 @@ void DevKeepOld(const char* rel) {
     wchar_t r[MAX_PATH], p[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, rel, -1, r, MAX_PATH); _snwprintf(p, MAX_PATH, L"%ls%ls", s_root, r);
     Log("dev: %ls %s", r, SaveRel(p) && KeepOld(p, SaveRel(p), true) ? "moved to OldSaves" : "not moved");
 }
+// Developer: a save kept in OldSaves (its path below OldSaves\, e.g. 1638\Sunset_....save) moved back into the save
+// folder, as it was (only if no file of that name is there).
+void DevOldBack(const char* rel) {
+    wchar_t r[MAX_PATH], from[MAX_PATH], to[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, rel, -1, r, MAX_PATH);
+    _snwprintf(from, MAX_PATH, L"%ls%ls", s_old, r); _snwprintf(to, MAX_PATH, L"%ls%ls", s_root, r);
+    t_keeping++; BOOL ok = GetFileAttributesW(to) == INVALID_FILE_ATTRIBUTES && MoveFileExW(from, to, 0); DWORD e = GetLastError(); t_keeping--;
+    Log("dev: %ls %s", r, ok ? "moved back from OldSaves into the save folder" : "not moved back");
+    if (!ok) Log("dev: (error %lu)", e);
+}
 void DevCloudFile(bool make) {
     wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", s_root); WIN32_FIND_DATAW fd; HANDLE h = o_FindFirstFileW ? o_FindFirstFileW(pat, &fd) : FindFirstFileW(pat, &fd);
     if (h == INVALID_HANDLE_VALUE) { Log("dev: no save folder"); return; }

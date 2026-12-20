@@ -354,6 +354,7 @@ void InstallFixes() {
     else o_NetUpdate = nullptr;
     InstallAnimSetFix();
     extern void InstallOnline(); InstallOnline();
+    extern void InstallContinueFix(); InstallContinueFix();
 #ifdef SOR_DEV
     extern void InstallGuestDev(); InstallGuestDev();
 #endif

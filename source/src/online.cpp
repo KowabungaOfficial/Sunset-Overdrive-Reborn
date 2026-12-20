@@ -331,6 +331,9 @@ static void LeaveWatch() {
     ULONGLONG now = GetTickCount64();
     if (LoadStep() == 0 && !InWorld()) { if (!s_noWorldAt) s_noWorldAt = now; } else s_noWorldAt = 0;
     bool gone = s_noWorldAt && now - s_noWorldAt >= 1500;
+    // (a guest character is put away first, so the title screen lists the player's own saves)
+    extern bool SavesProfileOn(); extern bool GuestKeepsCharacter();
+    if (gone && SavesProfileOn() && !GuestKeepsCharacter()) gone = false;
     if (!gone && now - at < 10000) return;
     if (InterlockedIncrement(&s_leaveTries) > 2) { s_leftAt = 0; s_noWorldAt = 0; return; }
     Log("Multiplayer: the game did not get back to the title screen after leaving: leaving again");

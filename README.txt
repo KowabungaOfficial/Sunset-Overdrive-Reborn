@@ -170,6 +170,8 @@ New in 2.13
     died and came back. It now loads around the host's hero.
   - Fixed: leaving a friend's game (sent back by the host, or Back to Single Player) could stay on the
     loading screen for good.
+  - CONTINUE goes on from your newest save when the save the game remembers is not in your save
+    folder, instead of starting a new story.
   - Split screen players keep what they earn in Chaos Squad matches.
   - Everyone needs 2.13 to play together.
 

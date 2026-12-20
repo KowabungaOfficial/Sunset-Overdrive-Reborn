@@ -603,6 +603,8 @@ Changelog
   by being knocked about while waiting, was never reached). It now loads around the host's hero, where the host is.
 - Fixed: leaving a friend's game (sent back by the host, or Back to Single Player) could stay on the loading screen
   for good; it now reaches the title screen in a few seconds.
+- Changed: when the save the game remembers playing last is not in your save folder (it was your guest character's,
+  or it was removed), CONTINUE goes on from your newest save instead of starting a new story from Horror Night.
 - Changed: split screen players keep what they earn in a Chaos Squad match (in their own saves, as in story co-op).
 - Changed: everyone needs 2.13 to play together (the host now tells guests who they are, for their characters).
 
