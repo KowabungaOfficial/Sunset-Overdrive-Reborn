@@ -152,8 +152,39 @@ bool RunOnGameThread(void (*fn)(void*), void* arg) {
 }
 long GameTicks() { return s_ticks; }
 void OnlineTick();
+static volatile int* s_loadStep = nullptr;   // the world load step (found by StuckWatch)
+#ifdef SOR_DEV
+// Developer: a world load waiting at step 12 (every zone the game state wants) in a friend's game: what it waits for.
+int LinkRole();
+static void DevLoadWatch() {
+    static ULONGLONG next = 0; ULONGLONG now = GetTickCount64();
+    if (!s_loadStep || *s_loadStep != 12 || LinkRole() < 2 || now < next) return; next = now + 2000;
+    uint8_t* B = Base(); uint8_t* ls = B + 0x3adef80;
+    uint8_t* gs = ((uint8_t* (*)())(B + 0x12a3230))(); if (!gs) { Log("dev: load 12: no game state"); return; }
+    uint8_t* w = *(uint8_t**)(ls + 0x10); int count = w ? *(int*)(w + 0x48) : 0;
+    uint8_t* tbl = *(uint8_t**)(B + 0x4284058);     // the zone table 0x1858490 reads
+    int gsBits = 0, lsBits = 0, diff = 0;
+    for (int i = 0; i < 32; i++) { uint32_t a = ((uint32_t*)(gs + 0x450))[i], b = ((uint32_t*)(ls + 0x182bc))[i]; gsBits += __builtin_popcount(a); lsBits += __builtin_popcount(b); if (a != b) diff++; }
+    char miss[900] = ""; size_t l = 0; int want = 0, missing = 0;
+    for (int i = 0; i < count && i < 4000; i++) {
+        uint32_t bit = 1u << (i & 31); int dw = (0xfff - i) >> 5;
+        if (!(((uint32_t*)(ls + 0x218))[dw] & bit) || (((uint32_t*)(ls + 0xe18))[dw] & bit)) continue;
+        want++; bool loaded = tbl && tbl[(size_t)(uint16_t)(i + 3) * 8 + 2];
+        if (!loaded) { missing++; uint8_t* req = B + 0x4202f50 + 0x14; uint8_t* e = tbl ? tbl + (size_t)(uint16_t)(i + 3) * 8 : nullptr;
+            const char* nm = w ? ((const char* (*)(void*, int))(B + 0x1941b60))(w, i) : "";
+            if (l < sizeof miss - 80) l += snprintf(miss + l, sizeof miss - l, " %d %.40s(ask %d asked %d t %02x%02x%02x%02x)", i, nm ? nm : "?", (((uint32_t*)(ls + 0x618))[dw] & bit) != 0,
+                (((uint32_t*)req)[dw] & bit) != 0, e ? e[0] : 0, e ? e[1] : 0, e ? e[2] : 0, e ? e[3] : 0); }
+    }
+    Log("dev: load 12: game state world %d ver %u bits %d, load world %d ver %u bits %d, %d words differ, flags %d %d, zones %d wanted %d missing %d:%s",
+        *(int*)(gs + 0x4d0), *(uint16_t*)(gs + 0x4de), gsBits, *(int*)(ls + 0x18344), *(uint16_t*)(ls + 0x18348), lsBits, diff, ls[0x1835c], ls[0x18354], count, want, missing, miss);
+}
+#endif
 static void RunJobs() {
-    InterlockedIncrement(&s_ticks); OnlineTick(); { extern void CollectTick(); CollectTick(); extern void ChaosTick(); ChaosTick(); }
+    InterlockedIncrement(&s_ticks); OnlineTick();
+    { extern void CollectTick(); CollectTick(); extern void ChaosTick(); ChaosTick(); }
+#ifdef SOR_DEV
+    DevLoadWatch();
+#endif
     if (s_jobN) { AcquireSRWLockExclusive(&s_jobLock); int n = s_jobN; void (*j[16])(void*); void* a[16]; memcpy(j, s_jobs, sizeof j); memcpy(a, s_jobArg, sizeof a); s_jobN = 0; ReleaseSRWLockExclusive(&s_jobLock);
         for (int i = 0; i < n; i++) j[i](a[i]); }
 }
@@ -236,7 +267,8 @@ static bool AfterCall(uintptr_t r) {         // the bytes just before r are a ca
            (p[-2] == 0xFF && (p[-1] & 0x38) == 0x10) || (p[-3] == 0xFF && (p[-2] & 0x38) == 0x10) || (p[-4] == 0xFF && (p[-3] & 0x38) == 0x10);
 }
 extern unsigned long long LastPresentAt();     // d3d.cpp
-static volatile int* s_loadStep = nullptr;
+// The world load step (see StuckWatch): -1 not known yet.
+int LoadStep() { return s_loadStep ? *s_loadStep : -1; }
 void StuckReport(const char* why) {
     static uint8_t copy[32768];
     ULONGLONG now = GetTickCount64(), lp = LastPresentAt(), gp = s_lastGameplay; if (lp > now) lp = now; if (gp > now) gp = now;

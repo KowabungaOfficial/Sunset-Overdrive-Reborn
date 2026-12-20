@@ -33,6 +33,11 @@ static ULONGLONG s_since = 0, s_lastFind = 0; static int s_finds = 0;
 static volatile LONG s_cmd = 0; static ULONGLONG s_cmdAt = 0;   // the title screen's command (continue or a new game), a moment after the folder is in use
 static char s_hostName[48];
 static ULONGLONG s_lastSave = 0;         // the last time the mod asked the game to save the character
+// The game is leaving the host's game (the mod's own leave: kicked, Back to Single Player, the host gone). The character
+// was saved just before (the leave comes 1.5 to 2 s after that save) and the game saves it again as it leaves, so the
+// mod asks for no save of its own from then on until the title screen (none in the middle of the leave).
+static volatile LONG s_leaving = 0;
+void GuestLeaving() { if (SavesProfileOn()) InterlockedExchange(&s_leaving, 1); }
 static bool s_devSticky = false;         // developer: a character in use without a host (dev "guest use")
 int GuestPhase() { return s_phase; }
 bool GuestKeepsCharacter();   // below
@@ -55,7 +60,7 @@ static void SaveJob(void*) {
 }
 // Saves the guest character now (why: for the log). Only while it is in use and in a world.
 void GuestSaveNow(const char* why) {
-    if (!SavesProfileOn() || !InWorld() || !SaveNowOk()) return;
+    if (!SavesProfileOn() || !InWorld() || s_leaving || !SaveNowOk()) return;
     snprintf(s_saveWhy, sizeof s_saveWhy, "%s", why ? why : ""); s_lastSave = GetTickCount64();
     RunOnGameThread(SaveJob, nullptr);
 }
@@ -140,8 +145,14 @@ static void Start(const char* hostId, const char* hostName) {
 }
 // The link to the host is up and the game is at the title screen: load this player's character for that host first.
 // False: not for this copy (a split screen player's copy keeps its own saves; a game already in a world joins from it).
+#ifdef SOR_DEV
+static bool s_devPlain = false;              // developer: join the way 2.12 did (from the title screen, no guest character)
+#endif
 bool GuestBegin() {
     if (SplitGuest() || InWorld()) return false;
+#ifdef SOR_DEV
+    if (s_devPlain) { Log("dev: guest characters off: a plain join"); return false; }
+#endif
     char id[24], name[48]; LinkHostIdentity(id, sizeof id, name, sizeof name);
     if (strlen(id) != 16) { Log("Guest character: the host did not say who they are: joining from the title screen"); return false; }
     Start(id, name);
@@ -174,9 +185,11 @@ void GuestTick(bool inSession) {
         }
     } else if (ph == 3) {
         if (LinkRole() != 3) {                       // the host's game ended or the connection was lost: keep what was earned
-            GuestSaveNow("the connection to the host ended"); InterlockedExchange(&s_phase, 0);
+            if (now - s_lastSave > 10000) GuestSaveNow("the connection to the host ended");   // (not again right after the save before a leave)
+            InterlockedExchange(&s_phase, 0);
         } else if (now - s_lastSave > 5 * 60 * 1000) GuestSaveNow("every 5 minutes");
     }
+    if (s_leaving && !InWorld() && LinkRole() == 0) InterlockedExchange(&s_leaving, 0);
     // back at the title screen with no game: the character is put away (the player's own saves again)
     if (SavesProfileOn() && s_phase == 0 && !s_devSticky && LinkRole() == 0 && !InWorld()) {
         static ULONGLONG out = 0; if (!out) out = now;
@@ -196,6 +209,9 @@ void GuestDev(const char* a, const char* b, const char* c) {
     else if (a && !strcmp(a, "use") && b) { wchar_t dir[MAX_PATH]; if (CharacterDir(b, c ? c : "Dev host", dir)) { s_devSticky = true; SavesSetProfile(dir); } }
     else if (a && !strcmp(a, "restartnew") && b) { wchar_t dir[MAX_PATH]; if (CharacterDir(b, c ? c : "Dev host", dir)) RestartForNewCharacter(dir, b, c ? c : "Dev host", true); }
     else if (a && !strcmp(a, "save")) { if (!SavesProfileOn()) Log("dev: no guest character in use"); GuestSaveNow("asked by dev"); }
+#ifdef SOR_DEV
+    else if (a && !strcmp(a, "plain")) { s_devPlain = !(b && !strcmp(b, "off")); Log("dev: plain joins %s", s_devPlain ? "on" : "off"); }
+#endif
     else if (a && !strcmp(a, "off")) { InterlockedExchange(&s_phase, 0); s_devSticky = false; SavesSetProfile(nullptr); }
     else Log("dev: guest on <id> <name> | off (phase %ld, profile %d)", s_phase, SavesProfileOn());
 }

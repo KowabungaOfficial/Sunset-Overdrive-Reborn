@@ -245,8 +245,8 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         static char why[129]; memset(why, 0, sizeof why); memcpy(why, p, n < 128 ? n : 128);
         Log("Link: the host sent this player back to the title screen: %s", why); s_kickedAt = GetTickCount64();
         CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { extern void OnlineLeave(); extern void GuestSaveNow(const char*); extern bool SavesProfileOn();
-            if (SavesProfileOn()) { GuestSaveNow("the host sent you back to the title screen"); Sleep(3000); }     // a guest's character keeps what was earned
-            OverlayNotify(why); OnlineLeave(); return 0; }, nullptr, 0, nullptr));
+            if (SavesProfileOn()) { GuestSaveNow("the host sent you back to the title screen"); Sleep(1500); }     // a guest's character keeps what was earned (before the host closes the connection, 3 s after)
+            extern void GuestLeaving(); GuestLeaving(); OverlayNotify(why); OnlineLeave(); return 0; }, nullptr, 0, nullptr));
         break; }
     case tPong: break;
     }
@@ -264,7 +264,7 @@ static DWORD WINAPI HostGone(void*) {
     Sleep(4000);
     extern bool TitleScreenShown(); if (s_role || TitleScreenShown()) return 0;
     Log("Link: the host's game is gone: back to the title screen");
-    OverlayNotify("The host's game ended"); extern void OnlineLeave(); OnlineLeave();
+    OverlayNotify("The host's game ended"); extern void OnlineLeave(); extern void GuestLeaving(); GuestLeaving(); OnlineLeave();
     return 0;
 }
 static void DropConn(int i, const char* why) {

@@ -223,7 +223,8 @@ static void LeaveThen(char what, int type) {
     Close(); InterlockedExchange(&s_pauseExit, 1);
     extern bool SavesProfileOn(); extern void GuestSaveNow(const char*);
     if (SavesProfileOn()) GuestSaveNow("leaving the game");     // a guest's character keeps what was earned
-    CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { extern bool SavesProfileOn(); Sleep(SavesProfileOn() ? 3000 : 1500);
+    CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { extern bool SavesProfileOn(); extern void GuestLeaving(); Sleep(SavesProfileOn() ? 2000 : 1500);
+        GuestLeaving();
         if (InterlockedExchange(&s_pauseExit, 0) == 1) { Log("Multiplayer screen: leaving the game"); OnlineLeave(); }
         else Log("Multiplayer screen: the game leaves its own way (exit to the title screen)");
         return 0; }, nullptr, 0, nullptr));
@@ -447,5 +448,5 @@ void MpView(MpViewData* v) {
 }
 void MpRowRects(const float (*r)[4], int n) { AcquireSRWLockExclusive(&s_lock); s_rectN = n > 16 ? 16 : n; memcpy(s_rect, r, sizeof(float) * 4 * s_rectN); ReleaseSRWLockExclusive(&s_lock); }
 #ifdef SOR_DEV
-void DevMp(const char* what) { if (!strcmp(what, "show")) MpShow(true); else if (!strcmp(what, "close")) Close(); else Log("dev: mp show|close"); }
+void DevMp(const char* what) { if (!strcmp(what, "show")) MpShow(true); else if (!strcmp(what, "close")) Close(); else if (!strcmp(what, "single")) LeaveThen('c', 0); else Log("dev: mp show|close|single"); }
 #endif

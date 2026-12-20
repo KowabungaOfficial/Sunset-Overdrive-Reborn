@@ -174,8 +174,10 @@ static int s_lastPlayers = -1; static bool s_lastWorld = false; static ULONGLONG
 static volatile LONG s_inFriends = 0;
 // This game is joining or playing in another player's game session (the world it loads now is the host's).
 bool OnlineInFriendsGame() { return s_inFriends != 0; }
+static void LeaveWatch();
 void OnlineTick() {
     if (!s_ok) return;
+    LeaveWatch();
     uint8_t* gs = *At<uint8_t**>(kGameNet); if (!gs) return;
     int st = *At<int*>(kGameNetState); uint8_t* cs = ((uint8_t* (*)())At<void*>(kCsMgr))(); int css = cs ? cs[0x10a0] : 0;
     uint8_t* sess = *(uint8_t**)(gs + 8); bool online = sess && gs[0x3d];
@@ -316,8 +318,27 @@ void OnlineDisconnect() {
     s_hosting = false;
     if (LinkRole() || *s_code) { LinkStop(); P2pUnhost(); P2pCloseTunnels(); *s_code = 0; *s_how = 0; Status("Left the game"); Log("Multiplayer: left the game (the game's own exit)"); }
 }
+// The mod's own leave from a friend's world did not reach the title screen: the game let the world go and then stayed
+// on its loading screen for good (the host sending the player back, and BACK TO SINGLE PLAYER alike); a second leave,
+// once the world is gone, takes it there at once. So once no world has been up for 1.5 seconds after a leave, and the
+// title screen is not up, the mod leaves again (and after 10 seconds in any case; twice at most).
+static volatile ULONGLONG s_leftAt = 0, s_noWorldAt = 0; static volatile LONG s_leaveTries = 0;
+static void LeaveWatch() {
+    ULONGLONG at = s_leftAt; if (!at) return;
+    extern bool TitleScreenShown(); extern int LoadStep();
+    // (only the title screen counts: the world is still up for a moment after the leave is asked for)
+    if (TitleScreenShown()) { s_leftAt = 0; s_noWorldAt = 0; InterlockedExchange(&s_leaveTries, 0); return; }
+    ULONGLONG now = GetTickCount64();
+    if (LoadStep() == 0 && !InWorld()) { if (!s_noWorldAt) s_noWorldAt = now; } else s_noWorldAt = 0;
+    bool gone = s_noWorldAt && now - s_noWorldAt >= 1500;
+    if (!gone && now - at < 10000) return;
+    if (InterlockedIncrement(&s_leaveTries) > 2) { s_leftAt = 0; s_noWorldAt = 0; return; }
+    Log("Multiplayer: the game did not get back to the title screen after leaving: leaving again");
+    s_leftAt = now; s_noWorldAt = 0; RunOnGameThread(LeaveJob, nullptr);
+}
 void OnlineLeave() {
     if (!s_ok) return;
+    s_leftAt = GetTickCount64();
     RunOnGameThread(LeaveJob, nullptr);
     CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(1500); LinkStop(); P2pUnhost(); P2pCloseTunnels(); return 0; }, nullptr, 0, nullptr));
     *s_code = 0; *s_how = 0; Status("Left the game");

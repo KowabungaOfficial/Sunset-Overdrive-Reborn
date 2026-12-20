@@ -598,6 +598,11 @@ Changelog
   amps).
 - New: a guest's character is saved every 5 minutes, when the connection to the host ends, when the host sends them
   back to the title screen, and when they leave with Back to Single Player.
+- Fixed: joining a friend in a story game could wait at the loading screen until the host's hero died and came back
+  (a friend's world loaded around the place the host's own load began; a host who had moved away from it, even only
+  by being knocked about while waiting, was never reached). It now loads around the host's hero, where the host is.
+- Fixed: leaving a friend's game (sent back by the host, or Back to Single Player) could stay on the loading screen
+  for good; it now reaches the title screen in a few seconds.
 - Changed: split screen players keep what they earn in a Chaos Squad match (in their own saves, as in story co-op).
 - Changed: everyone needs 2.13 to play together (the host now tells guests who they are, for their characters).
 

@@ -166,6 +166,10 @@ New in 2.13
     Chaos Squad. Your own saves are never touched. New option: your first character as a guest (a
     new character made in the character creator, or a copy of your own newest save).
   - A guest's character is saved every 5 minutes and whenever the game with the host ends.
+  - Fixed: joining a friend in a story game could wait at the loading screen until the host's hero
+    died and came back. It now loads around the host's hero.
+  - Fixed: leaving a friend's game (sent back by the host, or Back to Single Player) could stay on the
+    loading screen for good.
   - Split screen players keep what they earn in Chaos Squad matches.
   - Everyone needs 2.13 to play together.
 
