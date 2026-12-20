@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "2.11"
+#define SOR_VERSION "2.12"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
@@ -31,14 +31,15 @@ struct Settings {
     int   fixSaveList = 1;       // only .save files in the game's save list (no "corrupted save" from steam_autocloud.vdf)
     int   fixDofGreen = 1;       // clean up depth of field's output (the green glow and green flicker)
     int   ultrawide = 1;         // wider than 16:9: keep the 16:9 vertical view and widen the sides (Hor+)
-    int   taaSharpen = 40;       // TAA Sharpness: contrast-adaptive sharpening while TAA is on (0 off); nothing sharpens otherwise
-    int   antiAliasing = 3;      // 0 off, 1 FXAA (the mod's), 2 SMAA, 3 TAA (the game's SMAA T2x) - options.cpp
-    int   betterTaa = 1;         // TAA with the mod's resolve (history clipped, Catmull-Rom; d3d.cpp) instead of the game's
+    int   taaSharpen = 40;       // TAA Sharpness: contrast-adaptive sharpening while the mod's TAA is on (0 off); nothing sharpens otherwise
+    int   antiAliasing = 4;      // 0 off, 1 FXAA (the mod's), 2 SMAA (the mod's), 3 SMAA T2x (the game's), 4 TAA (the mod's) - options.cpp, d3d.cpp
+    int   betterTaa = 1;         // Improved SMAA T2x: the mod's two-frame resolve (history clipped, Catmull-Rom, follows the camera; d3d.cpp)
     int   screenShake = 1;       // camera shake (explosions, landings, hits...): 0 none
     int   hudEdges = 1;          // wider than 16:9: the HUD's side elements at the screen's sides (not the middle 16:9)
     int   hudCracks = 1;         // the HUD's cracked-glass art (health bar, minimap, style meter corners)
     // Graphics (the game's own menu still has motion blur, depth of field, film grain, bloom, SSAO, AA, anisotropy)
     int   vignette = 1, lensDirt = 1, lensFlare = 1, colorGrading = 1, outlines = 1, filmGrain = 1;
+    int   radialBlur = 1;        // the game's radial blur (the streaks when boosting on rails); 0 off - gfx.cpp
     int   noMotionBlur = 0;      // engine launch option: motion blur off everywhere, cutscenes included
     // Quality of life
     int   skipIntro = 1, muteInBackground = 1, runInBackground = 0, highPriority = 1, screenshotKey = VK_F12;

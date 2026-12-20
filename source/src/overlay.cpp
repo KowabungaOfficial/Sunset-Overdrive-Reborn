@@ -367,18 +367,20 @@ static void PageGraphics() {
     if (Toggle("Vignette", &cfg.vignette, "The darkened corners of the screen.")) D3DSettingsChanged(); status(0);
     if (Toggle("Color grading", &cfg.colorGrading, "The game's color filter per area and time of day. Off shows the scene's plain colors.")) D3DSettingsChanged(); status(0);
     if (Toggle("Lens dirt", &cfg.lensDirt, "The smudges that light up on the 'lens' around bright lights.")) D3DSettingsChanged(); status(1);
-    if (Toggle("Lens flare", &cfg.lensFlare, "Streaks and ghosts from the sun and bright lights.")) D3DSettingsChanged(); status(2);
+    if (Toggle("Lens flare", &cfg.lensFlare, "The ghosts, rings and starburst around the sun, and the flare from bright lights.")) D3DSettingsChanged(); status(2);
     if (Toggle("Enemy outlines", &cfg.outlines, "The colored outline drawn around enemies and objectives.")) D3DSettingsChanged(); status(3);
     Section("Anti-aliasing");
-    static const char* aas[] = { "Off", "FXAA", "SMAA", "TAA" };
-    if (Choice("Anti-aliasing", &cfg.antiAliasing, aas, 4, "TAA (the default) is the game's temporal anti-aliasing with the mod's resolve: the smoothest edges, no shimmer on wires, railings and leaves. "
+    static const char* aas[] = { "Off", "FXAA", "SMAA", "SMAA T2x", "TAA" };
+    if (Choice("Anti-aliasing", &cfg.antiAliasing, aas, 5, "TAA (the default): the mod's own temporal anti-aliasing. The camera visits eight places inside each pixel and the mod keeps its own picture of the past frames, so every pixel holds eight samples: the smoothest edges, no shimmer on wires, railings and leaves, a little softer (TAA Sharpness brings the detail back). "
+                "SMAA T2x: the game's own temporal anti-aliasing: SMAA on every frame, blended with the frame before from a second camera place (two samples a pixel): sharper than TAA, less smooth. "
                 "SMAA: the mod's own, the reference SMAA at its highest quality (Ultra): smooths the stair steps on edges without blurring textures, some shimmer in motion. FXAA: the mod's own, at its highest quality, the lightest on the GPU. This replaces the game's own Anti-Aliasing option.")) D3DSettingsChanged();
-    if (cfg.antiAliasing == 3) {
-        Toggle("Improved TAA", &cfg.betterTaa, "The mod's TAA: the camera visits eight places inside each pixel instead of two, and the mod keeps its own picture of the past frames, so every pixel holds eight samples (smoother edges, steadier wires and leaves). The past frames are checked against the current one (no ghost trails), and it stays on while the camera moves (the game's own TAA switches itself off then, so edges went jagged and smooth again). Off: the game's own two-frame resolve.");
-        SliderI("TAA sharpness", &cfg.taaSharpen, 0, 100, cfg.taaSharpen ? "%d" : "Off", "Brings back the detail TAA softens. 30 to 60 suits most screens.");
-        { extern bool TaaActive(); if (D3DReady()) { if (TaaActive()) ImGui::TextColored(kGood, "   TAA is on now"); else ImGui::TextColored(kDim, "   TAA starts when the game draws the world"); } }
+    if (cfg.antiAliasing == 3) Toggle("Improved SMAA T2x", &cfg.betterTaa, "SMAA T2x with the mod's resolve: the frame before is checked against the current one (no ghost trails) and read sharper, and it stays on while the camera moves (the game's own switches itself off then, so edges went jagged and smooth again). Off: the game's own resolve.");
+    if (cfg.antiAliasing == 4) SliderI("TAA sharpness", &cfg.taaSharpen, 0, 100, cfg.taaSharpen ? "%d" : "Off", "Brings back the detail TAA softens. 30 to 60 suits most screens.");
+    if (cfg.antiAliasing >= 3) {
+        { extern bool TaaActive(); const char* nm = cfg.antiAliasing == 4 ? "TAA" : "SMAA T2x"; if (D3DReady()) { if (TaaActive()) ImGui::TextColored(kGood, "   %s is on now", nm); else ImGui::TextColored(kDim, "   %s starts when the game draws the world", nm); } }
     }
     Toggle("Motion blur off everywhere", &cfg.noMotionBlur, "The game's own Motion Blur option leaves it on in some scenes; this is the engine's launch option that turns it off for everything.", true);
+    Toggle("Radial blur", &cfg.radialBlur, "The streaks that rush out from the middle of the screen when you boost on rails, and the game's other radial blurs. Motion blur off does not cover it (it is a separate effect).");
     Section("Presets");
     if (Btn("Clean image")) { cfg.vignette = cfg.lensDirt = cfg.lensFlare = 0; cfg.colorGrading = 1; cfg.taaSharpen = 50; s_dirty = true; D3DSettingsChanged(); }
     ImGui::SameLine(); if (Btn("Original look")) { cfg.vignette = cfg.lensDirt = cfg.lensFlare = cfg.colorGrading = cfg.outlines = 1; cfg.taaSharpen = 0; s_dirty = true; D3DSettingsChanged(); }

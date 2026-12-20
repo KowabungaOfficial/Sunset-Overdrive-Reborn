@@ -36,7 +36,7 @@ static const Field kFields[] = {
     I("General", "FixSaveList", fixSaveList, 0, 1), I("Graphics", "FixDepthOfFieldGreen", fixDofGreen, 0, 3),
     I("Graphics", "Vignette", vignette, 0, 1), I("Graphics", "LensDirt", lensDirt, 0, 1), I("Graphics", "LensFlare", lensFlare, 0, 1),
     I("Graphics", "ColorGrading", colorGrading, 0, 1), I("Graphics", "EnemyOutlines", outlines, 0, 1), I("Graphics", "FilmGrain", filmGrain, 0, 1),
-    I("Graphics", "MotionBlurOffEverywhere", noMotionBlur, 0, 1), I("Graphics", "AntiAliasing", antiAliasing, 0, 3), I("Graphics", "ImprovedTaa", betterTaa, 0, 1),
+    I("Graphics", "MotionBlurOffEverywhere", noMotionBlur, 0, 1), I("Graphics", "RadialBlur", radialBlur, 0, 1), I("Graphics", "AntiAliasingMode", antiAliasing, 0, 4), I("Graphics", "ImprovedTaa", betterTaa, 0, 1),
     I("General", "ScreenShake", screenShake, 0, 1), I("General", "UpdateNotices", updateNotices, 0, 1),
 
     I("General", "SkipIntroVideos", skipIntro, 0, 1), I("General", "MuteInBackground", muteInBackground, 0, 1), I("General", "KeepRunningInBackground", runInBackground, 0, 1),
@@ -67,6 +67,13 @@ void LoadSettings() {
         else { char d[512]; strncpy(d, f.s, sizeof d - 1); d[sizeof d - 1] = 0; GetPrivateProfileStringA(f.sec, f.key, d, f.s, f.len, s_ini); }
     }
     if (cfg.fov && cfg.fov < 50) cfg.fov = kGameFovDeg + cfg.fov;      // version 1.0 stored an offset (-10..+40)
+    // Anti-aliasing until 2.11 (AntiAliasing): 0 off, 1 FXAA, 2 SMAA, 3 "TAA" (the game's SMAA T2x, by default with the
+    // mod's eight-sample resolve). From 2.12 (AntiAliasingMode) 3 is SMAA T2x and 4 the mod's TAA, the default: what was
+    // TAA is the mod's TAA now.
+    if (GetPrivateProfileIntA("Graphics", "AntiAliasingMode", -1, s_ini) < 0) {
+        int old = (int)GetPrivateProfileIntA("Graphics", "AntiAliasing", -1, s_ini);
+        if (old >= 0) cfg.antiAliasing = old >= 3 ? 4 : old;
+    }
     if (cfg.fov > 120) cfg.fov = 120;
 }
 void SaveOneSetting(const char* sec, const char* key, int v) { char b[16]; snprintf(b, sizeof b, "%d", v); WritePrivateProfileStringA(sec, key, b, s_ini); }
@@ -90,6 +97,7 @@ void SaveSettings() {
         if (f.i) snprintf(b, sizeof b, "%d", *f.i); else snprintf(b, sizeof b, "%s", f.s);
         WritePrivateProfileStringA(f.sec, f.key, b, s_ini);
     }
+    WritePrivateProfileStringA("Graphics", "AntiAliasing", nullptr, s_ini);     // 2.11 and before (AntiAliasingMode now)
     cfg.gameType = playing;
 }
 

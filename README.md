@@ -94,11 +94,11 @@ Features
   game's own style:
   - Video: **Resolution** at the top, where the game's Display Resolution was (every resolution your monitor offers,
     any shape, not only the game's 16:9 list), **Window Mode** under Display Mode (the game's own, borderless or a
-    window), **Anti-Aliasing** (Off, FXAA, SMAA or TAA, TAA by default) with the **TAA Sharpness** slider under it, and
+    window), **Anti-Aliasing** (Off, FXAA, SMAA, SMAA T2x or TAA, TAA by default) with the **TAA Sharpness** slider under it, and
     **Render Scale** (50% to 200%).
   - Video (Advanced): **Frame Rate Limit** at the top, where the game's Frame Rate Throttle was, **Draw Distance** and
     **Level of Detail** (see below), field of view, vignette, lens dirt, lens flare, color grading, enemy outlines,
-    ultrawide full picture, frame rate counter and Vulkan or DirectX 11.
+    ultrawide full picture, frame rate counter, Vulkan or DirectX 11, motion blur off everywhere and radial blur.
   - Controller: **Gyro Aiming** (off, always on, or while aiming), its sensitivity, vertical sensitivity, how it turns,
     invert and calibration.
   - Gameplay: **Button Prompts** (Automatic, Xbox, PlayStation or Nintendo), input device, extra stick deadzone,
@@ -142,19 +142,22 @@ Features
   Cracks** off hides the cracked-glass art at the corners while keeping the health bar, gauge and minimap.
 - **Ultrawide:** on 21:9 and 32:9 screens the game drew a 16:9 picture with black bars at the sides; now the
   picture fills the screen's width and shows more at the sides, with the same height as at 16:9 (Hor+).
-- **Anti-aliasing:** TAA by default: the game's own temporal anti-aliasing (SMAA T2x) with the mod's resolve, which
-  checks the last frame against this one (no ghost trails) and stays on while the camera moves (the game's own
-  switches itself off then: the mod works out the camera's motion for every pixel). **TAA Sharpness**
-  brings back the detail it softens. **FXAA** (the mod's own, at FXAA 3.11's highest quality, before the HUD is drawn)
-  and **SMAA** (the mod's own too: the reference SMAA at its highest preset, Ultra, also before the HUD) are the other
-  choices. The game's own SMAA barely smoothed anything.
-- **Post-processing the game never offered:** vignette, color grading, lens dirt, lens flare and enemy outlines on
-  or off, and motion blur off everywhere (cutscenes included). Presets: Clean Image and Original Look. Motion blur,
+- **Anti-aliasing:** **TAA** by default: the mod's own temporal anti-aliasing. The camera visits eight places inside
+  each pixel and the mod keeps its own picture of the past frames, so every pixel holds eight samples; the past is
+  checked against the current frame (no ghost trails), and it stays on while the camera moves (the mod works out the
+  camera's motion for every pixel). None of SMAA's passes run with it. **TAA Sharpness** brings back the detail it softens. **SMAA T2x** is the game's
+  own temporal anti-aliasing (SMAA on every frame plus the frame before, two samples a pixel), with the mod's resolve
+  by default (Improved SMAA T2x: no ghost trails, on while the camera moves). **FXAA** (the mod's own, at FXAA
+  3.11's highest quality, before the HUD is drawn) and **SMAA** (the mod's own too: the reference SMAA at its highest
+  preset, Ultra, also before the HUD) are the other choices. The game's own SMAA barely smoothed anything.
+- **Post-processing the game never offered:** vignette, color grading, lens dirt, lens flare (the sun's too) and
+  enemy outlines on or off, motion blur off everywhere (cutscenes included), and radial blur (the streaks when you
+  boost on rails) on or off. Presets: Clean Image and Original Look. Motion blur,
   depth of field, film grain, bloom and SSAO stay in the game's own Video > Advanced page.
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.10 --> 2.11): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.11 --> 2.12): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -189,8 +192,8 @@ Options (title screen and pause menu). Every row is also in the F10 menu, with i
 
 | Page | Options |
 | --- | --- |
-| Video | Resolution (every resolution your monitor offers, any shape; in the place of the game's Display Resolution), anti-aliasing (Off, FXAA, SMAA, TAA), TAA sharpness, monitor, render scale (50% to 200%), window mode |
-| Video (Advanced) | Frame rate limit (in the place of the game's Frame Rate Throttle), field of view, draw distance, level of detail, vignette, lens dirt, lens flare, color grading, enemy outlines, ultrawide full picture, HUD at the sides, HUD screen cracks, frame rate counter, graphics API (Vulkan or DirectX 11), motion blur off everywhere |
+| Video | Resolution (every resolution your monitor offers, any shape; in the place of the game's Display Resolution), anti-aliasing (Off, FXAA, SMAA, SMAA T2x, TAA), TAA sharpness, monitor, render scale (50% to 200%), window mode |
+| Video (Advanced) | Frame rate limit (in the place of the game's Frame Rate Throttle), field of view, draw distance, level of detail, vignette, lens dirt, lens flare, color grading, enemy outlines, ultrawide full picture, HUD at the sides, HUD screen cracks, frame rate counter, graphics API (Vulkan or DirectX 11), motion blur off everywhere, radial blur |
 | Controller | Gyro aiming (off, always on, while aiming), gyro sensitivity, gyro vertical sensitivity, gyro: turn with, gyro: invert left / right and up / down, gyro calibration |
 | Gameplay | Button prompts, input device, extra stick deadzone, screen shake, keep running and mute in the background, skip intro videos, keep the mouse in the window, all controllers, high priority, update notices, co-op: follow the host, your name, how players connect, show my game on the world list, the kind of game to host, split screen players' own saves |
 
@@ -561,6 +564,12 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.12**
+- Fixed: **Lens Flare** off left the sun's lens flare on: its starburst, ghosts and rings, which the game draws as sprites over the picture while the sun is on screen. Only the flare from bright lights went. Now both go. Reported in #38.
+- New: **Radial Blur** on or off (Options > Video > Advanced, and F10 > Graphics). The streaks that rush out from the middle of the screen when you boost on rails (and the game's other radial blurs) are their own effect, so Motion Blur Off Everywhere never covered them. Suggested in #38.
+- Changed: Anti-Aliasing now offers **SMAA T2x** and **TAA** separately. What the mod called TAA was the game's own SMAA T2x (SMAA on every frame plus the frame before), a different kind of anti-aliasing (#38). **SMAA T2x** is the game's, with the mod's resolve by default (Improved SMAA T2x: no ghost trails, stays on while the camera moves). **TAA** is the mod's own temporal anti-aliasing: the camera visits eight places inside each pixel and the mod keeps its own past frames, so every pixel holds eight samples. It is TAA from start to finish: none of SMAA's passes run with it (no edge detection, no blend weights, no edge blend, no SMAA T2x frame copy), which also saves a little GPU time. Smoother than SMAA T2x, a little softer. TAA is the default, and if you had TAA, you have the mod's TAA now.
+- Changed: **TAA Sharpness** sharpens only the mod's TAA (SMAA T2x stays as the game draws it); F10 shows its slider only with TAA.
 
 **2.11**
 - Changed: the **Multiplayer** tab icon in the pause menu looks like the other tab icons: as bright as them (white with light grey shading, where it was grey), with outlines as thick as theirs (about twice what it had) and a slight drop shadow like theirs. Same picture otherwise.

@@ -139,7 +139,7 @@ static int* RowSetting(const char* key, int* numeric) {
         { "vulkan", &cfg.vulkan, 0 }, { "drawdist", &cfg.drawDistance, 0 }, { "detail", &cfg.lodDetail, 0 }, { "prompts", &cfg.buttonPrompts, 0 }, { "input", &cfg.inputMode, 0 },
         { "deadzone", &cfg.deadzone, 1 }, { "runbg", &cfg.runInBackground, 0 }, { "mutebg", &cfg.muteInBackground, 0 },
         { "skipintro", &cfg.skipIntro, 0 }, { "renderscale", &cfg.renderScale, 1 }, { "windowmode", &cfg.windowMode, 0 },
-        { "nomblur", &cfg.noMotionBlur, 0 }, { "cursor", &cfg.clipCursor, 0 },
+        { "nomblur", &cfg.noMotionBlur, 0 }, { "radialblur", &cfg.radialBlur, 0 }, { "cursor", &cfg.clipCursor, 0 },
         { "morepads", &cfg.morePads, 0 }, { "priority", &cfg.highPriority, 0 }, { "follow", &cfg.coopFollow, 0 },
         { "netmode", &cfg.netMode, 0 }, { "mppublic", &cfg.mpPublic, 0 }, { "gametype", &cfg.gameType, 0 }, { "splitown", &cfg.splitOwnSave, 0 },
     };
@@ -285,8 +285,7 @@ static const char* Answer(const char* key) {
     if (!strncmp(key, "SOR_LABEL|", 10)) {             // a choice's text in an Options row (see menupatch.py)
         static char ring[16][160]; static volatile LONG at = 0; char* b = ring[InterlockedIncrement(&at) & 15];
         const char* t = key + 10;
-        if (!_stricmp(t, "SMAA 2x") || !_stricmp(t, "SMAA T2x")) snprintf(b, 160, "TAA (%s)", t);   // the game's temporal anti-aliasing
-        else snprintf(b, 160, "%s", t);
+        snprintf(b, 160, "%s", t);
         return b;
     }
     if (!strcmp(key, "SOR_LEGAL_DELAY")) return cfg.skipIntro ? "0" : "5";      // seconds of the legal / auto-save notice before the main menu
@@ -353,7 +352,6 @@ static const char* Hook_Lookup(void* table, const char* key) {
     if (g_devLookupLog > 0 && key) { LONG n = InterlockedDecrement(&g_devLookupLog); if (n >= 0) Log("dev: lookup %s", key); }
 #endif
     if (key && key[0] == 'S' && key[1] == 'O' && key[2] == 'R' && key[3] == '_') { const char* a = Answer(key); if (a) return a; }
-    if (key && key[0] == 'V' && !strcmp(key, "VIDEO_OPT_SMAA_T2X")) return "TAA (SMAA T2X)";     // the game's temporal anti-aliasing
     return o_Lookup(table, key);
 }
 

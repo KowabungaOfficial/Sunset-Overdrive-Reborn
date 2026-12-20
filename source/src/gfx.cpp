@@ -1,9 +1,9 @@
-// Picture quality: the TAA camera jitter, the shadow maps, and (developer builds) what the renderer is set up with.
+// Picture quality: the TAA camera jitter, radial blur, the shadow maps, and (developer builds) what the renderer is set up with.
 //
-// TAA jitter. With the game's TAA (SMAA T2x) the camera is moved by a fraction of a pixel every frame, so edges are
+// TAA jitter. With the game's SMAA T2x (and the mod's TAA, which runs on its passes) the camera is moved by a fraction of a pixel every frame, so edges are
 // sampled at more than one place: 0x1886ec0 (view, &x, &y) gives the offset, scale (view +0x1210) times one of two
 // entries of a table at 0x377cb00 ((0.25, -0.25), (-0.25, 0.25), picked by the frame counter at 0x427ceb0 & 1) over
-// the view's size (+0x388, +0x38c), and nothing when TAA is off. Two places only: with the mod's TAA, which keeps its
+// the view's size (+0x388, +0x38c), and nothing when it is off. Two places only: with the mod's TAA, which keeps its
 // own picture of the past frames (d3d.cpp), the camera visits eight places (Halton 2,3) instead, so the past frames
 // together hold eight samples of every pixel.
 //
@@ -115,6 +115,26 @@ static void Hook_Ssao(uint8_t* view, uint8_t* scene) {
 }
 #endif
 
+// Radial blur. The game blurs the picture outward from a point for a list of requests each frame (0x18b5400: the list
+// and its length): the streaks when boosting on rails, and whatever else asks for one. With Radial Blur off the mod
+// hands it an empty list, which is what it gets when nothing asks (it then only resets its render state).
+typedef void (*RadialBlur_t)(void* list, int count, void* a3, void* a4);
+static RadialBlur_t o_RadialBlur;
+#ifdef SOR_DEV
+volatile LONG g_devRadialShots = 0;      // "radialshot N": a screenshot and a shader list of the 6th frame of the next N radial blurs
+void RequestScreenshotTo(const char* path, bool ui); void DevPsHist(const char* name);
+static int s_rbRun = 0, s_rbBursts = 0; static ULONGLONG s_rbLast = 0;
+#endif
+static void Hook_RadialBlur(void* list, int count, void* a3, void* a4) {
+#ifdef SOR_DEV
+    if (count > 0) { ULONGLONG now = GetTickCount64();
+        if (now - s_rbLast > 250) { if (s_rbRun) Log("dev: radial blur %d lasted %d frames", s_rbBursts, s_rbRun); s_rbRun = 0; s_rbBursts++; Log("dev: radial blur %d starts (%d request(s))%s", s_rbBursts, count, cfg.radialBlur ? "" : ", not drawn"); }
+        s_rbLast = now;
+        if (++s_rbRun == 6 && g_devRadialShots > 0) { InterlockedDecrement(&g_devRadialShots); char p[MAX_PATH], nm[16]; snprintf(p, sizeof p, "%s\\dev_rb%d.jpg", ModDir(), s_rbBursts);
+            snprintf(nm, sizeof nm, "rb%d", s_rbBursts); RequestScreenshotTo(p, false); DevPsHist(nm); } }
+#endif
+    o_RadialBlur(list, cfg.radialBlur ? count : 0, a3, a4);
+}
 void InstallGfx() {
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
     // 0x1886ec0: cmp dword [0x42aeb64], 2 ... the jitter (begins with that compare)
@@ -125,6 +145,10 @@ void InstallGfx() {
     if (Matches(0x18887e0, "40534883ec300f57c0488bd90f2fc876") && Matches(0x188883c, "c783141200000000803f") &&
         MH_CreateHook(B() + 0x18887e0, (void*)Hook_TaaStrength, (void**)&o_TaaStrength) == MH_OK && MH_EnableHook(B() + 0x18887e0) == MH_OK) Log("TAA: can stay on while the camera moves");
     else Log("TAA: the game's TAA strength code is not as expected, TAA fades while the camera moves");
+    // 0x18b5400: mov rax, rsp; push rbp/rbx/rsi/rdi/r14; lea rbp, [rax-148h]; sub rsp, 220h; ... the radial blur shader
+    if (Matches(0x18b5400, "488bc4555356574156488da8b8feffff4881ec20020000") && Matches(0x18b5550, "488b88b0070000") &&
+        MH_CreateHook(B() + 0x18b5400, (void*)Hook_RadialBlur, (void**)&o_RadialBlur) == MH_OK && MH_EnableHook(B() + 0x18b5400) == MH_OK) Log("Radial blur: can be switched off");
+    else Log("Radial blur: code not as expected, the option does nothing");
     if (Matches(0x192c480, "48895c2408") && Matches(0x192c4c7, "4c8d054adcfc00") &&
         MH_CreateHook(B() + 0x192c480, (void*)Hook_ShadowPool, (void**)&o_ShadowPool) == MH_OK) MH_EnableHook(B() + 0x192c480);
 #ifdef SOR_DEV

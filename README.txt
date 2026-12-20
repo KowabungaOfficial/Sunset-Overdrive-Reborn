@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 2.11
+Sunset Overdrive Reborn 2.12
 ============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -28,11 +28,12 @@ What it does
   - Guards the depth of field passes against the green glow (pixels that are not numbers are replaced)
   - Vulkan through DXVK by default (DirectX 11 one click away on the Display page)
   - Field of view slider up to 120 and an ultrawide fix (Hor+)
-  - Vignette, color grading, lens dirt, lens flare and enemy outlines on or off
-  - Anti-aliasing: TAA by default (the game's SMAA T2x with the mod's resolve: no ghost trails, and it
-    stays on while the camera moves), FXAA or SMAA (both the mod's own, at their highest quality), with a
-    TAA Sharpness slider
-  - Motion blur off everywhere, and screen shake on or off
+  - Vignette, color grading, lens dirt, lens flare (the sun's too) and enemy outlines on or off
+  - Anti-aliasing: TAA by default (the mod's own: eight samples a pixel, no ghost trails, on while the
+    camera moves), SMAA T2x (the game's own, with the mod's resolve), FXAA or SMAA (both the mod's own, at
+    their highest quality), with a TAA Sharpness slider
+  - Motion blur off everywhere, radial blur (the streaks when you boost on rails) on or off, and screen
+    shake on or off
   - Gyro aiming with DualSense, DualShock 4, Switch Pro, Joy-Cons and other controllers with a gyro
     (Options > Controller)
   - In the Options menu, left and right on the D-pad change a row straight away (no A first)
@@ -76,7 +77,7 @@ Playing together (experimental)
   guest). A friend who falls more than 75 m behind the host is brought next to them ("Follow the host"
   in F10 > Multiplayer). The pause menu's MULTIPLAYER tab > Teleport to a Friend takes you to any
   player at once, and the pause menu's map shows every player live, with their names.
-  Everyone needs this mod (2.11) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (2.12) and the same Steam version of the game. No VPN needed.
   Your name: asked the first time you choose MULTIPLAYER (type one or keep your Steam name; with a
   controller there is an on-screen keyboard: D-pad, A types, X deletes, Y done; with the keyboard and
   mouse you just type). Change it on the Multiplayer screen (Your Name), in Options > Gameplay >
@@ -152,6 +153,15 @@ Files
 
 Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.
 Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not affiliated with them.
+
+New in 2.12
+  - Lens Flare off now hides the sun's lens flare too (its starburst, ghosts and rings), not only the flare
+    from bright lights.
+  - Radial Blur on or off: the streaks when you boost on rails. Motion blur off never covered them.
+  - Anti-Aliasing offers SMAA T2x (the game's own, which the mod called TAA) and TAA (the mod's own: eight
+    samples a pixel, the default) separately. If you had TAA, you have the mod's TAA now. TAA Sharpness
+    sharpens only the mod's TAA. The mod's TAA runs none of SMAA's passes (no edge detection, blend
+    weights or edge blend).
 
 New in 2.11
   - The Multiplayer tab icon in the pause menu looks like the other tab icons: as bright (white, where it was
