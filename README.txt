@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 2.16
+Sunset Overdrive Reborn 2.17
 ============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -78,7 +78,7 @@ Playing together (experimental)
   The host keeps every cutscene and their own progress; friends tag along as their own character
   (see below), and a friend's world never overwrites your own saves. A friend who falls more than 75 m behind the host is brought next to them ("Follow the host"
   in F10 > Multiplayer). The pause menu's map shows every player live, with their names.
-  Everyone needs this mod (2.16) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (2.17) and the same Steam version of the game. No VPN needed.
   Teleport requests: choose a player in the pause menu's MULTIPLAYER tab (or the Multiplayer
   screen's PLAYERS) > Request to Teleport. They get a panel ("Joe wants to teleport to your location.
   Allow?") while the game goes on: F6 opens it (arrows or a click, ENTER, Y / N, ESC), Back + A
@@ -213,14 +213,18 @@ Files
 Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.
 Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not affiliated with them.
 
+New in 2.17
+  - DirectX 11 no longer stays at 40 to 50 fps on some graphics cards (issue #51: the SSD stutter
+    fix's read-backs); Vulkan was not affected.
+  - "Multiplayer: Your Character" is now "Online Character": Story or Separate.
+  - Changing Online Character asks first (Switch or Keep, Keep picked to start), so a press by
+    mistake changes nothing.
+  - The mod's multiplayer screens no longer choose the row under a resting mouse pointer.
+  - Everyone needs 2.17 to play together.
+
 New in 2.16
   - The mouse pointer shows on the update question.
   - Sharper menu text: outlines, shadows and glow without stair steps on big screens.
-  - "Multiplayer: Your Character" is now "Online Character": Story or Separate.
-  - DirectX 11 no longer stays at 40 to 50 fps on some graphics cards (issue #51: the SSD stutter
-    fix's read-backs); Vulkan was not affected.
-  - Changing Online Character asks first (Switch or Keep, Keep picked to start), so a press by
-    mistake changes nothing.
   - The title screen's menu sits higher and a little to the right.
   - The MULTIPLAYER tab sits higher: 8 players fit on the screen.
   - Sharp collectible icons on the map, zoomed in too, and no longer cut off at the top and sides
