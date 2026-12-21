@@ -162,7 +162,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.15 --> 2.16): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.16 --> 2.17): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -727,24 +727,29 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 Changelog
 -------
 
+**2.17**
+- Fixed: DirectX 11 could stay at 40 to 50 fps with the graphics card half idle (issue #51). The SSD stutter fix waited
+  for the GPU's small read-backs without sending it the work they were waiting on; on some drivers that work did not go
+  until the wait ran out, every frame, and the late results made the game hold back as well. It now sends the work
+  first, and if results still keep coming late it leaves the read-backs to the game (as without the fix). Vulkan was
+  not affected.
+- Changed: the setting **Multiplayer: Your Character** (Your Character Online in the MULTIPLAYER tab) is now
+  **Online Character**, with **Story** and **Separate** in place of Story Character and Multiplayer Character, which
+  read as if it were naming your character; Multiplayer Character: Starts As is **Separate Character: Starts As**. The
+  setting itself is the same (`Character` under `[Multiplayer]` in the INI).
+- Changed: changing **Online Character** asks first: Switch to Separate or Keep Story (and back the other way), with
+  Keep picked to start, so a press by mistake does not swap the character you bring online. In Options and F10 the
+  question comes when you close the menu.
+- Fixed: the mod's multiplayer screens could open with the row under the resting mouse pointer chosen (the game keeps
+  the pointer in the middle of the screen); only moving the mouse chooses a row now.
+- Changed: everyone needs 2.17 to play together.
+
 **2.16**
 - Fixed: the update question on the main menu hid the mouse pointer. The pointer now shows on it (as big at 4K as at
   1080p), and pointing at Yes, No or Never Show Again chooses it.
 - Fixed: the outlines, shadows and glow of the menu text (main menu, pause menu, Options) had stair steps on big
   screens: the game drew text bigger than 48 pixels from small pictures blown up. Menu text up to 4K is now drawn at
   its own size (sharper edges, smooth outlines).
-- Changed: the setting **Multiplayer: Your Character** (Your Character Online in the MULTIPLAYER tab) is now
-  **Online Character**, with **Story** and **Separate** in place of Story Character and Multiplayer Character, which
-  read as if it were naming your character; Multiplayer Character: Starts As is **Separate Character: Starts As**. The
-  setting itself is the same (`Character` under `[Multiplayer]` in the INI).
-- Fixed: DirectX 11 could stay at 40 to 50 fps with the graphics card half idle (issue #51). The SSD stutter fix waited
-  for the GPU's small read-backs without sending it the work they were waiting on; on some drivers that work did not go
-  until the wait ran out, every frame, and the late results made the game hold back as well. It now sends the work
-  first, and if results still keep coming late it leaves the read-backs to the game (as without the fix). Vulkan was
-  not affected.
-- Changed: changing **Online Character** asks first: Switch to Separate or Keep Story (and back the other way), with
-  Keep picked to start, so a press by mistake does not swap the character you bring online. In Options and F10 the
-  question comes when you close the menu.
 - Changed: the title screen's menu (Continue Game to Exit to Desktop) sits higher and a little to the right, clear
   of the bottom of the screen.
 - Changed: the pause menu's MULTIPLAYER tab sits higher, so 8 rows (8 players) end above the bottom of the screen.
