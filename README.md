@@ -143,11 +143,12 @@ Features
   Cracks** off hides the cracked-glass art at the corners while keeping the health bar, gauge and minimap.
 - **Ultrawide:** on 21:9 and 32:9 screens the game drew a 16:9 picture with black bars at the sides; now the
   picture fills the screen's width and shows more at the sides, with the same height as at 16:9 (Hor+).
-- **Anti-aliasing:** **TAA** by default: the mod's own temporal anti-aliasing. The camera visits eight places inside
-  each pixel and the mod keeps its own picture of the past frames, so every pixel holds eight samples; the past is
-  checked against the current frame (no ghost trails), and it stays on while the camera moves (the mod works out the
-  camera's motion for every pixel). None of the game's SMAA passes run with it. **TAA Sharpness** brings back the detail it
-  softens, and **SMAA Fallback** runs the mod's SMAA (below) on every frame before TAA blends them: still pictures get
+- **Anti-aliasing:** **TAA** by default: the mod's own temporal anti-aliasing. The camera visits sixteen places spread
+  over each pixel and the mod keeps its own picture of the past frames, so a still picture builds up sixteen samples a
+  pixel, close to a picture rendered at 1.5 times the resolution. The past follows the game's motion vectors and the
+  depth buffer, is checked against the current frame (no ghost trails) and starts fresh where something comes out from
+  behind something else. None of the game's SMAA passes run with it. **TAA Sharpness** sharpens the 3D picture before
+  the HUD is drawn, and **SMAA Fallback** runs the mod's SMAA (below) on every frame before TAA blends them: still pictures get
   SMAA's edges too, and where TAA has no past frames to blend (fast motion, things coming into view, the frame after a
   cut) the edges stay smooth. **SMAA T2x** is the game's
   own temporal anti-aliasing (SMAA on every frame plus the frame before, two samples a pixel), with the mod's resolve
@@ -161,7 +162,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.14 --> 2.15): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.15 --> 2.16): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -712,7 +713,7 @@ Credits
 [GamepadMotionHelpers](https://github.com/JibbSmart/GamepadMotionHelpers) and
 [DXVK](https://github.com/doitsujin/dxvk); P2P and the world list through Iron Brigade Reborn's `ibr_net.dll`
 ([iroh](https://github.com/n0-computer/iroh) and [Nostr](https://github.com/nostr-protocol/nostr) crates); the
-TAA sharpening follows AMD FidelityFX CAS and the FXAA pass follows Timothy Lottes' FXAA 3.11. Gyro aiming found where
+TAA Sharpness is AMD FidelityFX Super Resolution 1's RCAS and the FXAA pass follows Timothy Lottes' FXAA 3.11. Gyro aiming found where
 the game keeps its camera's angles thanks to [Gyro4All](https://github.com/gfgerard/Gyro4All)'s research (no code from
 it is in the mod). Licences in `THIRD-PARTY-NOTICES.txt`. Sunset Overdrive belongs to Insomniac
 Games and Microsoft; this project is not affiliated with them.
@@ -722,6 +723,33 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.16**
+- Fixed: the update question on the main menu hid the mouse pointer. The pointer now shows on it (as big at 4K as at
+  1080p), and pointing at Yes, No or Never Show Again chooses it.
+- Fixed: the outlines, shadows and glow of the menu text (main menu, pause menu, Options) had stair steps on big
+  screens: the game drew text bigger than 48 pixels from small pictures blown up. Menu text up to 4K is now drawn at
+  its own size (sharper edges, smooth outlines).
+- Changed: the pause menu's MULTIPLAYER tab sits higher, so 8 rows (8 players) end above the bottom of the screen.
+- Changed: the map's collectible icons (balloons, cameras, phones, shoes, signs and the rest) were blurry and blocky,
+  most of all zoomed in; they are now drawn at 4 times their size and stay sharp like the map's other icons.
+- Changed: **TAA** rebuilt, and each part measured against a picture rendered at 1.5 times the resolution:
+  - Fixed: TAA was soft even standing still (since 2.12). The game's motion vectors include the camera's jitter, so the
+    past frames were moved by up to half a pixel every frame. A still picture is now as sharp as the 1.5 times picture
+    (TAA Sharpness at its default), where 2.15 kept about 70% of its fine detail.
+  - Fixed: the camera's jitter covered only part of each pixel (35% in 2.15). The sixteen places now cover the whole
+    pixel, so thin wires, railings and roof edges come out smooth.
+  - Fixed: TAA read an empty depth buffer, so where something came out from behind something else (the hero's outline
+    while the camera turns), it took the past of what had covered it. It starts fresh there now, and edges move with
+    what is in front of them.
+  - Changed: still edges shimmer about a sixth as much as with SMAA T2x and a tenth as much as with 2.15's TAA. While
+    the camera turns, TAA is as steady as 2.15's and sharper, and steadier at 30 FPS.
+  - Changed: TAA Sharpness sharpens the 3D picture before the HUD, menus and subtitles are drawn (it sharpened those
+    too), with AMD's RCAS from FSR 1, which never overshoots (no halos).
+  - Changed: textures are a little sharper with TAA (the world's textures come from a finer mip level, as they would
+    when supersampling).
+  - About 0.55 ms of GPU time at 4K on the test PC (0.13 ms at 1080p), plus 0.1 ms for TAA Sharpness.
+- Changed: everyone needs 2.16 to play together.
 
 **2.15**
 - Fixed: **Back to Single Player** in the pause menu's MULTIPLAYER tab did nothing (the menu stayed open and the

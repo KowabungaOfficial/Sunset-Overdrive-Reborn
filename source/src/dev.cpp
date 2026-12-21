@@ -196,6 +196,12 @@ static void Run(char* line) {
     else if (IEquals(cmd, "trig") && a1 && a2) { int v = atoi(a2); bool L = toupper(*a1) == 'L'; DevPad(0, 0, 0, 0, 0, L ? v : 0, L ? 0 : v); Sleep(a3 ? atoi(a3) : 300); DevPad(0, 0, 0, 0, 0, 0, 0); Sleep(100); }
     else if (IEquals(cmd, "key") && a1) Key(Vk(a1), a2 ? atoi(a2) : 120);
     else if ((IEquals(cmd, "shot") || IEquals(cmd, "shotui")) && a1) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dev_%s.jpg", ModDir(), a1); RequestScreenshotTo(p, IEquals(cmd, "shotui")); Sleep(1500); }
+    else if (IEquals(cmd, "crop")) { extern void DevShotCrop(int, int, int, int); DevShotCrop(a1 ? atoi(a1) : 0, a2 ? atoi(a2) : 0, a3 ? atoi(a3) : 0, a4 ? atoi(a4) : 0); }
+    else if (IEquals(cmd, "pngseq") && a1) {      // n frames one after another (full size, or the crop): dev_<name>_<i>.png
+        extern LONG ScreenshotsTaken(); int n = a2 ? atoi(a2) : 4; if (n < 1) n = 1; if (n > 16) n = 16;
+        for (int i = 0; i < n; i++) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dev_%s_%d.png", ModDir(), a1, i); LONG was = ScreenshotsTaken(); RequestScreenshotTo(p, false);
+            for (int t = 0; t < 2000 && ScreenshotsTaken() == was; t++) Sleep(1); }
+        Sleep(1500); }
     else if ((IEquals(cmd, "png") || IEquals(cmd, "pngui")) && a1) { char p[MAX_PATH]; snprintf(p, sizeof p, "%s\\dev_%s.png", ModDir(), a1); RequestScreenshotTo(p, IEquals(cmd, "pngui")); Sleep(2500); }   // full size
     else if (IEquals(cmd, "fakename") && a1) { extern int g_fakeNameFrom; g_fakeNameFrom = atoi(a1); }   // test players named "Player <n>", "Player <n+1>"... (0: "Tester <n>")
     else if (IEquals(cmd, "set") && a1 && a2) { if (SetSettingByName(a1, a2)) { extern volatile LONG g_hudGen; InterlockedIncrement(&g_hudGen); D3DSettingsChanged(); UpdateGameHooks(); DisplayApply(); ApplyResolution(); } else Log("dev: no setting %s", a1); }
@@ -333,6 +339,10 @@ static void Run(char* line) {
     else if (IEquals(cmd, "skipps")) { extern void DevSkipPS(const char*); DevSkipPS(a1); }
     else if (IEquals(cmd, "smaatrace")) { extern volatile LONG g_devSmaaTrace; InterlockedExchange(&g_devSmaaTrace, 1); Log("dev: SMAA trace armed (Anti-aliasing must be SMAA)"); }
     else if (IEquals(cmd, "viewdump")) { extern void DevViewDump(const char*); DevViewDump(a1); }
+    else if (IEquals(cmd, "taajit") && a1) { extern void DevTaaJitter(int, float); DevTaaJitter(atoi(a1), a2 ? (float)atof(a2) : 0.f); }
+    else if (IEquals(cmd, "taanew") && a1) { extern void DevTaaNew(int); DevTaaNew(atoi(a1)); Sleep(100); }
+    else if (IEquals(cmd, "mipbias") && a1) { extern void DevMipBias(float); DevMipBias((float)atof(a1)); Sleep(100); }
+    else if (IEquals(cmd, "gputime")) { extern void DevGpuTime(); DevGpuTime(); }
     else if (IEquals(cmd, "taadef")) { extern void DevTaaDefs(const char*); DevTaaDefs(a1 ? a1 : ""); Sleep(200); }
     else if (IEquals(cmd, "stickhold") && a1 && a2 && a3) { DevPadConnect(); int x = (int)(atof(a2) * 32767), y = (int)(atof(a3) * 32767); bool L = toupper(*a1) == 'L';
         DevPad(0, L ? x : 0, L ? y : 0, L ? 0 : x, L ? 0 : y, 0, 0); }      // the stick stays there (stickoff lets go)
