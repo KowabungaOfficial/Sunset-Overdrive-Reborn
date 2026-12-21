@@ -118,7 +118,8 @@ static void* Hook_OpenFile(void* self, const char* path) {
     if (path) Log("dev: menu open %s", path);
 #endif
     if (path && IsOptionsMenu(path)) ((CacheMovie_t)(Base() + kCacheMovie))(path);
-    if (path) { size_t n = strlen(path); if (n >= 15 && !_stricmp(path + n - 15, "lobby/title.gfx")) { extern void ChaosTitle(); ChaosTitle(); } }
+    if (path) { size_t n = strlen(path); if (n >= 15 && !_stricmp(path + n - 15, "lobby/title.gfx")) { extern void ChaosTitle(); ChaosTitle(); }
+                if (n >= 32 && !_stricmp(path + n - 32, "riotsquad/riotvotetocontinue.gfx")) { extern void ChaosRoundEnd(); ChaosRoundEnd(); } }
     return o_OpenFile(self, path);
 }
 

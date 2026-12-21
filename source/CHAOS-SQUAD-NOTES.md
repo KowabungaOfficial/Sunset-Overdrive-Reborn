@@ -575,3 +575,95 @@ The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, i
   `ERROR_SERVERDC` ("Connection to the server has been lost", lobby/Error.gfx) through the popup manager. That popup
   stayed on the screen of the next match's host, over the match. When the mod handles the loss (a link role, a link lost
   in the last seconds, or the host gone), the hook sets the state and shows nothing.
+- More cases over P2P with three copies: a player joining a match already on (no first-mission steps for them), a
+  dropped connection (`linkdrop`), Back to Single Player, the host leaving with one guest left, and matchmaking from
+  inside a world. A dropped connection went down the "host left" path (the host's match skipped for 2 minutes, the
+  player hosting alone); `LinkHostLeft()` and `LinkKickedRecently()` now tell the cases apart, and a lost connection
+  looks for the host's match first.
+
+## Mod 2.13: the riot's later worlds
+
+- The riot's own mission start is `StartMission` from +0x55fd57: it puts the mission's star up (the mission's state
+  becomes 1). A vote at the star starts the mission without a `StartMission` (its cutscene plays), except Night
+  Defense, which starts `RS_DUMMY_NIGHT_MISSION` from +0x124763b.
+- After a mission the riot shows `RiotObjectiveCompleteMenu`, then `RiotObjectiveVotingMenu` (13 s), then starts the
+  next mission from +0x55fd57. The developer build's `ff complete <name>` (the game's `CompleteMission`) on the riot's
+  current mission runs that flow; on a mission that is not up it changes nothing.
+- `RS_A1_NIGHT_DEFENSE` moves the squad to its site in the same world. `RS_A1_DEFEND_GUMBO` loads a new world (its
+  loading screen: "Traps will take damage from OD") with a fresh `GameManagerRiotSquad`, whose area mission (+0xa8) is
+  0 at first.
+- The mod started the riot on every Chaos Squad world whose riot had no area mission after 4 s, with the match's
+  missions set back to not started (2.13). In Defend Gumbo's world that threw the squad back to the first area's
+  mission, and a friend loading into the mission waited at load step 12 for good (39 zones asked for, never loaded).
+  The riot is now started only in the match's first world (until the title screen or a world that is no match); in a
+  later world with a Chaos Squad mission under way (state 1) the riot is the game's, and with none after 20 s it is
+  started as before. Tested: the riot voted Defend Gumbo, the host's world loaded, the mod left it, both friends
+  loaded in within 2 s, and the mission's fight went on.
+- A friend who joined while the host's riot was in a mission saw their game ask the host for a hero about 12 times a
+  second for 6 s (the host answered each, placing it beside its hero); it stopped once their world was in.
+
+## Mod 2.13: heroes at the middle of the map, two saves in one second, and the network tests
+
+- A hero is made by 0x1290160 (the hero system, the player's ID, a handle to a spawn place, a matrix, a flag). The
+  spawn it asks for (0x1269990) resolves the handle with 0x12543c0 (the code at 0x1290d75): a spawn place in this game's world gives the hero its place; with none, the hero goes to the
+  matrix. Making heroes at a world load (0x12902f0) passes the riot's spawn point (vtable slot 17, 0x559160, called at
+  0x1290410) as the handle and the identity matrix (0x2448020..0x244b6b0), so the matrix the spawn point fills
+  (rsp+0xa0) is never used. A respawn (the riot's respawn countdown 0x4b4800 -> 0x1293dc0 -> "spawn me" 0x12ab180; the
+  answer reaches 0x1293ce8 -> 0x1290160) works the same way.
+- A friend's game loads the city around the host's hero. A match some minutes in has its spawn places in another
+  area: the handle led to nothing there, the hero was made at the identity matrix (0 0 -1, under the city), fell, died
+  after about 4 s, asked to spawn again, got the same place, and so on (heroes at 0 -100 -2, -3, ...), about 12 a
+  second, until the game crashed at Sunset.exe+0x17f09c8 (reading 8) some seconds later. Seen joining with an invite
+  code 6 minutes in, joining again after a 25 s outage, and after hosting a match of one's own first. The mod hooks
+  0x1290160: in a match, on a friend's game, a hero whose spawn place is not in this world (or is at the middle of the
+  map) and whose matrix is at the middle of the map is made beside the host's hero (LinkHostPos) with no spawn place.
+  The guest-side edit of the spawn point's matrix (2.13 before this) had no effect and is gone; the host's answer to a
+  friend's request still puts its place beside the host. Tested: a clean leave and join again 6 minutes in (the hook
+  placed the hero, no second request), matchmaking into a match already on, and a 25 s outage.
+- In a session (a friend's game, a Chaos Squad match) the mod saves the character as the connection ends and the game
+  saves too. Two saves in one second have the same name; the game then deletes "the save before", which was the one it
+  had just written, and the session had no save left ("the session wrote no save"): the guests' earnings were lost
+  every time the host left (seen 5 times). The session's delete hook now keeps a save written in the last 10 s, as the
+  player's own folder already did (JustWritten / WrittenJustNow).
+- The developer build's link can simulate the network for testing: `netsim <delay ms> <jitter ms> <loss %> <dup %>`
+  (on frames received; game packets, the link's `tUdp` frames, can be lost, duplicated and reordered; its other frames
+  only wait), `outage <ms>` (nothing read or sent; the link drops after 20 s), `stats [s]` (memory, handles, threads,
+  CPU, link traffic, round trip from the link's pings, frames per second, longest frame), `savefail [mod] <n>` (the next
+  n save writes fail as on a full disk: the game's, or the mod's own), `savenow [n]`, `hitch <ms> [times] [every ms]`
+  (frames that take that long), `heroes` (every hero and where), `ff complete riot` (the Chaos Squad mission under way),
+  `chaos start <name>` and `ifhost` / `ifguest <command>`.
+- Network results with three copies (both ends of a link simulate, so a delay of d gives a round trip of about 2d):
+  round trips of 31, 62, 125, 219-250 and 531-578 ms; game packet loss of 1, 5, 10 and 25% (round trip 125 ms); jitter
+  of 60 ms with 10% duplicates. Nothing dropped, no stuck load; at 550 ms the host finished the riot's mission and both
+  friends got the objective screen, the vote and the next mission in step. A 5 s outage: no effect. A 25 s outage: the
+  friend's game gave up after about 15 s, the host's link after 20 s; the friend was back in the match 7 s after the
+  outage (matchmade) or joined again from the title screen (invite code). The host's game closed outright: the friends
+  saved their characters, tried 4 times and stayed in their own games.
+- Frame rates (one copy at 30, 60 or uncapped, the others at 30 to 240): a hero running from a standstill covered
+  6.6 to 6.8 m in the first 1.32 s at 30, 60 and 120 fps and ran 6.0 m/s; the other copies saw it about 0.3 s behind,
+  always moving forward, and where it stopped to the centimetre. A host stalling 400 ms at a time (six times) and a
+  player stalling 1 s while running: no jumps back, same end positions. At a 60 fps cap the frame times were 16.67 ms
+  to the 99.9th percentile.
+- Save files: a save the game cannot read (no "1TAD", or the CRC-64 at its end wrong; empty) stays out of the game's
+  save list (the FindFirstFile/FindNextFile hooks); when the newest save cannot be read, the save the game goes to
+  delete next stays; NewestUnder (a session's start and end) passes over such saves; the character's save after a
+  session is written to "<name>.writing" and renamed.
+- A round's end: after the round's last mission (Night Defense here) the riot shows `RiotObjectiveCompleteMenu`,
+  `RiotPersonalRewardMenu` (about a minute), then `RiotVoteToContinue`, and the host's game loads a new world for the
+  next round (a fresh `GameManagerRiotSquad`; the mod leaves the riot to the game there). While the host's world loads,
+  its new hero is at the middle of the map (0 -98 1, then put at the start place some seconds later), and that is what
+  the host's link tells the friends: their worlds loaded around it (`Hook_MapFind`, `Hook_Focus`) and waited 23 s at
+  load step 12. A host position within 4 m of the middle (x and z) now counts as none: the game's own start place is
+  used (-632 0 321 here, where the host's hero then appeared), and the friends were in within 1.5 s. The follow-the-
+  host warp (coop.cpp) also skips a host there, and `Hook_MakeHero` only places a hero beside a host that has a place.
+- The second round stalled: after `RiotVoteToContinue` the old riot manager's host start (+0x55f650) starts the next
+  round's first mission (`StartMission` from +0x55fd57, state 1) and the save is written; then the new world loads, its
+  new manager's host start finds that mission started and starts nothing (+0xa8 stays 0), and the mod's later-world
+  rule saw "a Chaos Squad mission under way" and left the riot to the game. `RiotVoteToContinue.gfx` opening (menu.cpp's
+  file hook) now clears `s_riotStarted`, so the next world is handled as the match's first (its missions set back, the
+  riot started). Tested: round 2 got its area mission and the missions after it went on as in round 1.
+- coop.cpp's `FindPair` took the first other hero as the host's; with three players that was often the other friend's
+  (a friend 200 m behind the host was never brought along in round 2). It now takes the other hero nearest to where the
+  host's link says the host is.
+- Not tested here: real routers (strict NAT, CGNAT, firewalls) and two PCs over the internet; the copies talk through
+  the loopback and the P2P relays.

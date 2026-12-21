@@ -14,6 +14,7 @@
 //    is in use the game sees only that folder: its save list, the save it loads, every save it writes and every one it
 //    deletes (a deleted one goes to its Old folder, the last 20 kept), so the player's story saves are left alone.
 #include "common.h"
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -32,7 +33,7 @@ static inline bool ProfMode() { return s_profOn && !Session(); }
 static inline bool Redirected() { return s_profOn || Session(); }
 static inline const wchar_t* RedirectBase() { return Session() ? s_sess : s_prof; }
 static inline const wchar_t* RedirectName() { return Session() ? L"this game's session saves" : L"your multiplayer character"; }
-static void SessionStart(); static void SessionEnd();
+static void SessionStart(); static void SessionEnd(); static void SessionNoteChaos();
 bool SavesSessionOn() { return Session(); }
 
 bool SavesGuest() { return s_isGuest != 0; }
@@ -129,6 +130,7 @@ void SavesSetChaos(bool on) {
                : "Saves: the Chaos Squad match is over");
         if (on) s_sessChaos = true;
         if (!was && Session()) SessionStart(); else if (was && !Session()) SessionEnd();
+        else if (on) SessionNoteChaos();
     }
 }
 
@@ -284,27 +286,62 @@ static bool ReadAll(const wchar_t* path, std::string& out) {
     if (ok) { out.resize((size_t)sz.QuadPart); DWORD got = 0; ok = ReadFile(h, &out[0], (DWORD)out.size(), &got, nullptr) && got == out.size(); }
     CloseHandle(h); return ok;
 }
+#ifdef SOR_DEV
+static bool DevFailTake(const wchar_t* name);
+#endif
+// A new save (never one that is there already), written whole or not at all: into "<name>.writing" first (not a .save,
+// so the game never lists it), then renamed. A game closed or a PC switched off in the middle leaves no half save that
+// the title screen would take for the newest one.
 static bool WriteAll(const wchar_t* path, const std::string& d) {
-    t_keeping++; HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr); t_keeping--;
+    if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) { SetLastError(ERROR_FILE_EXISTS); return false; }
+    wchar_t tmp[MAX_PATH]; if (_snwprintf(tmp, MAX_PATH, L"%ls.writing", path) < 0) return false; tmp[MAX_PATH - 1] = 0;
+    struct Guard { Guard() { t_keeping++; } ~Guard() { t_keeping--; } } guard;
+    DeleteFileW(tmp);       // one left by a game closed while writing
+    HANDLE h = CreateFileW(tmp, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
-    DWORD put = 0; bool ok = WriteFile(h, d.data(), (DWORD)d.size(), &put, nullptr) && put == d.size(); FlushFileBuffers(h); CloseHandle(h);
-    if (!ok) { t_keeping++; DeleteFileW(path); t_keeping--; }
+    DWORD put = 0; bool ok;
+#ifdef SOR_DEV
+    if (DevFailTake(path)) { WriteFile(h, d.data(), (DWORD)(d.size() / 2), &put, nullptr); SetLastError(ERROR_DISK_FULL); ok = false; } else
+#endif
+    ok = WriteFile(h, d.data(), (DWORD)d.size(), &put, nullptr) && put == d.size();
+    DWORD e = GetLastError(); ok = FlushFileBuffers(h) && ok; CloseHandle(h);
+    if (ok && !MoveFileExW(tmp, path, MOVEFILE_WRITE_THROUGH)) { e = GetLastError(); ok = false; }
+    if (!ok) { DeleteFileW(tmp); SetLastError(e); }
     return ok;
 }
 // The newest save one folder down (base\<id>\*.save): its full path (false: none).
+static bool BrokenSave(const wchar_t* dir, const WIN32_FIND_DATAW* fd);
+static ULONGLONG FtU(const FILETIME& f) { return ((ULONGLONG)f.dwHighDateTime << 32) | f.dwLowDateTime; }
+// (A save that cannot be read, BrokenSave below, is passed over: the newest whole one.)
 static bool NewestUnder(const wchar_t* base, wchar_t* out) {
-    wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", base); WIN32_FIND_DATAW d; FILETIME bt = {}; bool any = false;
+    struct One { ULONGLONG t; std::wstring sub; WIN32_FIND_DATAW e; }; std::vector<One> all;
+    wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", base); WIN32_FIND_DATAW d;
     t_keeping++; HANDLE h = FindFirstFileW(pat, &d);
     if (h != INVALID_HANDLE_VALUE) {
         do if ((d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && d.cFileName[0] != L'.' && _wcsicmp(d.cFileName, L"Old")) {
-            wchar_t sub[MAX_PATH], one[MAX_PATH]; _snwprintf(sub, MAX_PATH, L"%ls%ls\\", base, d.cFileName);
+            wchar_t sub[MAX_PATH]; _snwprintf(sub, MAX_PATH, L"%ls%ls\\", base, d.cFileName);
             wchar_t p2[MAX_PATH]; _snwprintf(p2, MAX_PATH, L"%ls*.save", sub); WIN32_FIND_DATAW e; HANDLE g = FindFirstFileW(p2, &e);
-            if (g != INVALID_HANDLE_VALUE) { do if (!(e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !IsPrefs(e.cFileName) && CompareFileTime(&e.ftLastWriteTime, &bt) > 0) {
-                bt = e.ftLastWriteTime; _snwprintf(one, MAX_PATH, L"%ls%ls", sub, e.cFileName); wcscpy(out, one); any = true; } while (FindNextFileW(g, &e)); FindClose(g); }
+            if (g != INVALID_HANDLE_VALUE) { do if (!(e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !IsPrefs(e.cFileName)) all.push_back({ FtU(e.ftLastWriteTime), sub, e });
+                while (FindNextFileW(g, &e)); FindClose(g); }
         } while (FindNextFileW(h, &d));
         FindClose(h);
     }
-    t_keeping--; return any;
+    t_keeping--;
+    std::sort(all.begin(), all.end(), [](const One& x, const One& y) { return x.t > y.t; });
+    for (const One& x : all) if (!BrokenSave(x.sub.c_str(), &x.e)) { _snwprintf(out, MAX_PATH, L"%ls%ls", x.sub.c_str(), x.e.cFileName); return true; }
+    return false;
+}
+// Whether the newest save in the folder of this one (other than it) cannot be read: the game's last save was not
+// written whole (a full disk), so the save the game goes to delete next is the last whole one.
+static bool NewestIsBroken(const wchar_t* path) {
+    wchar_t dir[MAX_PATH]; wcsncpy(dir, path, MAX_PATH - 1); dir[MAX_PATH - 1] = 0; for (wchar_t* c = dir; *c; c++) if (*c == L'/') *c = L'\\';
+    wchar_t* sl = wcsrchr(dir, L'\\'); if (!sl) return false; sl[1] = 0; const wchar_t* me = wcsrchr(path, L'\\') ? wcsrchr(path, L'\\') + 1 : path;
+    wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*.save", dir); WIN32_FIND_DATAW e, best = {}; bool any = false;
+    t_keeping++; HANDLE g = FindFirstFileW(pat, &e);
+    if (g != INVALID_HANDLE_VALUE) { do if (!(e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !IsPrefs(e.cFileName) && _wcsicmp(e.cFileName, me) && (!any || FtU(e.ftLastWriteTime) > FtU(best.ftLastWriteTime))) { best = e; any = true; }
+        while (FindNextFileW(g, &e)); FindClose(g); }
+    t_keeping--;
+    return any && BrokenSave(dir, &best);
 }
 static void FromFile(wchar_t* out) { _snwprintf(out, MAX_PATH, L"%lsfrom.txt", s_sess); }
 // The session's saves go to OldSaves\Sessions (the last 500 saves are kept there with the others).
@@ -320,8 +357,15 @@ static void SessionToOld() {
     FindClose(h);
 }
 static wchar_t s_from[MAX_PATH];        // the save the session started from
+static void SessionLeftover(bool inRun);
+// A session that became a Chaos Squad match (a lobby, then the match): the note left for an unwritten save says so too.
+static void SessionNoteChaos() {
+    if (!*s_from) return; wchar_t ff[MAX_PATH]; FromFile(ff);
+    if (FILE* f = _wfopen(ff, L"wb")) { char u[MAX_PATH * 3]; WideCharToMultiByte(CP_UTF8, 0, s_from, -1, u, sizeof u, nullptr, nullptr); fprintf(f, "%s\n1\n", u); fclose(f); }
+}
 static void SessionStart() {
     const wchar_t* base = s_profOn ? s_prof : s_root; *s_from = 0; s_sessChaos = s_chaos != 0;
+    SessionLeftover(true);               // an earlier session whose save could not be written then
     SessionToOld();                      // what an earlier session left
     if (!NewestUnder(base, s_from)) { Log("Saves: a session starts, and your character has no save yet: its saves stay in the session"); return; }
     MakeDirs(s_sess); wchar_t ff[MAX_PATH]; FromFile(ff);
@@ -361,14 +405,42 @@ static void SessionEnd() {
     InterlockedExchange(&s_afterProfile, 1);
 }
 // At the start: a session that did not end (the game closed in it) gets the character's save written now.
-static void SessionLeftover() {
+// (inRun: a session of this run whose save could not be written when it ended, a full disk: tried again before the next)
+static void SessionLeftover(bool inRun) {
     wchar_t ff[MAX_PATH]; FromFile(ff); FILE* f = _wfopen(ff, L"rb"); if (!f) return;
     char u[MAX_PATH * 3] = ""; int chaos = 0; if (fgets(u, sizeof u, f)) { size_t l = strlen(u); while (l && (u[l - 1] == '\n' || u[l - 1] == '\r')) u[--l] = 0; } if (fscanf(f, "%d", &chaos) != 1) chaos = 0; fclose(f);
     wchar_t from[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, u, -1, from, MAX_PATH);
-    Log("Saves: the game closed during a session last time: your character's save is written now");
+    Log(inRun ? "Saves: your character's save from the last session was not written when it ended: it is written now"
+              : "Saves: the game closed during a session last time: your character's save is written now");
     if (WriteCharacterSave(from, chaos != 0)) { SessionToOld(); t_keeping++; DeleteFileW(ff); t_keeping--; }
+    else if (inRun) Log("Saves: it still could not be written: that session's saves are kept in OldSaves\\Sessions");
 }
 
+#ifdef SOR_DEV
+// Developer: "savefail <n>": the game's next n save files opened for writing cannot be written (WriteFile fails with
+// ERROR_DISK_FULL, as on a full disk; the file is left as it was opened, empty).
+static volatile LONG s_failSaves = 0; static HANDLE s_failing[8]; static SRWLOCK s_failLock = SRWLOCK_INIT;
+static volatile LONG s_failMod = 0;
+void SavesDevFail(int n, bool mod) { InterlockedExchange(mod ? &s_failMod : &s_failSaves, n); Log("dev: the next %d save file(s) %s writes will fail (disk full)", n, mod ? "the mod" : "the game"); }
+typedef BOOL (WINAPI *WriteFile_t)(HANDLE, LPCVOID, DWORD, LPDWORD, LPOVERLAPPED); static WriteFile_t o_WriteFile;
+static BOOL WINAPI Hook_WriteFile(HANDLE h, LPCVOID b, DWORD n, LPDWORD put, LPOVERLAPPED ov) {
+    if (s_failing[0] || s_failing[1]) { bool hit = false; AcquireSRWLockShared(&s_failLock); for (HANDLE x : s_failing) if (x && x == h) hit = true; ReleaseSRWLockShared(&s_failLock);
+        if (hit) { if (put) *put = 0; SetLastError(ERROR_DISK_FULL); static int shown = 0; if (shown++ < 20) Log("dev: a save write failed on purpose (disk full)"); return FALSE; } }
+    return o_WriteFile(h, b, n, put, ov);
+}
+static bool DevFailTake(const wchar_t* name) {     // the mod's own save writes (the character's save after a session)
+    if (s_failMod <= 0) return false; InterlockedDecrement(&s_failMod);
+    Log("dev: %ls will not be written (disk full, half of it written first)", wcsrchr(name, L'\\') ? wcsrchr(name, L'\\') + 1 : name); return true;
+}
+static HANDLE FailIfAsked(HANDLE h, LPCWSTR name, bool writes) {
+    if (!writes || h == INVALID_HANDLE_VALUE || s_failSaves <= 0) return h;
+    size_t l = wcslen(name); if (l < 5 || _wcsicmp(name + l - 5, L".save") || wcsstr(name, L"userprefs")) return h;
+    InterlockedDecrement(&s_failSaves);
+    AcquireSRWLockExclusive(&s_failLock); static int k = 0; s_failing[k++ % 8] = h; ReleaseSRWLockExclusive(&s_failLock);
+    Log("dev: %ls will not be written (disk full)", wcsrchr(name, L'\\') ? wcsrchr(name, L'\\') + 1 : name);
+    return h;
+}
+#endif
 static HANDLE WINAPI Hook_CreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags, HANDLE tmpl) {
     if (t_keeping) return o_CreateFileW(name, access, share, sa, disp, flags, tmpl);
     wchar_t g[MAX_PATH];
@@ -381,9 +453,13 @@ static HANDLE WINAPI Hook_CreateFileW(LPCWSTR name, DWORD access, DWORD share, L
             if (s_profOn && MapTo(s_prof, name, g)) { wchar_t nw[MAX_PATH]; if (StaleSave(g, nw)) wcscpy(g, nw); return o_CreateFileW(g, access, share, sa, disp, flags, tmpl); }
         } else if (writes || s_profOn || GetFileAttributesW(g) != INVALID_FILE_ATTRIBUTES) {
             if (writes) MakeDirs(g);
+            if (writes && disp != OPEN_EXISTING) if (const wchar_t* rel = SaveRel(name)) JustWritten(rel);     // (a second save in the same second has the same name)
             wchar_t nw[MAX_PATH]; if (!writes && ProfMode() && StaleSave(g, nw)) wcscpy(g, nw);
             static int shown = 0; if ((writes || s_profOn) && shown++ < 40) Log("Saves: save %s %ls (%ls)", writes ? "written to" : "read from", RedirectName(), g + wcslen(RedirectBase()));
             HANDLE rh = o_CreateFileW(g, access, share, sa, disp, flags, tmpl); FTRACE("open (redirected)", name, g, rh != INVALID_HANDLE_VALUE);
+#ifdef SOR_DEV
+            rh = FailIfAsked(rh, g, writes);
+#endif
             return rh;
         }
     }
@@ -399,6 +475,7 @@ static HANDLE WINAPI Hook_CreateFileW(LPCWSTR name, DWORD access, DWORD share, L
         if (const wchar_t* rel = SaveRel(name)) { KeepOld(name, rel, false); JustWritten(rel); }     // about to be written over
 #ifdef SOR_DEV
     { extern void IoOpened(LPCWSTR, DWORD, HANDLE, void*); HANDLE h = o_CreateFileW(name, access, share, sa, disp, flags, tmpl); DWORD e = GetLastError(); IoOpened(name, flags, h, __builtin_return_address(0));
+      h = FailIfAsked(h, name, (access & (GENERIC_WRITE | FILE_WRITE_DATA)) && (disp == CREATE_ALWAYS || disp == CREATE_NEW || disp == TRUNCATE_EXISTING || disp == OPEN_ALWAYS));
       char op[48]; snprintf(op, sizeof op, "open(access %lx, disp %lu)", access, disp); FTRACE(op, name, nullptr, h == INVALID_HANDLE_VALUE ? -(long long)e : 1); SetLastError(e); return h; }
 #endif
     return o_CreateFileW(name, access, share, sa, disp, flags, tmpl);
@@ -409,9 +486,19 @@ static BOOL WINAPI Hook_DeleteFileW(LPCWSTR name) {
     wchar_t g[MAX_PATH];
     if (Redirected() && GuestPath(name, g)) {
         if (ProfMode()) { ProfileKeepOld(g); return TRUE; }
+        if (const wchar_t* rel = SaveRel(name)) if (WrittenJustNow(rel) && GetFileAttributesW(g) != INVALID_FILE_ATTRIBUTES) {
+            // two saves in one second (the mod's save as the connection ended, and the game's own) have one name: the game
+            // then deleted "the save before", which was the one it had just written, and the session had no save left
+            // (the character's earnings in the match were lost)
+            static int told = 0; if (told++ < 8) Log("Saves: the game saved twice in one second and went to delete the save it had just written in the session (%ls): it stays", rel);
+            return TRUE; }
+        if (NewestIsBroken(g)) { Log("Saves: the game's newest save in the session could not be written whole: the one before it stays (%ls)", g + wcslen(RedirectBase())); return TRUE; }
         static int told = 0; if (told++ < 12) Log("Saves: the game deleted a save in a session: only the copy in %ls was removed (%ls)", RedirectName(), g + wcslen(RedirectBase()));
         o_DeleteFileW(g); return TRUE; }
     if (const wchar_t* rel = SaveRel(name)) {
+        if (NewestIsBroken(name) && GetFileAttributesW(name) != INVALID_FILE_ATTRIBUTES) {
+            Log("Saves: the game's newest save could not be written whole (a full disk?): the save before it, which the game went to delete, stays in your save folder (%ls)", rel);
+            return TRUE; }
         if (WrittenJustNow(rel) && GetFileAttributesW(name) != INVALID_FILE_ATTRIBUTES) {
             static int told = 0; if (told++ < 8) Log("Saves: the game saved twice in one second and went to delete the save it had just written (%ls): it stays", rel);
             return TRUE;
@@ -490,24 +577,67 @@ static BOOL WINAPI Hook_GetFileAttributesExW(LPCWSTR name, GET_FILEEX_INFO_LEVEL
 static bool IsSaveName(const wchar_t* n) {
     size_t l = wcslen(n); return l > 5 && !_wcsicmp(n + l - 5, L".save");
 }
-static bool Hidden(const WIN32_FIND_DATAW* fd) { return !(fd->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !IsSaveName(fd->cFileName); }
+// A .save that cannot be a whole save (empty, cut short or damaged: the game or the PC stopped while it was being
+// written, or a disk was full): the game shows "corrupted save" for it, and when it is the newest one CONTINUE takes it
+// and fails, though the save before it is fine. Such a save stays out of the list too (the file stays where it is).
+// The test is the game's own: the "1TAD" header and the CRC-64 at the end. A save the game has open for writing cannot
+// be read here and is left in the list. Results are kept by name, size and time.
+static bool BrokenSave(const wchar_t* dir, const WIN32_FIND_DATAW* fd) {
+    if (!*dir || IsPrefs(fd->cFileName)) return false;
+    struct Seen { wchar_t name[64]; DWORD size; FILETIME t; bool broken; };
+    static Seen seen[64]; static int next = 0; static SRWLOCK lock = SRWLOCK_INIT;
+    AcquireSRWLockShared(&lock);
+    for (const Seen& x : seen) if (x.size == fd->nFileSizeLow && !CompareFileTime(&x.t, &fd->ftLastWriteTime) && !_wcsicmp(x.name, fd->cFileName)) { bool b = x.broken; ReleaseSRWLockShared(&lock); return b; }
+    ReleaseSRWLockShared(&lock);
+    wchar_t path[MAX_PATH]; if (_snwprintf(path, MAX_PATH, L"%ls%ls", dir, fd->cFileName) < 0) return false;
+    bool broken;
+    if (fd->nFileSizeHigh) broken = false;
+    else if (fd->nFileSizeLow < 40) broken = true;
+    else {
+        t_keeping++; HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); t_keeping--;
+        if (h == INVALID_HANDLE_VALUE) return false;        // the game is writing it now
+        std::string d(fd->nFileSizeLow, '\0'); DWORD got = 0; bool ok = ReadFile(h, &d[0], (DWORD)d.size(), &got, nullptr) && got == d.size(); CloseHandle(h);
+        if (!ok) return false;
+        uint64_t crc; memcpy(&crc, d.data() + d.size() - 8, 8);
+        broken = memcmp(d.data(), "1TAD", 4) || crc != SaveCrc((const uint8_t*)d.data(), d.size() - 8);
+    }
+    AcquireSRWLockExclusive(&lock);
+    Seen& x = seen[next++ % 64]; wcsncpy(x.name, fd->cFileName, 63); x.name[63] = 0; x.size = fd->nFileSizeLow; x.t = fd->ftLastWriteTime; x.broken = broken;
+    ReleaseSRWLockExclusive(&lock);
+    if (broken) Log("Saves: %ls cannot be read (%s): kept out of the game's save list, so CONTINUE takes the newest whole save (the file is left where it is)",
+                    fd->cFileName, fd->nFileSizeLow < 40 ? "empty or nearly" : "cut short or damaged");
+    return broken;
+}
 typedef HANDLE (WINAPI *FindFirstFileW_t)(LPCWSTR, LPWIN32_FIND_DATAW); typedef BOOL (WINAPI *FindNextFileW_t)(HANDLE, LPWIN32_FIND_DATAW);
 static FindFirstFileW_t o_FindFirstFileW; static FindNextFileW_t o_FindNextFileW;
-static SRWLOCK s_findLock = SRWLOCK_INIT; static HANDLE s_finds[16]; static volatile LONG s_hiddenCount = 0;
-static bool Watched(HANDLE h) { AcquireSRWLockShared(&s_findLock); bool r = false; for (HANDLE x : s_finds) if (x && x == h) r = true; ReleaseSRWLockShared(&s_findLock); return r; }
-static void Watch(HANDLE h, bool on) {
+static SRWLOCK s_findLock = SRWLOCK_INIT; static HANDLE s_finds[16]; static wchar_t s_findDir[16][MAX_PATH]; static volatile LONG s_hiddenCount = 0;
+static bool Watched(HANDLE h, wchar_t* dir = nullptr) {
+    AcquireSRWLockShared(&s_findLock); bool r = false;
+    for (int i = 0; i < 16; i++) if (s_finds[i] && s_finds[i] == h) { r = true; if (dir) wcscpy(dir, s_findDir[i]); }
+    ReleaseSRWLockShared(&s_findLock); return r;
+}
+static void Watch(HANDLE h, bool on, const wchar_t* pat = nullptr) {
     AcquireSRWLockExclusive(&s_findLock);
-    for (HANDLE& x : s_finds) if (on ? !x : x == h) { x = on ? h : nullptr; break; }
+    for (int i = 0; i < 16; i++) if (on ? !s_finds[i] : s_finds[i] == h) {
+        s_finds[i] = on ? h : nullptr; s_findDir[i][0] = 0;
+        if (on && pat) { wcsncpy(s_findDir[i], pat, MAX_PATH - 1); s_findDir[i][MAX_PATH - 1] = 0; for (wchar_t* c = s_findDir[i]; *c; c++) if (*c == L'/') *c = L'\\';
+            wchar_t* sl = wcsrchr(s_findDir[i], L'\\'); if (sl) sl[1] = 0; else s_findDir[i][0] = 0; }
+        break; }
     ReleaseSRWLockExclusive(&s_findLock);
 }
-static void Skipped(const wchar_t* name) {
+static bool Hidden(const WIN32_FIND_DATAW* fd, const wchar_t* dir) {
+    if (fd->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return false;
+    return !IsSaveName(fd->cFileName) || BrokenSave(dir, fd);
+}
+static void Skipped(const WIN32_FIND_DATAW* fd) {
+    if (IsSaveName(fd->cFileName)) return;      // a broken save: said in BrokenSave
     LONG n = InterlockedIncrement(&s_hiddenCount);
-    if (n <= 8) Log("Saves: \"%ls\" in the save folder is not a save: kept out of the game's save list (no \"corrupted save\")", name);
+    if (n <= 8) Log("Saves: \"%ls\" in the save folder is not a save: kept out of the game's save list (no \"corrupted save\")", fd->cFileName);
 }
 static BOOL WINAPI Hook_FindNextFileW(HANDLE h, LPWIN32_FIND_DATAW fd) {
-    BOOL r = o_FindNextFileW(h, fd);
-    if (!r || !fd || !Watched(h)) return r;
-    while (r && Hidden(fd)) { Skipped(fd->cFileName); r = o_FindNextFileW(h, fd); }
+    BOOL r = o_FindNextFileW(h, fd); wchar_t dir[MAX_PATH];
+    if (!r || !fd || !Watched(h, dir)) return r;
+    while (r && Hidden(fd, dir)) { Skipped(fd); r = o_FindNextFileW(h, fd); }
 #ifdef SOR_DEV
     if (s_ftrace > 0) { InterlockedDecrement(&s_ftrace); Log("dev: saves listing gives \"%ls\"%s", r ? fd->cFileName : L"", r ? "" : " (the end)"); }
 #endif
@@ -522,9 +652,9 @@ static HANDLE WINAPI Hook_FindFirstFileW(LPCWSTR pat, LPWIN32_FIND_DATAW fd) {
         pat = mapped;
         HANDLE h = o_FindFirstFileW(pat, fd);
         if (h == INVALID_HANDLE_VALUE || !fd) return h;
-        Watch(h, true);
-        if (!Hidden(fd)) return h;
-        Skipped(fd->cFileName);
+        Watch(h, true, pat); wchar_t dir[MAX_PATH]; Watched(h, dir);
+        if (!Hidden(fd, dir)) return h;
+        Skipped(fd);
         if (Hook_FindNextFileW(h, fd)) return h;
         DWORD e = GetLastError(); Watch(h, false); FindClose(h); SetLastError(e == ERROR_NO_MORE_FILES ? ERROR_FILE_NOT_FOUND : e);
         return INVALID_HANDLE_VALUE;
@@ -537,10 +667,10 @@ static HANDLE WINAPI Hook_FindFirstFileW(LPCWSTR pat, LPWIN32_FIND_DATAW fd) {
 #ifdef SOR_DEV
     static int shown = 0; if (shown++ < 4) Log("dev: the game lists its saves with \"%ls\"", pat);
 #endif
-    Watch(h, true);
+    Watch(h, true, pat); wchar_t dir[MAX_PATH]; Watched(h, dir);
     FTRACE("list first", pat, fd->cFileName, 0);
-    if (!Hidden(fd)) return h;
-    Skipped(fd->cFileName);
+    if (!Hidden(fd, dir)) return h;
+    Skipped(fd);
     if (Hook_FindNextFileW(h, fd)) return h;
     DWORD e = GetLastError(); Watch(h, false); FindClose(h); SetLastError(e == ERROR_NO_MORE_FILES ? ERROR_FILE_NOT_FOUND : e);
     return INVALID_HANDLE_VALUE;
@@ -760,7 +890,10 @@ void InstallSaves() {
     HookExport(kb, "GetFileAttributesExW", (void*)Hook_GetFileAttributesExW, (void**)&o_GetFileAttributesExW);
     HookExport(kb, "FindNextFileW", (void*)Hook_FindNextFileW, (void**)&o_FindNextFileW);
     HookExport(kb, "FindClose", (void*)Hook_FindClose, (void**)&o_FindClose);
-    SessionLeftover();
+#ifdef SOR_DEV
+    HookExport(kb, "WriteFile", (void*)Hook_WriteFile, (void**)&o_WriteFile);
+#endif
+    SessionLeftover(false);
     if (g_instance == 1 && !TestSavesOn()) CloseHandle(CreateThread(nullptr, 0, BackupThread, nullptr, 0, nullptr));
 }
 

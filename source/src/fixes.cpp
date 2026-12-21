@@ -323,13 +323,31 @@ static DWORD WINAPI StuckWatch(void*) {
         int step = s_loadStep ? *s_loadStep : 0;
         if (step >= 1 && step <= 18 && !loadSince) { loadSince = now; toldLoad = false; }   // a world load began
         if (loadSince && (s_lastGameplay > loadSince || step == 0 || step >= 20)) loadSince = 0;   // playing, or the load was dropped
+        // In a friend's game the load waits (step 12) for the city around the host. When the host's world changed while
+        // this player was in it (a Chaos Squad mission with its own world, Defend Gumbo), that wait could last for good
+        // (zones asked for and never there), while a fresh join into the same world loaded in a second. So after 45 s
+        // at step 12 in a friend's game the link to the host is let go: the player joins the host's game again
+        // (reconnecting; matchmade: back into the host's match), once a load.
+        { extern int LinkRole(); static ULONGLONG retried = 0;
+          if (loadSince && step == 12 && LinkRole() >= 2 && now - loadSince > 45000 && retried != loadSince) {
+            retried = loadSince; Log("Multiplayer: the host's world has not loaded in 45 s: joining the host's game again");
+            extern void LinkDropForRetry(); LinkDropForRetry(); } }
         if (loadSince && !toldLoad && now - loadSince > 90000) { toldLoad = true; StuckReport("the game has not started playing 90 s after a load began"); }
         ULONGLONG lp = LastPresentAt(); HWND w = GameWindow(); now = GetTickCount64(); if (lp > now) lp = now;   // (a report above took time)
         if (lp && now - lp < 2000) toldFrames = false;
         else if (lp && now - lp > 20000 && !toldFrames && w && GetForegroundWindow() == w && !IsIconic(w)) { toldFrames = true; StuckReport("no frame for 20 s with the game window in front"); }
     }
 }
+// A Chaos Squad mission with its own world (Defend Gumbo): as a friend's game left the old world for it, the HUD's
+// player markers (0x5362c0, at 0x536633) asked 0x33ee00 about a hero that was already gone (0x33a930 gave null) and
+// the game crashed reading address 0x140. 0x33ee00 tells whether to leave the marker off (true); with no hero, it is.
+typedef bool (*HeroOff_t)(void*); static HeroOff_t o_HeroOff;
+static bool Hook_HeroOff(void* hero) {
+    if (!hero) { static int n = 0; if (n++ < 5) Log("Fixes: a player marker had no hero (the world was being left): left off instead of crashing"); return true; }
+    return o_HeroOff(hero);
+}
 void InstallFixes() {
+    if (Matches(0x33ee00, "6683b940010000007403b001c380b943010000000f95c0c3") && MH_CreateHook(Base() + 0x33ee00, (void*)Hook_HeroOff, (void**)&o_HeroOff) == MH_OK) MH_EnableHook(Base() + 0x33ee00);
     { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void PadsTakeGameRumble(); PadsTakeGameRumble(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallCollect(); InstallCollect(); extern void InstallChaos(); InstallChaos(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); extern void InstallGfx(); InstallGfx(); extern void InstallMapMarks(); InstallMapMarks(); }
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
     CloseHandle(CreateThread(nullptr, 0, StuckWatch, nullptr, 0, nullptr));

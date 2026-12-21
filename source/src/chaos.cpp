@@ -45,6 +45,12 @@ static volatile LONG s_match = 0;          // this world was made as a Chaos Squ
 static uint8_t* s_loadSys = nullptr;       // the load system 0x32b090 last ran for
 static ULONGLONG s_since = 0;              // when the match's world was made
 static int s_tries = 0;
+// The riot was started in this match's first world. The game loads a new world itself within a match (a trap defense
+// mission such as RS_A1_DEFEND_GUMBO has its own: "Traps will take damage from OD" on its loading screen), and there the
+// riot is the game's: starting it again (with the match's missions set back to not started) threw the squad out of the
+// mission it had voted for, back to the first area's mission, and a friend loading into the mission stayed on the
+// loading screen for good. Cleared when the match is over (the title screen, or a world that is not a match).
+static volatile LONG s_riotStarted = 0;
 static bool s_ok = false;
 
 int LinkRole(); int LinkHostGameType(); bool InWorld(); bool OnlineInFriendsGame();
@@ -65,7 +71,7 @@ static void* Hook_Spawn(void* a, void* b) {
     bool want = ChaosWanted();
     uint8_t* gi = ((uint8_t* (*)())(B() + kGameInfo))();
     if (want && Readable(gi, 0x270)) *(int*)(gi + 0x260) = 1;
-    InterlockedExchange(&s_match, want ? 1 : 0); s_since = GetTickCount64(); s_tries = 0;
+    InterlockedExchange(&s_match, want ? 1 : 0); s_since = GetTickCount64(); s_tries = 0; if (!want) InterlockedExchange(&s_riotStarted, 0);
     SavesSetChaos(want);
     if (want) Log("Chaos Squad: this world is a Chaos Squad match (%s)", LinkRole() == 1 ? "you host it" : "the host's match");
     void* r = o_Spawn(a, b);
@@ -80,6 +86,12 @@ typedef void (*Pick_t)(uint8_t*); static Pick_t o_Pick;
 // focus is the host's hero.
 typedef bool (*Focus_t)(void*, float*); static Focus_t o_Focus;
 bool CoopOtherHeroPos(float* xyz); bool LinkHostPos(float* xyz); bool CoopMyHeroPos(float* xyz);
+// The host's hero where the host's game says it is, when it has a place: while the host's own world loads, its new hero
+// is at the middle of the map (0 -98 1, falling, until the game moves it to its start place a few seconds later), and
+// friends whose worlds loaded around that waited 23 s at load step 12 for parts of the city that are not there.
+static bool Placed(const float* p) { return !(fabsf(p[0]) < 4.0f && fabsf(p[2]) < 4.0f); }
+static bool HostAt(float* p) { return LinkHostPos(p) && Placed(p); }
+static bool OtherAt(float* p) { return CoopOtherHeroPos(p) && Placed(p); }
 // The place a world load streams in first: 0x125dd20 takes it from the load system's start places (a map at +0x17400,
 // looked up with 0x287440 by +0x18350), and the load then waits (state 12) for every zone the game state wants, which
 // in a friend's game are the zones around the host. In a Chaos Squad match the start place is not the host's, so the
@@ -92,7 +104,7 @@ typedef void* (*MapFind_t)(void*, uint32_t); static MapFind_t o_MapFind;
 static float s_startAt[3];
 static void* Hook_MapFind(void* map, uint32_t key) {
     void* r = o_MapFind(map, key);
-    if ((uint8_t*)__builtin_return_address(0) == B() + kStartPlaceCall + 5 && LinkRole() >= 2 && (ChaosWanted() || OnlineInFriendsGame()) && LinkHostPos(s_startAt)) {
+    if ((uint8_t*)__builtin_return_address(0) == B() + kStartPlaceCall + 5 && LinkRole() >= 2 && (ChaosWanted() || OnlineInFriendsGame()) && HostAt(s_startAt)) {
         const float* was = (const float*)r; bool ok = was && Readable(was, 12);
         Log("%s: the world loads around the host's hero (%.0f %.0f %.0f; the game's start place %.0f %.0f %.0f)", ChaosWanted() ? "Chaos Squad" : "Multiplayer",
             s_startAt[0], s_startAt[1], s_startAt[2], ok ? was[0] : 0, ok ? was[1] : 0, ok ? was[2] : 0);
@@ -102,10 +114,9 @@ static void* Hook_MapFind(void* map, uint32_t key) {
 }
 // Where a hero appears: the riot game manager's spawn point (vtable slot 17, 0x559160) is a spawn place in the match's
 // area, which a friend's game has not streamed in (it streams around the host), so a friend's hero appeared over
-// nothing, fell, and came back at the same place again and again. In a match a friend's hero appears beside the host's
-// hero instead: on the friend's game when it makes its hero after loading (0x12902f0, call at 0x1290410), and on the
-// host when it answers a friend's "spawn me" request (0x12aac10, call at 0x12aace7; the host's own hero is alive then,
-// so a request for the host's own hero after it died keeps the game's choice).
+// nothing, fell, and came back at the same place again and again. In a match the host answers a friend's "spawn me"
+// request (0x12aac10, call at 0x12aace7) with a place beside the host's hero (the host's own hero is alive then, so a
+// request for the host's own hero after it died keeps the game's choice); a friend's game making its own hero: below.
 typedef void* (*SpawnPt_t)(void*, void*, float*, void*, void*, void*); static SpawnPt_t o_SpawnPt;
 // Whether a player record (the spawn point's fifth argument, from 0x12a7100(player ID)) is this PC's own player
 // (0x12a8f50 gives the first local player's ID from the local player list at 0x3539700).
@@ -117,14 +128,46 @@ static bool OwnPlayer(void* info) {
 static void* Hook_SpawnPt(void* gm, void* a, float* m, void* c, void* d, void* e) {
     void* r = o_SpawnPt(gm, a, m, c, d, e);
     uint8_t* ret = (uint8_t*)__builtin_return_address(0); float at[3];
-    bool guestLoad = ret == B() + kSpawnAllCall + 6 && LinkRole() >= 2 && LinkHostPos(at);
     bool hostAnswer = ret == B() + kSpawnAnswerCall + 7 && LinkRole() == 1 && !OwnPlayer(d) && CoopMyHeroPos(at);
-    if (s_match && m && (guestLoad || hostAnswer)) {
+    if (s_match && m && hostAnswer) {
         float yaw = (float)(GetTickCount64() % 628) / 100.0f;      // somewhere on a 2 m circle round the host
         m[12] = at[0] + 2.0f * cosf(yaw); m[13] = at[1] + 0.5f; m[14] = at[2] + 2.0f * sinf(yaw);
-        Log("Chaos Squad: %s hero appears beside the host's (%.0f %.0f %.0f)", guestLoad ? "this player's" : "a friend's", m[12], m[13], m[14]);
+        Log("Chaos Squad: a friend's hero appears beside the host's (%.0f %.0f %.0f)", m[12], m[13], m[14]);
     }
     return r;
+}
+// The spawn place does not decide where this player's hero appears, though: the hero is made (0x1290160: the hero system,
+// the player's ID, a handle to the spawn place, a matrix, a flag) at the spawn place when the handle leads to one in this
+// game's world (0x12543c0), else at the matrix, which for a new hero is the identity: the middle of the map, under the
+// city. A friend who joined a match some minutes in (the riot's spawn places then are away from the host, in areas a
+// friend's game has not streamed) got a hero there that fell and died, asked to spawn again, got the same, and so on,
+// about 10 heroes a second, until the game crashed (Sunset.exe+0x17f09c8, reading 8) some seconds later. In a friend's
+// match a hero that would be made at the middle of the map with no spawn place here is made beside the host's hero (in
+// a story world the game itself moves a new hero to its place afterwards).
+typedef void* (*MakeHero_t)(void*, uint32_t, uint64_t, const float*, uint8_t); static MakeHero_t o_MakeHero;
+static const uint32_t kMakeHero = 0x1290160, kResolveHandle = 0x12543c0;
+static bool NearMiddle(const float* m) { return fabsf(m[12]) < 4.0f && fabsf(m[13]) < 4.0f && fabsf(m[14]) < 4.0f; }
+static void* Hook_MakeHero(void* hs, uint32_t id, uint64_t place, const float* m, uint8_t flag) {
+    float at[3]; bool friends = LinkRole() >= 2 && s_match && m && Readable(m, 64);
+    uint64_t h = place; uint8_t* there = friends && h ? ((uint8_t* (*)(uint64_t*))(B() + kResolveHandle))(&h) : nullptr;
+    const float* pm = there && Readable(there, 8) ? *(const float**)there : nullptr; if (pm && !Readable(pm, 64)) pm = nullptr;
+#ifdef SOR_DEV
+    Log("dev: make a hero for player %u (spawn place %s%s, matrix at %.0f %.0f %.0f)", id, !place ? "none" : there ? "here" : "not in this world",
+        pm && NearMiddle(pm) ? " at the middle of the map" : "", m ? m[12] : 0, m ? m[13] : 0, m ? m[14] : 0);
+#endif
+    if (friends) {
+        bool middle = there ? (pm && NearMiddle(pm)) : NearMiddle(m);
+        if (middle && (HostAt(at) || OtherAt(at))) {
+            alignas(16) float mm[16]; memcpy(mm, m, sizeof mm);
+            float yaw = (float)(GetTickCount64() % 628) / 100.0f;
+            mm[12] = at[0] + 2.0f * cosf(yaw); mm[13] = at[1] + 0.5f; mm[14] = at[2] + 2.0f * sinf(yaw);
+            static ULONGLONG shown = 0; static int quiet = 0; ULONGLONG now = GetTickCount64();
+            if (now - shown > 5000) { Log("Multiplayer: this player's hero had no place in this game's world (the middle of the map): it appears beside the host's hero (%.0f %.0f %.0f)%s",
+                                          mm[12], mm[13], mm[14], quiet ? " (and more times since the last note)" : ""); shown = now; quiet = 0; } else quiet++;
+            return o_MakeHero(hs, id, 0, mm, flag);
+        }
+    }
+    return o_MakeHero(hs, id, place, m, flag);
 }
 // A Chaos Squad match moves to its next area with a new world load. In a friend's game the focus then was the host's hero
 // as this game has it, which had not been placed yet (it stays at 0 0 1 until the world is in): the city streamed round
@@ -141,9 +184,9 @@ static bool Hook_Focus(void* self, float* out) {
                 got, got ? out[0] : 0, got ? out[1] : 0, got ? out[2] : 0, hp, h[0], h[1], h[2], mp, me[0], me[1], me[2], op, o[0], o[1], o[2],
                 Readable((uint8_t*)self + 0x610, 4) ? *(int*)((uint8_t*)self + 0x610) : -1); } }
 #endif
-    if (got && !LinkHostPos(host)) return true;
+    if (got && !HostAt(host)) return true;
     if (got) { float dx = out[0] - host[0], dz = out[2] - host[2]; if (dx * dx + dz * dz < 200.0f * 200.0f || CoopMyHeroPos(mine)) return true; }
-    else if (!LinkHostPos(host) && !CoopOtherHeroPos(host)) return false;
+    else if (!HostAt(host) && !OtherAt(host)) return false;
     memcpy(out, host, 12);
     static ULONGLONG shown = 0; ULONGLONG now = GetTickCount64();
     if (now - shown > 10000) { shown = now; Log("Multiplayer: no hero of this player's yet: the world streams around the host's hero (%.0f %.0f %.0f)", out[0], out[1], out[2]); }
@@ -199,6 +242,18 @@ static void ResetRiotMissions() {
     }
     if (n) Log("Chaos Squad: %d Chaos Squad mission(s) were left started or done in this world: set back to not started, so the riot can start them", n);
 }
+// A Chaos Squad mission is under way (its state 1) in the world's mission states.
+static bool RiotMissionUnderWay() {
+    uint8_t* sys = *(uint8_t**)(B() + 0x41fb948); if (!sys) return false;
+    uint8_t* list = *(uint8_t**)(sys + 0x20); int cnt = *(int*)(sys + 0x28);
+    int** live = *(int***)(sys + 0x4d698); int* st = live ? *live : nullptr;
+    if (!list || !st || cnt <= 0 || cnt > 1024) return false;
+    for (int i = 0; i < cnt; i++) {
+        uint8_t* def = *(uint8_t**)(list + i * 0x30); const char* nm = def ? *(const char**)(def + 0x18) : nullptr;
+        if (nm && (!strncmp(nm, "RS_", 3) || !strncmp(nm, "CS_", 3)) && st[i] == 1) return true;
+    }
+    return false;
+}
 static int s_sendSquad = 0;        // ticks left before the host's hero is sent to the match's area
 // Game thread, every tick: once the host's world is in, give the riot manager its areas and start it.
 void ChaosTick() {
@@ -212,7 +267,12 @@ void ChaosTick() {
     ULONGLONG now = GetTickCount64(); if (now - s_since < 4000u + 3000u * s_tries) return;
     uint8_t* gm = ((uint8_t* (*)())(B() + kGameManager))();
     if (!gm || *(uintptr_t*)gm != (uintptr_t)(B() + kRiotVtbl)) { if (++s_tries == 5) Log("Chaos Squad: the Chaos Squad game manager is not there"); return; }
-    if (*(uint32_t*)(gm + 0xa8)) { s_tries = 5; s_sendSquad = 60; return; }      // its area mission is on
+    if (*(uint32_t*)(gm + 0xa8)) { s_tries = 5; if (!s_riotStarted) s_sendSquad = 60; InterlockedExchange(&s_riotStarted, 1); return; }      // its area mission is on
+    if (s_riotStarted) {          // a later world of the same match: the game's own (see s_riotStarted)
+        if (RiotMissionUnderWay()) { s_tries = 5; Log("Chaos Squad: the match goes on in this world (a Chaos Squad mission is under way): the riot is the game's"); return; }
+        if (now - s_since < 20000) return;
+        Log("Chaos Squad: the game did not go on with the match in this world: the riot starts again");
+    }
     s_tries++;
     uint32_t first = 0;
     if (!Areas(&first) && s_loadSys) o_Pick(s_loadSys);
@@ -221,12 +281,21 @@ void ChaosTick() {
     ResetRiotMissions();
     ((void (*)(void*))(B() + kRiotStart))(gm);
     Log("Chaos Squad: match started (%d area(s), first %08x, area mission %08x)", n, first, *(uint32_t*)(gm + 0xa8));
-    if (*(uint32_t*)(gm + 0xa8)) { s_tries = 5; s_sendSquad = 60; }
+    if (*(uint32_t*)(gm + 0xa8)) { s_tries = 5; if (!s_riotStarted) s_sendSquad = 60; InterlockedExchange(&s_riotStarted, 1); }
 }
 
+// A round's end: after its last mission (Night Defense) the riot shows the personal rewards and the vote to continue,
+// starts the next round's first mission (its state becomes 1) and the host's game loads a new world. The new riot
+// manager there found that mission started, started nothing (0x55fd2b), and the mod took the started mission for a
+// match going on in its own world (Defend Gumbo's): the second round never had a mission up. The world after the vote
+// to continue is the round's first world: its riot is started as the match's first world's is (its missions set back).
+void ChaosRoundEnd() {
+    if (s_match && InterlockedExchange(&s_riotStarted, 0)) Log("Chaos Squad: the round is over (the vote to continue): the next round's world starts its riot as the first did");
+}
 // The title screen: any match is over (its saves stop going to ChaosSquadSaves before a story save is loaded).
 void ChaosTitle() {
     if (InterlockedExchange(&s_match, 0)) Log("Chaos Squad: back on the title screen, the match is over");
+    InterlockedExchange(&s_riotStarted, 0);
     SavesSetChaos(false);
 }
 // ------------------------------------------------------------ Names on the Chaos Squad screens
@@ -275,6 +344,9 @@ void InstallChaos() {
     if (Matches(kRiotSpawnPt, "48895c24104c894c2420") && Matches(kSpawnAllCall, "ff9788000000") && Matches(kSpawnAnswerCall, "41ff9288000000") &&
         MH_CreateHook(B() + kRiotSpawnPt, (void*)Hook_SpawnPt, (void**)&o_SpawnPt) == MH_OK) MH_EnableHook(B() + kRiotSpawnPt);
     else Log("Chaos Squad: the spawn code is not as expected: friends' heroes appear where the game puts them");
+    if (Matches(kMakeHero, "4c89442418895424105553564156488d") && Matches(kResolveHandle, "40534883ec20488b01488bd94885c074") &&
+        MH_CreateHook(B() + kMakeHero, (void*)Hook_MakeHero, (void**)&o_MakeHero) == MH_OK) MH_EnableHook(B() + kMakeHero);
+    else Log("Chaos Squad: the hero code is not as expected: a friend's hero may be made under the city when the match is some minutes in");
     if (Matches(kGamerTag, "33c9488d42484885d2480f44c1c3") && MH_CreateHook(B() + kGamerTag, (void*)Hook_GamerTag, (void**)&o_GamerTag) == MH_OK) MH_EnableHook(B() + kGamerTag);
     else Log("Chaos Squad: the gamer tag code is not as expected: the Chaos Squad screens show the game's own names");
     s_ok = true; Log("Chaos Squad: matches ready");

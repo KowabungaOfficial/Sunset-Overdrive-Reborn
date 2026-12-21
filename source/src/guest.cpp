@@ -62,6 +62,15 @@ static void SaveJob(void*) {
     ((void (*)(void*, void*, bool))((uint8_t*)g_exe + kSaveNow))((uint8_t*)g_exe + kSaveSystem, nullptr, true);
     Log("Your character: saved (%s)", s_saveWhy);
 }
+#ifdef SOR_DEV
+// Developer: "savenow [n]": the game saves now, n times one right after another (the saves asked at the same moment).
+static void DevSaveJob(void* p) {
+    int n = (int)(intptr_t)p; if (!InWorld()) { Log("dev: savenow: not in a world"); return; }
+    for (int i = 0; i < n; i++) ((void (*)(void*, void*, bool))((uint8_t*)g_exe + kSaveNow))((uint8_t*)g_exe + kSaveSystem, nullptr, true);
+    Log("dev: savenow: %d save(s) asked for", n);
+}
+void DevSaveNow(int n) { if (SaveNowOk()) RunOnGameThread(DevSaveJob, (void*)(intptr_t)(n < 1 ? 1 : n > 8 ? 8 : n)); }
+#endif
 // Saves the player's character now (why: for the log). Only while it is in a multiplayer game and in a world.
 void GuestSaveNow(const char* why) {
     if (!GuestCharacterInPlay() || !InWorld() || s_leaving || !SaveNowOk()) return;
