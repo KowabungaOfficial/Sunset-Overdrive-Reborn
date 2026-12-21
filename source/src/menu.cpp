@@ -158,7 +158,10 @@ static int LabelNumber(const char* t, int scale) {
 // Resolution, render scale and window mode resize the game's picture: that is done when the Options menu has closed
 // (resizing under the open menu left it not taking any more keys).
 static volatile bool s_resizePending = false;
+extern volatile LONG g_mpCharPending;       // Online Character changed here: asked about when the menu closes (mp.cpp)
 static void MenuClosed() {
+    { int to = (int)InterlockedExchange(&g_mpCharPending, -1);
+      if (to >= 0 && to != cfg.mpCharacter) { extern bool InputLastWasPad(); extern void MpAskCharacter(int, bool); MpAskCharacter(to, InputLastWasPad()); } }
     if (!s_resizePending) return; s_resizePending = false;
     Log("Options menu closed: applying the new resolution / render scale / window mode");
     DisplayApply(); ApplyResolution();
@@ -198,6 +201,7 @@ static int RowGet(int row) {
     const MenuRow& r = k_menuRows[row];
     if (!strcmp(r.key, "monitor")) return cfg.monitor >= 0 && cfg.monitor <= s_monN ? cfg.monitor : 0;
     if (!strcmp(r.key, "name") || !strcmp(r.key, "gyrocal")) return 0;
+    if (!strcmp(r.key, "mpchar") && g_mpCharPending >= 0) return g_mpCharPending ? 1 : 0;     // the choice waiting for the question
     if (!strcmp(r.key, "resolution")) {
         if (!cfg.resWidth) return 0;
         for (int i = 0; i < s_modeN; i++) if (s_modes[i][0] == cfg.resWidth && s_modes[i][1] == cfg.resHeight) return i + 1;
@@ -224,6 +228,10 @@ static void RowSet(int row, int choice) {
         return;
     }
     if (!strcmp(r.key, "gyrocal")) { if (choice == 1) { extern void GyroCalibrate(); GyroCalibrate(); } return; }
+    if (!strcmp(r.key, "mpchar")) {             // not yet: asked when the menu closes
+        int to = choice ? 1 : 0; InterlockedExchange(&g_mpCharPending, to == cfg.mpCharacter ? -1 : to);
+        Log("Options menu: Online Character = %s (asked when the menu closes)", to ? "Separate" : "Story"); return;
+    }
     if (!strcmp(r.key, "resolution")) {
         int w = 0, h = 0; if (choice > 0 && choice <= s_modeN) { w = s_modes[choice - 1][0]; h = s_modes[choice - 1][1]; }
         if (w == cfg.resWidth && h == cfg.resHeight) return;
@@ -260,7 +268,7 @@ static int s_devRow = -1, s_devChoice = 0;
 static void DevRowJob(void*) {
     RowSet(s_devRow, s_devChoice);
     const char* k = k_menuRows[s_devRow].key;
-    if (!strcmp(k, "windowmode") || !strcmp(k, "renderscale") || !strcmp(k, "resolution")) MenuClosed();
+    if (!strcmp(k, "windowmode") || !strcmp(k, "renderscale") || !strcmp(k, "resolution") || !strcmp(k, "mpchar")) MenuClosed();
 }
 void DevMenuRow(const char* key, int choice) {
     for (int i = 0; i < kMenuRows; i++) if (!strcmp(k_menuRows[i].key, key)) {

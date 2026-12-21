@@ -17,7 +17,7 @@
 #include "common.h"
 #include <stdarg.h>
 
-enum Scr { kClosed, kName, kMain, kHost, kJoin, kCode, kBusy, kGame, kTeleport, kMessage, kFind, kFF, kPlayer };
+enum Scr { kClosed, kName, kMain, kHost, kJoin, kCode, kBusy, kGame, kTeleport, kMessage, kFind, kFF, kPlayer, kCharAsk };
 static volatile LONG s_scr = kClosed;
 static SRWLOCK s_lock = SRWLOCK_INIT;
 static int s_sel = 0, s_top = 0;                 // the row under the cursor; the first row shown (long lists)
@@ -35,6 +35,13 @@ static float s_rect[16][4]; static int s_rectN = 0;            // the rows on sc
 static int s_saves = -1;                         // saves the title screen has (HOST A GAME)
 bool InWorld(); bool SplitGuest(); int LinkRole(); int LinkPlayers(); int LinkNames(char (*out)[40], int max);
 static void Change(int d);
+// Online Character is asked about before it changes, so a press by mistake does not swap the character a player brings
+// online: the pause menu's MULTIPLAYER tab and the Host a Game / Find a Chaos Squad Match rows ask at once; Options and
+// F10 keep the new choice until they close, then ask (g_mpCharPending: the choice waiting, or -1).
+volatile LONG g_mpCharPending = -1;
+static int s_askTo = 0, s_askBack = 0;           // the choice asked about; the screen after the answer (kClosed: none)
+static bool s_pgForce = true;                    // the pause menu's MULTIPLAYER tab: its list to send again
+static void AskCharacter(int to, int back);
 extern const char* const kOskRows[4];
 void NameChanged(); const char* PlayerDisplayNameDefault();
 
@@ -127,7 +134,8 @@ const char* MpTitlePoll() {
 // ---- opening and closing
 bool MpOpen() { return s_scr != kClosed; }
 bool MpUsingPad() { return s_pad; }
-static void Go(int scr) { s_scr = scr; s_sel = 0; s_top = 0; }
+static volatile bool s_mouseArmed = false;       // false: a new screen; the pointer's place is noted before it may pick a row
+static void Go(int scr) { s_scr = scr; s_sel = 0; s_top = 0; s_mouseArmed = false; }
 static void StartEntry(const char* initial, int after) { snprintf(s_text, sizeof s_text, "%s", initial); s_kr = s_kc = 0; s_caps = 1; s_afterName = after; }
 void MpShow(bool fromPad) {
     if (SplitGuest()) { OverlayNotify("Split screen: player 1's game runs multiplayer"); return; }
@@ -163,13 +171,14 @@ static int Rows(Row* r, int max) {
         add("GAME", types[cfg.gameType % 3], true, true);
         add("PLAYERS CONNECT", nets[cfg.netMode % 3], true, true);
         add("WORLD LIST", cfg.netMode == 2 ? "YOUR NETWORK SEES IT" : cfg.mpPublic ? "SHOWN TO EVERYONE" : "INVITE CODE ONLY", cfg.netMode != 2, cfg.netMode != 2);
-        add("YOUR CHARACTER", cfg.mpCharacter ? "MULTIPLAYER CHARACTER" : "STORY CHARACTER", true, true);
+        add("ONLINE CHARACTER", cfg.mpCharacter ? "SEPARATE" : "STORY", true, true);
         if (s_saves > 0) { add("HOST AND CONTINUE GAME", "", false, true); add("HOST AND LOAD GAME", "", false, true); }
         add("HOST AND START A NEW GAME", "", false, true);
         add("BACK", "", false, true); break; }
     case kFF: add("SKIP IT", "", false, true); add("PLAY IT", "", false, true); break;
+    case kCharAsk: add(s_askTo ? "SWITCH TO SEPARATE" : "SWITCH TO STORY", "", false, true); add(s_askTo ? "KEEP STORY" : "KEEP SEPARATE", "", false, true); break;
     case kFind:
-        add("YOUR CHARACTER", cfg.mpCharacter ? "MULTIPLAYER CHARACTER" : "STORY CHARACTER", true, true);
+        add("ONLINE CHARACTER", cfg.mpCharacter ? "SEPARATE" : "STORY", true, true);
         add("FIND A MATCH", "", false, true);
         add("BACK", "", false, true); break;
     case kJoin: {
@@ -340,6 +349,13 @@ static void Activate(int i) {
         if (!strcmp(lab, "STOP TRACKING")) { RadarTrack(0); break; }
         break;
     case kMessage: Go(InWorld() ? kGame : kMain); break;
+    case kCharAsk: {
+        if (i == 0) { cfg.mpCharacter = s_askTo; SaveSettings(); s_pgForce = true; Log("Online Character: %s (asked)", s_askTo ? "Separate" : "Story");
+                      OverlayNotify(s_askTo ? "Online character: Separate" : "Online character: Story"); }
+        else Log("Online Character: kept %s", cfg.mpCharacter ? "Separate" : "Story");
+        InterlockedExchange(&g_mpCharPending, -1);
+        int back = s_askBack; if (back == kClosed) Close(); else { Go(back); s_sel = back == kHost ? 3 : 0; }
+        break; }
     default: break;
     }
 }
@@ -348,7 +364,7 @@ static void Activate(int i) {
 // asks for the list every frame ("=" when nothing changed), moves the choice and presses A through the mod's text lookup.
 enum PageAct { kPgTeleport, kPgChaos, kPgHost, kPgSingle, kPgCode, kPgFind, kPgChar, kPgPlayer, kPgTpReq, kPgTpCancel, kPgTpAccept, kPgTpDecline, kPgTrack, kPgBack };
 struct PageRow { char label[72]; int act; char arg[40]; uint32_t v; };
-static PageRow s_pg[20]; static int s_pgN, s_pgSel, s_pgTop; static bool s_pgForce = true; static char s_pgLast[2048]; static ULONGLONG s_pgAt;
+static PageRow s_pg[20]; static int s_pgN, s_pgSel, s_pgTop; static char s_pgLast[2048]; static ULONGLONG s_pgAt;
 // The page shows 8 rows (its list starts higher than the game's own line, menupatch.py PG_UP): with more (a host's own
 // rows with 8 players), the rows shown move with the choice, one row ahead of it while there are more.
 static const int kPgShown = 8; static bool s_pgMouse = false;     // (a row the mouse chose: the rows stay put under it)
@@ -380,7 +396,7 @@ static void PageBuild() {
         rv = 0;
         extern int LinkHostGameType(); bool chaosOn = host && LinkHostGameType() == 2;
         extern bool MmOn(); if (!guest && !MmOn()) add(kPgFind, nullptr, "Find a Chaos Squad Match");
-        if (!guest) add(kPgChar, nullptr, "Your Character Online: %s", cfg.mpCharacter ? "Multiplayer Character" : "Story Character");
+        if (!guest) add(kPgChar, nullptr, "Online Character: %s", cfg.mpCharacter ? "Separate" : "Story");
         if (!guest && !chaosOn) add(kPgChaos, nullptr, host ? "Switch to Chaos Squad" : "Play Chaos Squad");
         if (!host && !guest) add(kPgHost, nullptr, "Play Online: Host This World");
         if (host && *OnlineCode()) add(kPgCode, OnlineCode(), "Copy Invite Code (%s)", OnlineCode());
@@ -432,7 +448,7 @@ const char* MpPageDo() {
     case kPgHost: LeaveThen('h', cfg.gameType == 2 ? 0 : cfg.gameType); return "p";
     case kPgSingle: LeaveThen('c', 0); return "p";
     case kPgFind: { extern void MmFind(); MmFind(); } return "p";
-    case kPgChar: cfg.mpCharacter = !cfg.mpCharacter; SaveSettings(); s_pgForce = true; return "";
+    case kPgChar: { extern bool InputLastWasPad(); extern void MpAskCharacter(int, bool); MpAskCharacter(!cfg.mpCharacter, InputLastWasPad()); s_pgForce = true; return ""; }
     case kPgCode: { extern void CopyTextToClipboard(const char*); CopyTextToClipboard(r.arg); OverlayNotify("Invite code copied"); return ""; }
     }
     return "";
@@ -454,12 +470,19 @@ const char* MpPagePick(int i) {
 }
 
 static void Change(int d) {
-    if (s_scr == kFind) { if (s_sel == 0) { cfg.mpCharacter = !cfg.mpCharacter; SaveSettings(); } return; }
+    if (s_scr == kFind) { if (s_sel == 0) AskCharacter(!cfg.mpCharacter, kFind); return; }
     if (s_scr != kHost) return;
     if (s_sel == 0) { cfg.gameType = (cfg.gameType + d + 3) % 3; MpGameTypeChosen(); }
     else if (s_sel == 1) cfg.netMode = (cfg.netMode + d + 3) % 3;
     else if (s_sel == 2 && cfg.netMode != 2) cfg.mpPublic = !cfg.mpPublic;
-    else if (s_sel == 3) cfg.mpCharacter = !cfg.mpCharacter;
+    else if (s_sel == 3) AskCharacter(!cfg.mpCharacter, kHost);
+}
+static void AskCharacter(int to, int back) { s_askTo = to ? 1 : 0; s_askBack = back; Go(kCharAsk); s_sel = 1; }   // (on KEEP: two presses to switch)
+// Options or F10 closed with a new Online Character, or A on the MULTIPLAYER tab's row: the question, over whatever is open
+void MpAskCharacter(int to, bool fromPad) {
+    AcquireSRWLockExclusive(&s_lock);
+    if (s_scr == kClosed) { s_pad = fromPad; AskCharacter(to, kClosed); Log("Online Character: asking about %s", to ? "Separate" : "Story"); }
+    ReleaseSRWLockExclusive(&s_lock);
 }
 static void Back() {
     switch (s_scr) {
@@ -467,6 +490,7 @@ static void Back() {
     case kCode: case kHost: case kJoin: Go(kMain); break;
     case kFind: Go(InWorld() || LinkRole() ? kGame : kMain); break;
     case kFF: { extern void FastForwardChoose(bool); Close(); FastForwardChoose(false); break; }
+    case kCharAsk: Activate(1); break;           // B / ESC: keep it
     case kTeleport: Go(kGame); break;
     case kPlayer: Go(kTeleport); break;
     case kBusy: Go(kMain); break;
@@ -524,6 +548,7 @@ void MpMouse(float x, float y, bool click) {
     if (!MpOpen()) return;
     static float lx = -1, ly = -1;                  // a pointer that did not move (the game puts it back in the middle) does not pick
     if (!click && x == lx && y == ly) return; lx = x; ly = y;
+    if (!click && !s_mouseArmed) { s_mouseArmed = true; return; }   // where the pointer rests when a screen opens (often the middle, over a row) picks nothing
     AcquireSRWLockExclusive(&s_lock);
     for (int i = 0; i < s_rectN; i++) if (x >= s_rect[i][0] && x <= s_rect[i][2] && y >= s_rect[i][1] && y <= s_rect[i][3]) {
         s_sel = i + s_top;
@@ -537,7 +562,7 @@ void MpMouse(float x, float y, bool click) {
 void MpView(MpViewData* v) {
     AcquireSRWLockExclusive(&s_lock);
     Refresh();
-    memset(v, 0, sizeof *v); v->pad = s_pad;
+    memset(v, 0, sizeof *v); v->pad = s_pad; v->popup = s_scr == kCharAsk;
     OnlineInfo o = OnlineGetInfo();
     switch (s_scr) {
     case kName: v->title = cfg.nameChosen ? "YOUR NAME" : "MULTIPLAYER"; snprintf(v->sub, sizeof v->sub, cfg.nameChosen ? "Other players see it over your character and in the list of games." : "First, your name: other players see it over your character and in the list of games."); break;
@@ -550,8 +575,11 @@ void MpView(MpViewData* v) {
                                               : o.phase >= 3 ? (gt == 2 ? "You are in a friend's Chaos Squad match." : "You are in a friend's game.") : "You are playing single player."); }
         if (o.phase == 1 || o.phase >= 3) { int p = LinkPlayers(); snprintf(v->status, sizeof v->status, "%d player%s in the game", p, p == 1 ? "" : "s"); }
         break;
+    case kCharAsk: v->title = "ONLINE CHARACTER"; snprintf(v->sub, sizeof v->sub, "%s", s_askTo
+            ? "Play online with a separate character? It is kept apart from your story: what it earns online stays with it, and single player still plays your story saves."
+            : "Play online with your story character again? What it earns online goes to your story saves. Your separate character is kept for later."); break;
     case kFF: v->title = "MISSION FAST-FORWARD"; snprintf(v->sub, sizeof v->sub, "You finished \"%s\" in a friend's game. Skip it (the game completes it; its money and Overcharge came in that game), or play it yourself?", s_ffTitle); break;
-    case kFind: v->title = "FIND A CHAOS SQUAD MATCH"; snprintf(v->sub, sizeof v->sub, "%s", cfg.mpCharacter ? "Your multiplayer character comes along and keeps all it earns. You join whoever is playing, or start a lobby others join."
+    case kFind: v->title = "FIND A CHAOS SQUAD MATCH"; snprintf(v->sub, sizeof v->sub, "%s", cfg.mpCharacter ? "Your separate online character comes along and keeps all it earns. You join whoever is playing, or start a lobby others join."
                                                                                                            : "Your story character comes along and keeps all it earns (your story stays your own). You join whoever is playing, or start a lobby others join."); break;
     case kTeleport: v->title = "PLAYERS"; snprintf(v->sub, sizeof v->sub, "Pick a player: ask to teleport to them (they have to say yes), or track them on your minimap."); break;
     case kPlayer: v->title = s_playerName; snprintf(v->sub, sizeof v->sub, "Request to Teleport asks %s first; you appear next to them only if they accept (15 seconds to answer). Track Player shows them on your minimap with how far away they are.", s_playerName); break;

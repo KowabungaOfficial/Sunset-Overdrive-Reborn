@@ -843,6 +843,11 @@ The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, i
   the size to 4096 x 4096 and the slots to 192 pixels (the game's own values go to the log). It is put in when the
   game's code is decrypted (InstallFixes, when the Direct3D device is made), before Scaleform starts; at DLL load the
   code is still packed. Tested: the Options heading's shadow and glow are smooth at 4K.
+- **Online Character** (was Multiplayer: Your Character): the row's title and choices only, everywhere it shows
+  (menupatch.py ROWS `mpchar` and `guestchar`; mp.cpp: the MULTIPLAYER tab row and the Host a Game / Find a Chaos Squad
+  Match rows and text; overlay.cpp F10; guest.cpp's notice): **Story** / **Separate**, and Separate Character: Starts
+  As. `cfg.mpCharacter` and the INI key `Character` are unchanged. Tested: the MULTIPLAYER tab shows "Online Character:
+  Story".
 - **The title screen's menu** (menupatch.py build_title, `TITLE_DX`/`TITLE_DY`, `move_placed`): the rows shown are
   `playAsList`'s (UpdatePlayAsData fills it; `list_i`, at the same place, is the console's and moves with it). Both
   PlaceObject3 matrices in TitleMenu (sprite 115) move 78 right and 139 up in its own pixels (TitleMenu is at the

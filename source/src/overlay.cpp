@@ -581,12 +581,14 @@ static void PageMultiplayer() {
     Section("Your character");
     Note("Your character comes with you into every online game, whoever hosts: story co-op, free roam and Chaos Squad. "
          "It keeps everything it earns there (weapons, amps, outfits, money, levels and the rest), and the host's story stays the host's.");
-    {   int v = cfg.mpCharacter; const char* ch[] = { "My story character", "A multiplayer character" };
-        if (Choice("Character", &v, ch, 2, "My story character: the hero from your own saves; what it earns online is saved in your own saves, so it carries over to single player and back. "
-                   "A multiplayer character: one character for every online game, kept apart from your story in SunsetOverdriveReborn\\MultiplayerCharacter (single player still plays your story saves).")) { cfg.mpCharacter = v; s_dirty = true; } }
-    if (cfg.mpCharacter == 1) {
+    extern volatile LONG g_mpCharPending;       // a new choice is asked about when this menu closes (mp.cpp)
+    {   int v = g_mpCharPending >= 0 ? (int)g_mpCharPending : cfg.mpCharacter; const char* ch[] = { "Story", "Separate" };
+        if (Choice("Online character", &v, ch, 2, "Story: the hero from your own saves; what it earns online is saved in your own saves, so it carries over to single player and back. "
+                   "Separate: one character for every online game, kept apart from your story in SunsetOverdriveReborn\\MultiplayerCharacter (single player still plays your story saves). "
+                   "A change is asked about when this menu closes.")) InterlockedExchange(&g_mpCharPending, v == cfg.mpCharacter ? -1 : v); }
+    if ((g_mpCharPending >= 0 ? (int)g_mpCharPending : cfg.mpCharacter) == 1) {
         int v = cfg.guestOwnChar; const char* ch[] = { "Make a new character", "A copy of my story save" };
-        if (Choice("Multiplayer character starts as", &v, ch, 2, "The first time you play online with it: make a new character (the game's character creator), or start with a copy of your newest story save (your look, weapons, amps and the rest). After that you always continue it.")) { cfg.guestOwnChar = v; s_dirty = true; } }
+        if (Choice("Separate character starts as", &v, ch, 2, "The first time you play online with it: make a new character (the game's character creator), or start with a copy of your newest story save (your look, weapons, amps and the rest). After that you always continue it.")) { cfg.guestOwnChar = v; s_dirty = true; } }
     Section("While playing together");
     Toggle("Follow the host", &cfg.coopFollow, "When you have joined a friend's game and are more than 75 m behind the host for a few seconds (a cutscene, a mission start or fast travel moved them), you are brought next to them.");
     Toggle("Keep running in the background", &cfg.runInBackground, "The game does not pause when you switch to another window, so friends are not left waiting.");
@@ -1015,8 +1017,15 @@ static void MpScreen(float w, float h) {
     auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) { ScreenText(dl, f, size, x, y, c, t, align); };
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(0, 0, 0, 210));
     float cx = w * .5f, bw = 1100 * u, pw = 1240 * u;
+    if (v.popup) { pw = 1000 * u; bw = 900 * u; }   // a question: a smaller panel sized to what it holds, in the middle
     if (pw > w - 40 * u) pw = w - 40 * u; if (bw > pw - 80 * u) bw = pw - 80 * u;
-    float top = ScreenPanel(dl, ImVec2(cx - pw / 2, h * .05f), ImVec2(cx + pw / 2, h * .95f), v.title ? v.title : "MULTIPLAYER", u) + 24 * u;
+    float py0 = h * .05f, py1 = h * .95f;
+    if (v.popup) {
+        float sh = s_body->CalcTextSizeA(30 * u, FLT_MAX, bw, v.sub).y; if (sh < 40 * u) sh = 40 * u;
+        float ph = 92 * u + 24 * u + sh + 36 * u + v.n * 70 * u - 8 * u + 128 * u;
+        py0 = (h - ph) * .5f; py1 = py0 + ph;
+    }
+    float top = ScreenPanel(dl, ImVec2(cx - pw / 2, py0), ImVec2(cx + pw / 2, py1), v.title ? v.title : "MULTIPLAYER", u) + 24 * u;
     ImVec2 ssz = s_body->CalcTextSizeA(30 * u, FLT_MAX, bw, v.sub); dl->AddText(s_body, 30 * u, ImVec2(cx - ssz.x / 2, top), kT, v.sub, nullptr, bw);
     float y = top + (ssz.y > 40 * u ? ssz.y : 40 * u) + 36 * u;
     float rects[10][4] = {}; int nr = 0;
@@ -1046,7 +1055,7 @@ static void MpScreen(float w, float h) {
     }
     MpRowRects(rects, nr);
     if (v.status[0]) { ImVec2 sz = s_body->CalcTextSizeA(26 * u, FLT_MAX, bw, v.status); dl->AddText(s_body, 26 * u, ImVec2(cx - sz.x / 2, h * .95f - 132 * u - (sz.y > 34 * u ? sz.y - 34 * u : 0)), kD, v.status, nullptr, bw); }
-    if (v.hint) text(s_body, 26 * u, cx, h * .95f - 58 * u, kD, v.hint, .5f);
+    if (v.hint) text(s_body, 26 * u, cx, py1 - 58 * u, kD, v.hint, .5f);
 }
 
 void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
@@ -1056,7 +1065,9 @@ void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     bool open = s_open != 0;
     if (open != s_wasOpen) { s_wasOpen = open;
         if (open) { ClipCursor(nullptr); }
-        else { if (s_dirty) { SaveSettings(); s_dirty = false; } D3DSettingsChanged(); } }
+        else { if (s_dirty) { SaveSettings(); s_dirty = false; } D3DSettingsChanged();
+               extern volatile LONG g_mpCharPending; int to = (int)InterlockedExchange(&g_mpCharPending, -1);       // Online Character: asked now
+               if (to >= 0 && to != cfg.mpCharacter) { extern void MpAskCharacter(int, bool); MpAskCharacter(to, InputLastWasPadForOverlay()); } } }
     extern const char* SplitGuestStatus(); extern const char* MmStatus(); bool toast = GetTickCount() - s_startTick < 9000 || NoteShown() || SplitGuestStatus() || MmStatus();
     extern bool SplitJoinOpen(); bool join = SplitJoinOpen() && !open;
     extern bool StoryPickOpen(); bool pick = StoryPickOpen() && !open && !join;

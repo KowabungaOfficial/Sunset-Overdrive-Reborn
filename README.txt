@@ -92,13 +92,14 @@ Playing together (experimental)
   Track Player (the same player choices) adds a ring and the distance in metres until Stop Tracking.
   Your character online: your character comes with you into every online game, whoever hosts
   (story co-op, free roam, Chaos Squad), and keeps everything it earns there (weapons, amps,
-  traits, outfits, money, levels, your look), saved on your own PC. "Multiplayer: Your Character"
+  traits, outfits, money, levels, your look), saved on your own PC. "Online Character"
   (Options, Gameplay; F10; the Host a Game and Find a Chaos Squad Match screens; the pause menu's
-  MULTIPLAYER tab): Story Character (the default: what it earns online carries over to single
-  player and back) or Multiplayer Character (one for every online game, kept apart from your
-  story in SunsetOverdriveReborn\MultiplayerCharacter; it starts as a new character made in the
-  character creator, the game restarting once, or as a copy of your story save: "Multiplayer
-  Character: Starts As").
+  MULTIPLAYER tab): Story (the default: what it earns online carries over to single player and
+  back) or Separate (one character for every online game, kept apart from your story in
+  SunsetOverdriveReborn\MultiplayerCharacter; it starts as a new character made in the
+  character creator, the game restarting once, or as a copy of your story save: "Separate
+  Character: Starts As"). Changing it asks first (Switch or Keep, Keep picked to start); in
+  Options and F10 the question comes when you close the menu.
   Your story stays your own: in a friend's game or a Chaos Squad match the game's saves go to
   SunsetOverdriveReborn\Sessions; when it ends, your character's save is written with everything
   it has now and the missions of your own story. If the game closes during a session, the save is
@@ -215,6 +216,9 @@ Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not a
 New in 2.16
   - The mouse pointer shows on the update question.
   - Sharper menu text: outlines, shadows and glow without stair steps on big screens.
+  - "Multiplayer: Your Character" is now "Online Character": Story or Separate.
+  - Changing Online Character asks first (Switch or Keep, Keep picked to start), so a press by
+    mistake changes nothing.
   - The title screen's menu sits higher and a little to the right.
   - The MULTIPLAYER tab sits higher: 8 players fit on the screen.
   - Sharp collectible icons on the map, zoomed in too, and no longer cut off at the top and sides
