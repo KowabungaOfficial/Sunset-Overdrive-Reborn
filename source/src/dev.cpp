@@ -176,9 +176,9 @@ static void DumpStacks() {
 static void Run(char* line) {
     {   // "ifhost <command>" / "ifguest <command>": the command only on the copy that hosts / is a guest now
         const char* p = line; while (*p == ' ' || *p == '\t') p++; extern int LinkRole();
-        bool h = !_strnicmp(p, "ifhost ", 7), g = !_strnicmp(p, "ifguest ", 8);
-        if (h || g) { int r = LinkRole(); if (h ? r == 1 : r >= 2) { char rest[512]; snprintf(rest, sizeof rest, "%s", p + (h ? 7 : 8)); Run(rest); }
-                      else Log("dev: %s (not %s now)", p, h ? "the host" : "a guest"); return; }
+        bool h = !_strnicmp(p, "ifhost ", 7), g = !_strnicmp(p, "ifguest ", 8), o = !_strnicmp(p, "ifnone ", 7);
+        if (h || g || o) { int r = LinkRole(); if (o ? r == 0 : h ? r == 1 : r >= 2) { char rest[512]; snprintf(rest, sizeof rest, "%s", p + (g ? 8 : 7)); Run(rest); }
+                      else Log("dev: %s (not %s now)", p, o ? "in no online game" : h ? "the host" : "a guest"); return; }
         // "ifup <mission> <command>" / "ifnotup <mission> <command>": only while the mission is (is not) up (state 1)
         bool up = !_strnicmp(p, "ifup ", 5), notup = !_strnicmp(p, "ifnotup ", 8);
         if (up || notup) { const char* m = p + (up ? 5 : 8); const char* sp = strchr(m, ' '); if (!sp) return;
@@ -254,6 +254,8 @@ static void Run(char* line) {
     else if (IEquals(cmd, "oldback") && a1) { extern void DevOldBack(const char*); DevOldBack(a1); }
     else if (IEquals(cmd, "hitch") && a1) { extern volatile LONG g_devHitchMs, g_devHitchTimes, g_devHitchEvery; InterlockedExchange(&g_devHitchMs, atoi(a1));
         InterlockedExchange(&g_devHitchEvery, a3 ? atoi(a3) : 0); InterlockedExchange(&g_devHitchTimes, a2 ? atoi(a2) : 1); Log("dev: hitch: %s frame(s) of %s ms", a2 ? a2 : "1", a1); }
+    else if (IEquals(cmd, "nextcode") && a1) { extern void OnlineHostNext(const char*, const char*, bool); OnlineHostNext(a1, "", cfg.mpPublic != 0); Log("dev: the next game hosted has invite code %s", a1); }
+    else if (IEquals(cmd, "backup")) { extern void DevBackupNow(); DevBackupNow(); Sleep(1500); }
     else if (IEquals(cmd, "savenow")) { extern void DevSaveNow(int); DevSaveNow(a1 ? atoi(a1) : 1); Sleep(500); }
     else if (IEquals(cmd, "savetwice")) { extern void DevSaveTwiceTest(); DevSaveTwiceTest(); }
     else if (IEquals(cmd, "oldsavesback") && a1) { extern void DevOldSavesBack(const char*, const char*); DevOldSavesBack(a1, a2); }

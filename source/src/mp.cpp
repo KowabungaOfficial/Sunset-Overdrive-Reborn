@@ -270,6 +270,7 @@ void MpFastForward(const char* mission) {
 // Matchmade Chaos Squad (mm.cpp): back to the title screen first, then MmAtTitle; or host its lobby from there.
 void MpLeaveForMm() { LeaveThen('m', 2); }
 void MpHostForMm() { Pending('h', 'C', 2); }
+void MpHostForMigration(int type) { Pending('h', 'C', type < 0 || type > 2 ? 0 : type); }   // guest.cpp: the game a host left
 extern void CoopGotoPlayer(const char* name);
 static void Activate(int i) {
     Row r[44]; int n = Rows(r, 44); if (i < 0 || i >= n || !r[i].on) return;

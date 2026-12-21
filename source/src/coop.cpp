@@ -445,8 +445,14 @@ static void ChaosJob(void*) {
             if (!comp) { Log("dev: no riot component: Chaos Squad mode is not running"); break; }
             Log("dev: starting Chaos Squad mission %d %s (id %08x), phase %d", i, nm, id, s_chaosPhase);
             ((void (*)(void*, uint32_t, int, bool))(B + 0x5a5390))(comp, id, s_chaosPhase, false);
-            Log("dev: Chaos Squad mission start returned");
+            Log("dev: Chaos Squad mission start returned"); s_chaosName[0] = 0;
         }
+    }
+    if (s_chaosName[0] && s_chaosStart == 100000) {     // a name the table above did not have: its ID is the CRC of the name
+        uint32_t id = ((uint32_t (*)(const char*, uint32_t))(B + 0x1e41fe0))(s_chaosName, 0xedb88320);
+        if (!comp) Log("dev: no riot component: Chaos Squad mode is not running");
+        else { Log("dev: starting Chaos Squad mission %s (id %08x), phase %d", s_chaosName, id, s_chaosPhase);
+               ((void (*)(void*, uint32_t, int, bool))(B + 0x5a5390))(comp, id, s_chaosPhase, false); Log("dev: Chaos Squad mission start returned"); }
     }
     s_chaosStart = -1;
 }

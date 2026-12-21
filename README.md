@@ -424,12 +424,19 @@ MULTIPLAYER tab) chooses which one:
   neither is yours until you choose. Not for Chaos Squad missions, riots, collectables or repeatable missions.
 - **Reconnecting:** if the connection to the host is lost while you play in their game (not when the host quits or
   sends you back, not when you leave), your character is saved and the game joins the same game again from the title
-  screen by itself: up to 4 tries, 10 seconds apart. If the host's game is gone for good, your own game goes on
-  (CONTINUE), with everything your character earned.
-- **When the host leaves:** the host's world is on the host's PC, so no one else can carry it on (there is no host
-  migration in this game). In a matchmade Chaos Squad match the others find each other again: back on the title
-  screen, one of them hosts a new lobby and the rest join it (15 second countdown), with everything their characters
-  earned. In story co-op and free roam everyone's character is saved and goes back to their own game.
+  screen by itself: up to 4 tries, 10 seconds apart. If the host's game is gone for good, the game goes on with a new
+  host (below); if no one else was in it, your own game goes on (CONTINUE), with everything your character earned.
+- **When the host leaves (host migration):** no one is sent back to their own game. The host's world is on the
+  host's PC, so that world cannot be carried on; instead the game goes on as a new one: one of the players still in
+  it (every player's game picks the same one) hosts the same kind of game (story co-op, free roam or Chaos Squad)
+  with their own character, the same invite code and the same public or private setting, and the others join it by
+  themselves: about 5 to 10 seconds on the title screen, and everyone keeps what their character earned. The world
+  is then the new host's (in story co-op, their story). When the host only switched to another kind of game (the
+  Multiplayer screen), everyone joins the host's new game instead: it keeps the invite code. When the connection to
+  the host was lost (their game crashed, their internet went), the 4 tries to reconnect come first (about 45
+  seconds in all). A matchmade Chaos Squad match has its own way: back on the title screen, one of
+  them hosts a new lobby and the rest join it (15 second countdown). If the game is not found again within a
+  minute, your own game goes on.
 - **Saving:** the game saves as it always does (missions, checkpoints), and the mod saves too: every 5 minutes, when
   the connection to the host ends (the host quit, or switched to another kind of game), when the host sends you back
   to the title screen, and when you leave with Back to Single Player.
@@ -670,7 +677,11 @@ Changelog
   starts in your own story (the game completes it: unlocks and items, no second payment of its cash and Overcharge),
   or played again. See Your character online.
 - New: **reconnecting.** A lost connection to the host's game is joined again by itself (up to 4 tries); if the host's
-  game is gone, your own game goes on.
+  game is gone, it goes on with a new host.
+- New: **host migration.** When the host quits, goes back to single player or loses their game, one of the other
+  players hosts the game on (the same kind of game, invite code and public or private setting) and the rest join it
+  by themselves; no one is sent back to their own game. A host who switches to another kind of game keeps the invite
+  code, and their players follow them. See When the host leaves.
 - New: **the group stays together** in a matchmade Chaos Squad match when the host leaves: one of them hosts a new
   lobby and the others join it.
 - New: **Find a Chaos Squad Match** (Multiplayer screen, pause menu): joins whoever else is playing one, or hosts a
@@ -757,8 +768,9 @@ Changelog
   rewards, the vote to continue, then a new world), friends waited about 25 seconds on the loading screen: their world
   loaded around the host's hero before the host's game had put it in its place (it is at the middle of the map for
   a moment). Their world now loads at the match's start place then: about a second in testing.
-- Fixed (during 2.13 testing): a friend whose game waited more than 45 seconds for the host's new world (load step 12,
-  parts of the city that never came) joins the host's game again instead of waiting for good.
+- Fixed (during 2.13 testing): a friend whose game waited for the host's new world for good (load step 12, parts of
+  the city that never came: seen when Defend Gumbo's own world loads in a Chaos Squad match) joins the host's game
+  again: after 10 seconds with no part of the city coming (before: 45 seconds), and in about 12 seconds more.
 - Fixed (during 2.13 testing): hosting from the title screen just after leaving a game could close the new game a
   moment later (the leave was still being carried out).
 - New: **a save that cannot be read** (empty, cut short or damaged: a full disk, or the game or the PC stopped while it

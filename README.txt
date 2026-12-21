@@ -98,11 +98,17 @@ Playing together (experimental)
   (as usual; asked again next time). Not for Chaos Squad missions, riots, collectables or
   repeatable missions.
   Reconnecting: a lost connection to the host's game (not the host quitting, not you leaving) is
-  joined again from the title screen by itself, up to 4 tries; if the host's game is gone, your own
-  game goes on.
-  When the host leaves: the world is on the host's PC, so no one else can carry it on. In a
-  matchmade Chaos Squad match the others find each other again: one hosts a new lobby and the rest
-  join it. In story co-op and free roam everyone's character is saved and their own game goes on.
+  joined again from the title screen by itself, up to 4 tries; if the host's game is gone, it goes on
+  with a new host (below).
+  When the host leaves (host migration): no one is sent back to their own game. The world is on the
+  host's PC, so it cannot be carried on; the game goes on as a new one: one of the players still in
+  it hosts the same kind of game (story co-op, free roam, Chaos Squad) with their own character, the
+  same invite code and public or private setting, and the others join it by themselves (5 to 10
+  seconds on the title screen; everyone keeps what their character earned; the world is then the new
+  host's). A host who switched to another kind of game keeps the invite code, and everyone joins
+  them. A lost connection is tried 4 times first (about 45 seconds in all). A matchmade Chaos Squad
+  match: one of them hosts a new lobby and the rest join it. If the game is not found again within a
+  minute, your own game goes on.
   Your name: asked the first time you choose MULTIPLAYER (type one or keep your Steam name; with a
   controller there is an on-screen keyboard: D-pad, A types, X deletes, Y done; with the keyboard and
   mouse you just type). Change it on the Multiplayer screen (Your Name), in Options > Gameplay >
@@ -207,6 +213,8 @@ New in 2.13
   - Mission Fast-Forward: skip a mission you already finished in a friend's game (no second payment of
     its cash and Overcharge), or play it again.
   - Reconnecting: a lost connection to the host is joined again by itself.
+  - Host migration: when the host leaves, another player hosts the game on (same kind of game and
+    invite code) and the rest join it by themselves. No one is sent back to their own game.
   - A matchmade Chaos Squad group stays together when the host leaves (a new lobby, the rest join it).
   - Your character is saved every 5 minutes online and whenever a game with a host ends.
   - Fixed: joining a friend in a story game could wait at the loading screen until the host's hero
@@ -245,7 +253,8 @@ New in 2.13
     screen; now about a second.
   - Fixed: with three players or more, a friend left behind was brought to another friend instead of
     to the host.
-  - Fixed: a friend waiting more than 45 seconds for the host's new world joins the host's game again.
+  - Fixed: a friend whose load waits for the host's new world for good (Defend Gumbo's own world)
+    joins the host's game again after 10 seconds with no part of the city coming.
   - Fixed: hosting from the title screen just after leaving a game could close the new game.
   - A save that cannot be read (empty, cut short or damaged: a full disk, or the game or PC stopped
     while saving) stays out of the save list, so CONTINUE takes your newest whole save; when the

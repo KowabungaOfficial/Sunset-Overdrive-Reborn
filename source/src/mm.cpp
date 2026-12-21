@@ -47,7 +47,7 @@ static char s_tried[16][20]; static ULONGLONG s_triedAt[16]; static int s_triedN
 static char s_group[20]; static bool s_regroup = false; static ULONGLONG s_groupUntil = 0;
 static char s_hostNow[20], s_leftHost[20]; static ULONGLONG s_leftAt = 0, s_lookDue = 0;     // the host joined; the host who left (its old entry stays on the lists a while)
 // The group this game belongs to, for the lists ("" when it is not matchmade).
-const char* MmGroup() { return s_st == kHost ? s_group : ""; }
+const char* MmGroup() { extern const char* OnlineGroup(); return s_st == kHost ? s_group : OnlineGroup(); }   // (any hosted game has one)
 static WorldListItem s_target;
 static const int kCountdown = 60, kAloneWait = 120, kMergeLook = 20;
 
@@ -122,8 +122,16 @@ void MmCancel(const char* why) {
 // guests' (who were in the lobby when it started), so the start does not hang on one game. The marker: the Chaos Squad mission marker the game put up in
 // this world (a story mission's can be up too); the host, after 15 seconds without one, takes any mission marker put
 // up, or the last one the HUD was told of.
+#ifdef SOR_DEV
+static bool s_devFirst = false; static ULONGLONG s_devFirstAt = 0;      // the dev "mm start" on a Chaos Squad host's own game
+#endif
 static void FirstMission(ULONGLONG now) {
-    bool host = s_st == kHost; const char* who = host ? "the host" : "this player";
+#ifdef SOR_DEV
+    bool host = s_st == kHost || s_devFirst;
+#else
+    bool host = s_st == kHost;
+#endif
+    const char* who = host ? "the host" : "this player";
     if (s_step == 1 && now - s_startAt > 1500) {
         float at[3];
         if (MissionMarkerPutUp(at, s_markSince, 4) || (host && now - s_startAt > 15000 && (MissionMarkerPutUp(at, s_markSince, -1) || ObjectiveMarker(at, now - s_worldAt + 1000)))) {
@@ -150,7 +158,11 @@ static void FirstMission(ULONGLONG now) {
 }
 // Each game tick (online.cpp).
 void MmTick() {
-    LONG st = s_st; if (st == kOff) return;
+    LONG st = s_st;
+#ifdef SOR_DEV
+    if (st == kOff && s_devFirst) { FirstMission(GetTickCount64()); if (!s_step) s_devFirst = false; return; }
+#endif
+    if (st == kOff) return;
     ULONGLONG now = GetTickCount64();
     if (st == kSearch) {
         if (now - s_at < 2500 || now - s_lastLook < 2500) return;
@@ -231,7 +243,15 @@ void MmTick() {
     FirstMission(now);
 }
 #ifdef SOR_DEV
-void MmDevStart() { if (s_st == kHost) { s_step = 1; s_startAt = GetTickCount64() - 2000; Log("dev: the first-mission steps again"); } else Log("dev: not hosting a matchmade game"); }
+// "mm start": the first-mission steps again (a matchmade host), or for any Chaos Squad host: onto the newest mission
+// star of the last minute and Y (once in 2 minutes)
+void MmDevStart() {
+    ULONGLONG now = GetTickCount64();
+    if (s_st == kHost) { s_step = 1; s_startAt = now - 2000; Log("dev: the first-mission steps again"); return; }
+    if (LinkRole() != 1 || !InWorld()) { Log("dev: not hosting"); return; }
+    if (s_devFirst || now - s_devFirstAt < 120000) { Log("dev: mission steps already done a moment ago"); return; }
+    s_devFirst = true; s_devFirstAt = now; s_step = 1; s_startAt = now - 2000; s_markSince = now - 60000; s_worldAt = now - 60000; Log("dev: onto the newest mission star and Y");
+}
 #endif
 // The lobby at the bottom of the screen (overlay.cpp); null when there is none.
 const char* MmStatus() {
