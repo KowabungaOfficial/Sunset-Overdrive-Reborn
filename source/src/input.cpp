@@ -49,18 +49,19 @@ bool InputFilterMessage(UINT m, WPARAM w, LPARAM l) {
     return release;       // releases always reach the game, so nothing sticks
 }
 
+bool InputTaken();
 // The game reads the mouse by putting the pointer in the middle and looking where it went.
 typedef BOOL (WINAPI *GetCursorPos_t)(LPPOINT); typedef BOOL (WINAPI *SetCursorPos_t)(int, int);
 typedef SHORT (WINAPI *GetAsyncKeyState_t)(int); typedef SHORT (WINAPI *GetKeyState_t)(int);
 static GetCursorPos_t o_GetCursorPos; static SetCursorPos_t o_SetCursorPos; static GetAsyncKeyState_t o_GAKS; static GetKeyState_t o_GKS;
 static BOOL WINAPI Hook_SetCursorPos(int x, int y) {
-    if (FromGame(__builtin_return_address(0))) { s_setPos = { x, y }; s_setAt = GetTickCount(); if (OverlayOpen()) return TRUE; }
+    if (FromGame(__builtin_return_address(0))) { s_setPos = { x, y }; s_setAt = GetTickCount(); if (InputTaken()) return TRUE; }
     return o_SetCursorPos(x, y);
 }
 static BOOL WINAPI Hook_GetCursorPos(LPPOINT p) {
     BOOL r = o_GetCursorPos(p);
     if (r && p && FromGame(__builtin_return_address(0))) {
-        bool hide = OverlayOpen() || (PadBlocksKbm() && cfg.inputMode != 0);
+        bool hide = InputTaken() || (PadBlocksKbm() && cfg.inputMode != 0);
         if (hide) {
             if (GetTickCount() - s_setAt < 500) *p = s_setPos;        // playing: "the mouse did not move"
             else { if (!s_frozenValid) { s_frozen = *p; s_frozenValid = true; } *p = s_frozen; }
@@ -80,12 +81,12 @@ void PressKey(int vk, int ms) {
 }
 static SHORT WINAPI Hook_GAKS(int vk) {
     if (vk > 0 && vk < 256 && s_devKeys[vk] && FromGame(__builtin_return_address(0))) return (SHORT)0x8001;
-    if (FromGame(__builtin_return_address(0)) && (OverlayOpen() || ControllerOnly() || (PadBlocksKbm() && vk >= VK_LBUTTON && vk <= VK_XBUTTON2))) return 0;
+    if (FromGame(__builtin_return_address(0)) && (InputTaken() || ControllerOnly() || (PadBlocksKbm() && vk >= VK_LBUTTON && vk <= VK_XBUTTON2))) return 0;
     return o_GAKS(vk);
 }
 static SHORT WINAPI Hook_GKS(int vk) {
     if (vk > 0 && vk < 256 && s_devKeys[vk] && FromGame(__builtin_return_address(0))) return (SHORT)0x8000;
-    if (FromGame(__builtin_return_address(0)) && (OverlayOpen() || ControllerOnly())) return 0;
+    if (FromGame(__builtin_return_address(0)) && (InputTaken() || ControllerOnly())) return 0;
     return o_GKS(vk);
 }
 void InstallInput() {

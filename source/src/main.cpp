@@ -36,7 +36,7 @@ static const Field kFields[] = {
     I("General", "FixSaveList", fixSaveList, 0, 1), I("Graphics", "FixDepthOfFieldGreen", fixDofGreen, 0, 3),
     I("Graphics", "Vignette", vignette, 0, 1), I("Graphics", "LensDirt", lensDirt, 0, 1), I("Graphics", "LensFlare", lensFlare, 0, 1),
     I("Graphics", "ColorGrading", colorGrading, 0, 1), I("Graphics", "EnemyOutlines", outlines, 0, 1), I("Graphics", "FilmGrain", filmGrain, 0, 1),
-    I("Graphics", "MotionBlurOffEverywhere", noMotionBlur, 0, 1), I("Graphics", "RadialBlur", radialBlur, 0, 1), I("Graphics", "AntiAliasingMode", antiAliasing, 0, 4), I("Graphics", "ImprovedTaa", betterTaa, 0, 1),
+    I("Graphics", "MotionBlurOffEverywhere", noMotionBlur, 0, 1), I("Graphics", "RadialBlur", radialBlur, 0, 1), I("Graphics", "AntiAliasingMode", antiAliasing, 0, 4), I("Graphics", "ImprovedSmaaT2x", betterTaa, 0, 1), I("Graphics", "TaaSmaaFallback", taaSmaa, 0, 1), I("Advanced", "StutterFix", stutterFix, 0, 2), I("Advanced", "StutterMaxMBps", stutterMBps, 50, 4000), I("Advanced", "StutterBurstMB", stutterBurstMB, 1, 64), I("Advanced", "StutterLoaderBudgetMs", stutterLoaderMs, 0, 16), I("Advanced", "StutterReadbackWaitMs", stutterReadbackMs, 0, 50), I("Advanced", "StutterShaderCache", stutterShaders, 0, 1),
     I("General", "ScreenShake", screenShake, 0, 1), I("General", "UpdateNotices", updateNotices, 0, 1),
 
     I("General", "SkipIntroVideos", skipIntro, 0, 1), I("General", "MuteInBackground", muteInBackground, 0, 1), I("General", "KeepRunningInBackground", runInBackground, 0, 1),
@@ -47,7 +47,7 @@ static const Field kFields[] = {
     I("Controls", "GyroSpace", gyroSpace, 0, 4), I("Controls", "GyroInvertX", gyroInvertX, 0, 1), I("Controls", "GyroInvertY", gyroInvertY, 0, 1),
     I("Controls", "GyroTightening", gyroTighten, 0, 30), I("Controls", "GyroSmoothing", gyroSmooth, 0, 30), I("Controls", "GyroZoomScale", gyroZoomScale, 0, 1),
     I("Controls", "MenuKey", menuKey, 1, 254), I("Controls", "ButtonPrompts", buttonPrompts, 0, 3),
-    I("Multiplayer", "FollowHost", coopFollow, 0, 1), S("Multiplayer", "TestLaunchOptions", mpArgs),
+    I("Multiplayer", "FollowHost", coopFollow, 0, 1), I("Multiplayer", "TeleportCooldown", tpCooldown, 0, 120), I("Controls", "TeleportKey", tpKey, 1, 254), S("Multiplayer", "TestLaunchOptions", mpArgs),
     I("Multiplayer", "Network", netMode, 0, 2), I("Multiplayer", "PublicGame", mpPublic, 0, 1), I("Multiplayer", "UPnP", upnp, 0, 1),
     S("Multiplayer", "Name", playerName), I("Multiplayer", "GameType", gameType, 0, 2),
     S("Multiplayer", "PlayerId", playerId), I("Multiplayer", "Character", mpCharacter, 0, 1), I("Multiplayer", "GuestOwnCharacter", guestOwnChar, 0, 1),
@@ -90,6 +90,8 @@ void LoadSettings() {
         int old = (int)GetPrivateProfileIntA("Graphics", "AntiAliasing", -1, s_ini);
         if (old >= 0) cfg.antiAliasing = old >= 3 ? 4 : old;
     }
+    // Improved SMAA T2x was saved as ImprovedTaa until 2.13
+    if (GetPrivateProfileIntA("Graphics", "ImprovedSmaaT2x", -1, s_ini) < 0) { int old = (int)GetPrivateProfileIntA("Graphics", "ImprovedTaa", -1, s_ini); if (old >= 0) cfg.betterTaa = old ? 1 : 0; }
     if (cfg.fov > 120) cfg.fov = 120;
 }
 void SaveOneSetting(const char* sec, const char* key, int v) { char b[16]; snprintf(b, sizeof b, "%d", v); WritePrivateProfileStringA(sec, key, b, s_ini); }
@@ -120,6 +122,7 @@ void SaveSettings() {
         WritePrivateProfileStringA(f.sec, f.key, b, s_ini);
     }
     WritePrivateProfileStringA("Graphics", "AntiAliasing", nullptr, s_ini);     // 2.11 and before (AntiAliasingMode now)
+    WritePrivateProfileStringA("Graphics", "ImprovedTaa", nullptr, s_ini);     // 2.13 and before (ImprovedSmaaT2x now)
 #ifdef SOR_DEV
     for (int k = 0; k < s_devSetN; k++) for (auto& f : kFields) if (IEquals(f.key, s_devSetKey[k])) WritePrivateProfileStringA(f.sec, f.key, s_devSetHad[k] ? s_devSetWas[k] : nullptr, s_ini);
 #endif
@@ -335,6 +338,7 @@ BOOL WINAPI DllMain(HINSTANCE self, DWORD why, LPVOID) {
     extern void InstallLink(); InstallLink();
     { extern void InstallSplit(); InstallSplit(); extern void InstallNames(); InstallNames(); }
     extern void InstallSaves(); InstallSaves();
+    { extern void StutterInit(); StutterInit(); }
     extern void InstallIo(); InstallIo();
     extern void InstallStory(); InstallStory();
     InstallMovies();

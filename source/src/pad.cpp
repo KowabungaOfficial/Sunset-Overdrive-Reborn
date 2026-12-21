@@ -426,16 +426,31 @@ static DWORD WINAPI GameGetState(DWORD i, XState* s) {
     } else { e = ERROR_DEVICE_NOT_CONNECTED; if (i == 0 && s) { EnterCriticalSection(&s_cs); if (s_any) { s->packet = s_mergedPacket; s->pad = s_merged; e = ERROR_SUCCESS; } LeaveCriticalSection(&s_cs); } }
     if (VirtualPad(i, s, e)) e = ERROR_SUCCESS;
     bool upd = UpdatePromptOpen() && !OverlayOpen(), mps = !upd && MpOpen() && !OverlayOpen();
-    bool prompt = upd || mps;      // the update question and the Multiplayer screen take the game's own controller reads too (Xbox pads without SDL)
+    extern bool TpFocused(); extern void TpPad(WORD); extern WORD TpPadChord(WORD, WORD); bool tpf = !upd && !mps && !OverlayOpen() && TpFocused();
+    bool prompt = upd || mps || tpf;      // the update question, the Multiplayer screen and an open teleport panel take the game's own controller reads too (Xbox pads without SDL)
     static WORD prevB = 0; static bool wasPrompt = false;
     if (e != ERROR_SUCCESS || !s) { if (i == 0) { wasPrompt = prompt; prevB = 0; } return e; }   // a controller connected while it is open: its first press counts
     if (prompt && i == 0) { if (!wasPrompt) prevB = s->pad.b;          // a button held when it opened (A on MULTIPLAYER) is not a press
-        WORD pressed = s->pad.b & ~prevB; prevB = s->pad.b; if (pressed) { if (upd) UpdatePromptPad(pressed); else MpPad(pressed); } }
+        WORD pressed = s->pad.b & ~prevB; prevB = s->pad.b; if (pressed) { if (upd) UpdatePromptPad(pressed); else if (mps) MpPad(pressed); else TpPad(pressed); } }
     // a button that closed the update question or the Multiplayer screen (A on CLOSE, B) stays away from the game
     // until it is let go: it would otherwise press the menu item under it (MULTIPLAYER again)
     static WORD swallow = 0;
+    // a teleport request: Back + A accepts, Back + B declines (or cancels this player's own), Back + Y opens the panel;
+    // those buttons stay away from the game until they are let go
+    // While a request is shown, Back itself waits: let go alone it reaches the game then (a short press: the map), so a
+    // chord never also opens the game's map; with A / B / Y (or Start: the mod menu) it never does.
+    WORD raw = s->pad.b; static bool backHold = false, backUsed = false; static int backReplay = 0;
+    extern bool TpPanelShown();
+    if (i == 0 && !prompt && !OverlayOpen()) { static WORD prevC = 0; WORD pr = raw & ~prevC; prevC = raw;
+        if ((pr & 0x20) && TpPanelShown()) { backHold = true; backUsed = false; }
+        if (pr) { WORD sw = TpPadChord(raw, pr); if (sw) { swallow |= sw & ~0x20; backUsed = true; } if (backHold && (pr & ~0x20)) backUsed = true; }
+        if (backHold) { if (raw & 0x20) s->pad.b &= ~0x20; else { backHold = false; if (!backUsed) backReplay = 4; } } }
     if (i == 0) { if (wasPrompt && !prompt) swallow = s->pad.b; swallow &= s->pad.b; if (!prompt) s->pad.b &= ~swallow; wasPrompt = prompt; }
-    if (i == 0 && !prompt) { Chord(s->pad); OverlayPadInput(s->pad.b, s->pad.lx, s->pad.ly, s->pad.lt, s->pad.rt); }
+    // (the game reads a controller only when its packet number changes: a held or replayed Back counts as a change)
+    static DWORD pktAdd = 0; static bool wasHeld = false, wasReplay = false;
+    if (i == 0) { bool replay = !prompt && backReplay > 0; if (replay) { s->pad.b |= 0x20; backReplay--; }
+        if (replay != wasReplay || backHold != wasHeld) pktAdd++; wasReplay = replay; wasHeld = backHold; s->packet += pktAdd; }
+    if (i == 0 && !prompt) { XPad c = s->pad; c.b = raw; Chord(c); OverlayPadInput(s->pad.b, s->pad.lx, s->pad.ly, s->pad.lt, s->pad.rt); }
     Deadzone(s->pad.lx, s->pad.ly); Deadzone(s->pad.rx, s->pad.ry);
     bool block = OverlayOpen() || KbmBlocksPad() || prompt;
     if (block) { if (!s_wasBlocked) s_neutralPacket = s->packet + 1; memset(&s->pad, 0, sizeof s->pad); s->packet = s_neutralPacket; }   // still connected, nothing pressed

@@ -17,7 +17,7 @@
 #include "common.h"
 #include <stdarg.h>
 
-enum Scr { kClosed, kName, kMain, kHost, kJoin, kCode, kBusy, kGame, kTeleport, kMessage, kFind, kFF };
+enum Scr { kClosed, kName, kMain, kHost, kJoin, kCode, kBusy, kGame, kTeleport, kMessage, kFind, kFF, kPlayer };
 static volatile LONG s_scr = kClosed;
 static SRWLOCK s_lock = SRWLOCK_INIT;
 static int s_sel = 0, s_top = 0;                 // the row under the cursor; the first row shown (long lists)
@@ -27,7 +27,10 @@ static int s_afterName = kMain;
 static char s_msg[200];                          // kBusy / kMessage
 static int s_busyFor = 0; static ULONGLONG s_busySince = 0;    // 1 joining
 static WorldListItem s_list[40]; static int s_listN = 0; static ULONGLONG s_listAt = 0;
-static char s_others[8][40]; static int s_otherN = 0;
+static char s_others[8][40]; static int s_otherN = 0; static uint32_t s_otherV[8];
+static uint32_t s_player = 0; static char s_playerName[40];   // kPlayer: the player picked in the list
+int LinkPlayersV(uint32_t*, char (*)[40], int, bool); bool TpRequest(uint32_t); void TpCancel(); void TpAnswer(bool); bool TpOutgoing(uint32_t*);
+bool RadarTracking(uint32_t*); void RadarTrack(uint32_t);
 static float s_rect[16][4]; static int s_rectN = 0;            // the rows on screen, for the mouse
 static int s_saves = -1;                         // saves the title screen has (HOST A GAME)
 bool InWorld(); bool SplitGuest(); int LinkRole(); int LinkPlayers(); int LinkNames(char (*out)[40], int max);
@@ -85,7 +88,7 @@ const char* MpTitlePoll() {
     }
     if (now - s_lastPoll > 1000) s_titleSince = now;          // the title screen is (back) up: let it settle first
     s_lastPoll = now;
-    if (s_scr == kGame || s_scr == kTeleport) { Log("Multiplayer screen: closed (back at the title screen)"); Close(); }
+    if (s_scr == kGame || s_scr == kTeleport || s_scr == kPlayer) { Log("Multiplayer screen: closed (back at the title screen)"); Close(); }
     LONG p = s_pending;
     if (!p && s_restoreType >= 0 && OnlineGetInfo().phase == 0) { cfg.gameType = MpChosenGameType(); s_restoreType = -1; SaveSettings(); Log("Multiplayer: the kind of game to host is back to %s", cfg.gameType == 1 ? "free roam" : cfg.gameType == 2 ? "Chaos Squad" : "story co-op"); }
     static ULONGLONG offlineAsked = 0;
@@ -178,7 +181,11 @@ static int Rows(Row* r, int max) {
         add("BACK", "", false, true); break; }
     case kGame: {
         bool guest = o.phase >= 3, host = o.phase == 1;
-        add("TELEPORT TO A FRIEND", s_otherN ? "" : "NOBODY ELSE HERE", false, s_otherN > 0);
+        { TpView t; TpGetView(&t);
+          if (t.ask) { char l[64]; snprintf(l, 64, "ACCEPT %.30s'S TELEPORT", t.name); for (char* c = l; *c; c++) *c = (char)toupper((unsigned char)*c); add(l, "", false, true);
+                       snprintf(l, 64, "DECLINE %.30s'S TELEPORT", t.name); for (char* c = l; *c; c++) *c = (char)toupper((unsigned char)*c); add(l, "", false, true); }
+          if (t.out && t.outState == 1) add("CANCEL YOUR TELEPORT REQUEST", t.outName, false, true); }
+        add("PLAYERS", s_otherN ? "" : "NOBODY ELSE HERE", false, s_otherN > 0);
         extern int LinkHostGameType(); bool chaosOn = host && LinkHostGameType() == 2;
         extern bool MmOn(); if (!guest && !MmOn()) add("FIND A CHAOS SQUAD MATCH", "", false, true);
         if (!guest && !chaosOn) add(host ? "SWITCH TO CHAOS SQUAD" : "START CHAOS SQUAD", "", false, InWorld() || host);
@@ -187,7 +194,15 @@ static int Rows(Row* r, int max) {
         if (host && *OnlineCode()) add("INVITE CODE", OnlineCode(), false, true);
         add("CLOSE", "", false, true); break; }
     case kTeleport: {
-        for (int i = 0; i < s_otherN && n < max - 1; i++) add(s_others[i], "", false, true);
+        uint32_t tr = 0; bool tracking = RadarTracking(&tr);
+        for (int i = 0; i < s_otherN && n < max - 1; i++) { char num[24]; extern int RadarPlayerNumber(uint32_t); int k = RadarPlayerNumber(s_otherV[i]);
+            snprintf(num, sizeof num, "%s%s%d", tracking && tr == s_otherV[i] ? "TRACKED  " : "", k ? "PLAYER " : "", k); if (!k) *num = 0; add(s_others[i], num, false, true); }
+        add("BACK", "", false, true); break; }
+    case kPlayer: {
+        uint32_t out = 0; bool has = TpOutgoing(&out); uint32_t tr = 0; bool tracking = RadarTracking(&tr) && tr == s_player;
+        if (has && out == s_player) add("CANCEL TELEPORT REQUEST", "", false, true);
+        else add("REQUEST TO TELEPORT", has ? "YOU ASKED SOMEONE ELSE" : "", false, !has);
+        add(tracking ? "STOP TRACKING" : "TRACK PLAYER", "", false, true);
         add("BACK", "", false, true); break; }
     case kMessage: add("OK", "", false, true); break;
     default: break;
@@ -197,10 +212,10 @@ static int Rows(Row* r, int max) {
 static void Refresh() {
     ULONGLONG now = GetTickCount64();
     if (s_scr == kJoin && now - s_listAt > 1500) { s_listN = OnlineList(s_list, 40); s_listAt = now; }
-    if (s_scr == kGame || s_scr == kTeleport) {
-        char names[8][40]; int n = LinkNames(names, 8); const char* me = PlayerDisplayName(); s_otherN = 0;
-        extern const char* LinkMyName(); const char* mine = LinkMyName();
-        for (int i = 0; i < n; i++) if (strcmp(names[i], mine && *mine ? mine : me)) snprintf(s_others[s_otherN++], 40, "%s", names[i]);
+    if (s_scr == kGame || s_scr == kTeleport || s_scr == kPlayer) {
+        char names[8][40]; uint32_t v[8]; int n = LinkPlayersV(v, names, 8, false); s_otherN = 0;
+        for (int i = 0; i < n; i++) { snprintf(s_others[s_otherN], 40, "%s", names[i]); s_otherV[s_otherN++] = v[i]; }
+        if (s_scr == kPlayer) { bool still = false; for (int i = 0; i < s_otherN; i++) if (s_otherV[i] == s_player) still = true; if (!still) Go(kTeleport); }
     }
     if (s_scr == kBusy && s_busyFor == 1) {            // joining: the game's own loading screen takes over once the join is under way
         OnlineInfo o = OnlineGetInfo();
@@ -302,7 +317,10 @@ static void Activate(int i) {
         if (i < s_listN) { snprintf(s_msg, sizeof s_msg, "Joining %s...", s_list[i].name); if (OnlineJoinListed(s_list[i])) { s_busyFor = 1; s_busySince = GetTickCount64(); Go(kBusy); } else { snprintf(s_msg, sizeof s_msg, "Could not join. %s", OnlineStatus()); Go(kMessage); } }
         break;
     case kGame:
-        if (!strcmp(lab, "TELEPORT TO A FRIEND")) Go(kTeleport);
+        if (!strcmp(lab, "PLAYERS")) Go(kTeleport);
+        else if (!strncmp(lab, "ACCEPT ", 7)) { TpAnswer(true); Close(); }
+        else if (!strncmp(lab, "DECLINE ", 8)) TpAnswer(false);
+        else if (!strcmp(lab, "CANCEL YOUR TELEPORT REQUEST")) TpCancel();
         else if (!strcmp(lab, "FIND A CHAOS SQUAD MATCH")) Go(kFind);
         else if (!strcmp(lab, "SWITCH TO CHAOS SQUAD") || !strcmp(lab, "START CHAOS SQUAD")) LeaveThen('h', 2);
         else if (!strncmp(lab, "PLAY ONLINE", 11)) LeaveThen('h', cfg.gameType == 2 ? 0 : cfg.gameType);
@@ -312,7 +330,14 @@ static void Activate(int i) {
         break;
     case kTeleport:
         if (i == n - 1) { Go(kGame); break; }
-        CoopGotoPlayer(s_others[i]); Close();
+        if (i < s_otherN) { s_player = s_otherV[i]; snprintf(s_playerName, 40, "%s", s_others[i]); Go(kPlayer); }
+        break;
+    case kPlayer:
+        if (!strcmp(lab, "BACK")) { Go(kTeleport); break; }
+        if (!strcmp(lab, "CANCEL TELEPORT REQUEST")) { TpCancel(); break; }
+        if (!strcmp(lab, "REQUEST TO TELEPORT")) { if (TpRequest(s_player)) Close(); break; }
+        if (!strcmp(lab, "TRACK PLAYER")) { RadarTrack(s_player); Close(); break; }
+        if (!strcmp(lab, "STOP TRACKING")) { RadarTrack(0); break; }
         break;
     case kMessage: Go(InWorld() ? kGame : kMain); break;
     default: break;
@@ -321,38 +346,56 @@ static void Activate(int i) {
 // ---- the pause menu's MULTIPLAYER tab: the game's own multiplayer page (pause/Multiplayer.gfx) draws the list the mod
 // keeps here, one row under the game's black brush stroke and A (the chosen one), the others above and below it. The page
 // asks for the list every frame ("=" when nothing changed), moves the choice and presses A through the mod's text lookup.
-enum PageAct { kPgTeleport, kPgChaos, kPgHost, kPgSingle, kPgCode, kPgFind, kPgChar };
-struct PageRow { char label[72]; int act; char arg[40]; };
-static PageRow s_pg[12]; static int s_pgN, s_pgSel; static bool s_pgForce = true; static char s_pgLast[1024]; static ULONGLONG s_pgAt;
+enum PageAct { kPgTeleport, kPgChaos, kPgHost, kPgSingle, kPgCode, kPgFind, kPgChar, kPgPlayer, kPgTpReq, kPgTpCancel, kPgTpAccept, kPgTpDecline, kPgTrack, kPgBack };
+struct PageRow { char label[72]; int act; char arg[40]; uint32_t v; };
+static PageRow s_pg[20]; static int s_pgN, s_pgSel; static bool s_pgForce = true; static char s_pgLast[2048]; static ULONGLONG s_pgAt;
+static uint32_t s_pgPlayer = 0; static char s_pgPlayerName[40];     // a player picked in the list: their own rows
 static void PageBuild() {
-    PageRow r[12]; int n = 0;
+    PageRow r[20]; int n = 0; uint32_t rv = 0;
     auto add = [&](int act, const char* arg, const char* fmt, ...) {
-        if (n >= 12) return; PageRow& x = r[n++]; x.act = act; snprintf(x.arg, sizeof x.arg, "%s", arg ? arg : "");
+        if (n >= 20) return; PageRow& x = r[n++]; x.act = act; x.v = rv; snprintf(x.arg, sizeof x.arg, "%s", arg ? arg : "");
         va_list v; va_start(v, fmt); vsnprintf(x.label, sizeof x.label, fmt, v); va_end(v); };
     OnlineInfo o = OnlineGetInfo(); bool guest = o.phase >= 3, host = o.phase == 1;
-    char names[8][40]; int k = LinkNames(names, 8); const char* me = PlayerDisplayName();
-    extern const char* LinkMyName(); const char* mine = LinkMyName();
-    for (int i = 0; i < k; i++) if (strcmp(names[i], mine && *mine ? mine : me)) add(kPgTeleport, names[i], "Teleport to %s", names[i]);
-    extern int LinkHostGameType(); bool chaosOn = host && LinkHostGameType() == 2;
-    extern bool MmOn(); if (!guest && !MmOn()) add(kPgFind, nullptr, "Find a Chaos Squad Match");
-    if (!guest) add(kPgChar, nullptr, "Your Character Online: %s", cfg.mpCharacter ? "Multiplayer Character" : "Story Character");
-    if (!guest && !chaosOn) add(kPgChaos, nullptr, host ? "Switch to Chaos Squad" : "Play Chaos Squad");
-    if (!host && !guest) add(kPgHost, nullptr, "Play Online: Host This World");
-    if (host && *OnlineCode()) add(kPgCode, OnlineCode(), "Copy Invite Code (%s)", OnlineCode());
-    if (host || guest) add(kPgSingle, nullptr, "Back to Single Player");
+    char names[8][40]; uint32_t vs[8]; int k = LinkPlayersV(vs, names, 8, false);
+    bool one = false;
+    if (s_pgPlayer) {           // one player's rows
+        bool still = false; for (int i = 0; i < k; i++) if (vs[i] == s_pgPlayer) still = true;
+        if (still) {
+            one = true; rv = s_pgPlayer; uint32_t out = 0; bool has = TpOutgoing(&out); uint32_t tr = 0; bool tracking = RadarTracking(&tr) && tr == s_pgPlayer;
+            if (has && out == s_pgPlayer) add(kPgTpCancel, nullptr, "Cancel Teleport Request to %s", s_pgPlayerName);
+            else if (!has) add(kPgTpReq, nullptr, "Request to Teleport to %s", s_pgPlayerName);
+            add(kPgTrack, nullptr, tracking ? "Stop Tracking %s" : "Track %s", s_pgPlayerName);
+            add(kPgBack, nullptr, "Back");
+        } else s_pgPlayer = 0;
+    }
+    if (!one) {
+        { TpView t; TpGetView(&t);
+          if (t.ask) { add(kPgTpAccept, nullptr, "Accept %s's Teleport Request", t.name); add(kPgTpDecline, nullptr, "Decline %s's Teleport Request", t.name); }
+          if (t.out && t.outState == 1) add(kPgTpCancel, nullptr, "Cancel Teleport Request to %s", t.outName); }
+        for (int i = 0; i < k; i++) { rv = vs[i]; extern int RadarPlayerNumber(uint32_t); int num = RadarPlayerNumber(vs[i]);
+            if (num) add(kPgPlayer, names[i], "Player %d: %s", num, names[i]); else add(kPgPlayer, names[i], "%s", names[i]); }
+        rv = 0;
+        extern int LinkHostGameType(); bool chaosOn = host && LinkHostGameType() == 2;
+        extern bool MmOn(); if (!guest && !MmOn()) add(kPgFind, nullptr, "Find a Chaos Squad Match");
+        if (!guest) add(kPgChar, nullptr, "Your Character Online: %s", cfg.mpCharacter ? "Multiplayer Character" : "Story Character");
+        if (!guest && !chaosOn) add(kPgChaos, nullptr, host ? "Switch to Chaos Squad" : "Play Chaos Squad");
+        if (!host && !guest) add(kPgHost, nullptr, "Play Online: Host This World");
+        if (host && *OnlineCode()) add(kPgCode, OnlineCode(), "Copy Invite Code (%s)", OnlineCode());
+        if (host || guest) add(kPgSingle, nullptr, "Back to Single Player");
+    }
     // keep the choice on the same row when the list changes (a friend joins or leaves)
     char was[72] = ""; if (s_pgSel >= 0 && s_pgSel < s_pgN) snprintf(was, sizeof was, "%s", s_pg[s_pgSel].label);
     memcpy(s_pg, r, sizeof r); s_pgN = n;
     int keep = -1; for (int i = 0; i < n && *was; i++) if (!strcmp(r[i].label, was)) keep = i;
     s_pgSel = keep >= 0 ? keep : (s_pgSel >= n ? n - 1 : s_pgSel < 0 ? 0 : s_pgSel);
 }
-void MpPageOpen() { s_pgSel = 0; s_pgN = 0; s_pgForce = true; s_pgAt = 0; Log("Multiplayer page: open (pause menu)"); }
+void MpPageOpen() { s_pgSel = 0; s_pgN = 0; s_pgForce = true; s_pgAt = 0; s_pgPlayer = 0; Log("Multiplayer page: open (pause menu)"); }
 // "sel\x1erow0\x1erow1...", or "=" when it is the same as last time (the list is looked at again 4 times a second)
 const char* MpPageView() {
     ULONGLONG now = GetTickCount64();
     if (!s_pgForce && now - s_pgAt < 250) return "=";
     s_pgAt = now; PageBuild();
-    static char v[1024]; int o = snprintf(v, sizeof v, "%d", s_pgSel);
+    static char v[2048]; int o = snprintf(v, sizeof v, "%d", s_pgSel);
     for (int i = 0; i < s_pgN && o < (int)sizeof v - 80; i++) o += snprintf(v + o, sizeof v - o, "\x1e%s", s_pg[i].label);
     if (!s_pgForce && !strcmp(v, s_pgLast)) return "=";
     s_pgForce = false; snprintf(s_pgLast, sizeof s_pgLast, "%s", v); return v;
@@ -365,6 +408,13 @@ const char* MpPageDo() {
     PageRow r = s_pg[s_pgSel]; Log("Multiplayer page: %s", r.label);
     switch (r.act) {
     case kPgTeleport: CoopGotoPlayer(r.arg); return "p";
+    case kPgPlayer: s_pgPlayer = r.v; snprintf(s_pgPlayerName, 40, "%s", r.arg); s_pgSel = 0; s_pgForce = true; return "";
+    case kPgBack: s_pgPlayer = 0; s_pgSel = 0; s_pgForce = true; return "";
+    case kPgTpReq: s_pgPlayer = 0; s_pgForce = true; return TpRequest(r.v) ? "p" : "";
+    case kPgTpCancel: TpCancel(); s_pgForce = true; return "";
+    case kPgTpAccept: TpAnswer(true); s_pgForce = true; return "p";
+    case kPgTpDecline: TpAnswer(false); s_pgForce = true; return "";
+    case kPgTrack: { uint32_t tr = 0; bool on = RadarTracking(&tr) && tr == r.v; RadarTrack(on ? 0 : r.v); s_pgForce = true; return on ? "" : "p"; }
     case kPgChaos: LeaveThen('h', 2); return MpPausePoll();
     case kPgHost: LeaveThen('h', cfg.gameType == 2 ? 0 : cfg.gameType); return MpPausePoll();
     case kPgSingle: LeaveThen('c', 0); return MpPausePoll();
@@ -405,6 +455,7 @@ static void Back() {
     case kFind: Go(InWorld() || LinkRole() ? kGame : kMain); break;
     case kFF: { extern void FastForwardChoose(bool); Close(); FastForwardChoose(false); break; }
     case kTeleport: Go(kGame); break;
+    case kPlayer: Go(kTeleport); break;
     case kBusy: Go(kMain); break;
     default: Close(); break;
     }
@@ -458,6 +509,8 @@ void MpChar(wchar_t c) {
 }
 void MpMouse(float x, float y, bool click) {
     if (!MpOpen()) return;
+    static float lx = -1, ly = -1;                  // a pointer that did not move (the game puts it back in the middle) does not pick
+    if (!click && x == lx && y == ly) return; lx = x; ly = y;
     AcquireSRWLockExclusive(&s_lock);
     for (int i = 0; i < s_rectN; i++) if (x >= s_rect[i][0] && x <= s_rect[i][2] && y >= s_rect[i][1] && y <= s_rect[i][3]) {
         s_sel = i + s_top;
@@ -487,7 +540,8 @@ void MpView(MpViewData* v) {
     case kFF: v->title = "MISSION FAST-FORWARD"; snprintf(v->sub, sizeof v->sub, "You finished \"%s\" in a friend's game. Skip it (the game completes it; its money and Overcharge came in that game), or play it yourself?", s_ffTitle); break;
     case kFind: v->title = "FIND A CHAOS SQUAD MATCH"; snprintf(v->sub, sizeof v->sub, "%s", cfg.mpCharacter ? "Your multiplayer character comes along and keeps all it earns. You join whoever is playing, or start a lobby others join."
                                                                                                            : "Your story character comes along and keeps all it earns (your story stays your own). You join whoever is playing, or start a lobby others join."); break;
-    case kTeleport: v->title = "TELEPORT TO A FRIEND"; snprintf(v->sub, sizeof v->sub, "You appear next to them."); break;
+    case kTeleport: v->title = "PLAYERS"; snprintf(v->sub, sizeof v->sub, "Pick a player: ask to teleport to them (they have to say yes), or track them on your minimap."); break;
+    case kPlayer: v->title = s_playerName; snprintf(v->sub, sizeof v->sub, "Request to Teleport asks %s first; you appear next to them only if they accept (15 seconds to answer). Track Player shows them on your minimap with how far away they are.", s_playerName); break;
     case kBusy: v->title = "MULTIPLAYER"; snprintf(v->sub, sizeof v->sub, "%s", s_msg); snprintf(v->status, sizeof v->status, "%s", OnlineStatus()); break;
     case kMessage: v->title = "MULTIPLAYER"; snprintf(v->sub, sizeof v->sub, "%s", s_msg); break;
     default: v->title = "MULTIPLAYER"; snprintf(v->sub, sizeof v->sub, "Play together: host your world, or join a friend's.");

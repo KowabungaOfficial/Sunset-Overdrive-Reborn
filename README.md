@@ -124,9 +124,10 @@ Features
 - **Play together (experimental):** up to 4 players in the host's story, or up to 8 in free roam, over the internet
   with no VPN (listen server or P2P), or on your own network, each with the name they choose. Host or join from
   **MULTIPLAYER** on the title screen, a full-screen menu made for the controller (the mouse and keyboard work too):
-  a world list that fills in by itself, invite codes or an address. In a game, the pause menu's **Options >
-  MULTIPLAYER** teleports you to a friend, starts Chaos Squad or takes you back to single player, and the pause
-  menu's map shows where the other players are right now, with their names. See [Online co-op](#online-co-op).
+  a world list that fills in by itself, invite codes or an address. In a game, the pause menu's **MULTIPLAYER** tab
+  lists the players (ask to teleport to one, with their yes; track one on the minimap), starts Chaos Squad or takes
+  you back to single player; the minimap shows every other player with a number and colour of their own, and the
+  pause menu's map shows where they are right now, with their names. See [Online co-op](#online-co-op).
 - **Shared collectables:** in a game together, a collectable one player picks up, breaks, tags or scans is collected
   in every player's game too (with its count, rewards and message), and it disappears from their world. See
   [Online co-op](#online-co-op).
@@ -145,7 +146,10 @@ Features
 - **Anti-aliasing:** **TAA** by default: the mod's own temporal anti-aliasing. The camera visits eight places inside
   each pixel and the mod keeps its own picture of the past frames, so every pixel holds eight samples; the past is
   checked against the current frame (no ghost trails), and it stays on while the camera moves (the mod works out the
-  camera's motion for every pixel). None of SMAA's passes run with it. **TAA Sharpness** brings back the detail it softens. **SMAA T2x** is the game's
+  camera's motion for every pixel). None of the game's SMAA passes run with it. **TAA Sharpness** brings back the detail it
+  softens, and **SMAA Fallback** runs the mod's SMAA (below) on every frame before TAA blends them: still pictures get
+  SMAA's edges too, and where TAA has no past frames to blend (fast motion, things coming into view, the frame after a
+  cut) the edges stay smooth. **SMAA T2x** is the game's
   own temporal anti-aliasing (SMAA on every frame plus the frame before, two samples a pixel), with the mod's resolve
   by default (Improved SMAA T2x: no ghost trails, on while the camera moves). **FXAA** (the mod's own, at FXAA
   3.11's highest quality, before the HUD is drawn) and **SMAA** (the mod's own too: the reference SMAA at its highest
@@ -157,12 +161,14 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.12 --> 2.13): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.13 --> 2.14): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
   monitor of your choice. Alt+Enter switches between them.
 - **Frame rate:** a steady cap at 30, 60, 90, 120, 144, 165 or 240, and a frame rate counter.
+- **SSD stutter fix** (DirectX 11): the hitches the game has while you travel with a fast drive on DirectX 11 are
+  smoothed out, after Vevo999's [SunsetIOFix](https://github.com/Vevo999/SunsetIOFix). See [Vulkan (DXVK)](#vulkan-dxvk).
 - **Controllers:** PlayStation (DualSense, DualSense Edge, DualShock 4 and 3), Switch Pro and Joy-Cons, 8BitDo,
   Stadia and hundreds of others, by cable or Bluetooth, shown to the game as an Xbox pad. Extra stick deadzone for
   worn sticks. With the Steam overlay on, the game's controller reads went to the overlay instead of the mod; they now
@@ -193,8 +199,8 @@ Options (title screen and pause menu). Every row is also in the F10 menu, with i
 
 | Page | Options |
 | --- | --- |
-| Video | Resolution (every resolution your monitor offers, any shape; in the place of the game's Display Resolution), anti-aliasing (Off, FXAA, SMAA, SMAA T2x, TAA), TAA sharpness, monitor, render scale (50% to 200%), window mode |
-| Video (Advanced) | Frame rate limit (in the place of the game's Frame Rate Throttle), field of view, draw distance, level of detail, vignette, lens dirt, lens flare, color grading, enemy outlines, ultrawide full picture, HUD at the sides, HUD screen cracks, frame rate counter, graphics API (Vulkan or DirectX 11), motion blur off everywhere, radial blur |
+| Video | Resolution (every resolution your monitor offers, any shape; in the place of the game's Display Resolution), anti-aliasing (Off, FXAA, SMAA, SMAA T2x, TAA), TAA sharpness, monitor, render scale (50% to 200%), SMAA fallback (TAA), window mode |
+| Video (Advanced) | Frame rate limit (in the place of the game's Frame Rate Throttle), field of view, draw distance, level of detail, vignette, lens dirt, lens flare, color grading, enemy outlines, ultrawide full picture, HUD at the sides, HUD screen cracks, frame rate counter, graphics API (Vulkan or DirectX 11), SSD stutter fix, motion blur off everywhere, radial blur |
 | Controller | Gyro aiming (off, always on, while aiming), gyro sensitivity, gyro vertical sensitivity, gyro: turn with, gyro: invert left / right and up / down, gyro calibration |
 | Gameplay | Button prompts, input device, extra stick deadzone, screen shake, keep running and mute in the background, skip intro videos, keep the mouse in the window, all controllers, high priority, update notices, co-op: follow the host, your name, how players connect, show my game on the world list, the kind of game to host, your character online and how a multiplayer character starts, split screen players' own saves |
 
@@ -223,6 +229,28 @@ Video (Advanced) > Graphics API, and F10 > Display. On by default.
 - **Split screen:** `OthersRenderer=1` under `[SplitScreen]` in `SunsetOverdriveReborn.ini` runs the other players'
   copies on DirectX 11.
 - DXVK writes `dxvk\Sunset_d3d11.log`.
+
+**SSD stutter fix** (Video (Advanced) and F10 > Display: Off, **With DirectX 11** (the default) or Always; from the
+next start). On DirectX 11 with a fast drive the game streams a whole batch of the city's textures in one go and then
+makes hundreds of them on the GPU in one frame, and it reads small results back from the GPU every frame, which waits
+for the GPU: hitches of 20 to 150 ms while you travel. Vulkan does not have them. The fix, after Vevo999's
+[SunsetIOFix](https://github.com/Vevo999/SunsetIOFix) (a proxy `xinput9_1_0.dll` too, so the two could not be used
+together; MIT licence):
+
+- **Reading pace:** the game's reads of its data files (the streaming thread and the async reader) are given out at up
+  to 600 MB/s after a 2 MB burst, the way a quick hard drive delivers them; never on the game's main thread.
+- **Loader budget:** the threads that make textures and buffers in the background get 2 ms of each frame for it; past
+  that they wait for the next frame (at most 4 ms), so a burst is spread over a few frames. Never during a loading
+  screen.
+- **Read-backs:** a small read-back from the GPU waits at most 12 ms for the new result, else it gets the last finished
+  one (a frame older) instead of stopping the frame.
+- **Shader cache:** the game's shaders are noted in `SunsetOverdriveReborn_shadercache.bin` and all made at start-up on a
+  thread of their own; when the game asks for one it already has, it gets that one (DirectX 11 drivers make the same
+  shader again at full cost).
+
+`[Advanced]` in `SunsetOverdriveReborn.ini`: `StutterFix` (0 off, 1 with DirectX 11, 2 always), `StutterMaxMBps`,
+`StutterBurstMB`, `StutterLoaderBudgetMs`, `StutterReadbackWaitMs` and `StutterShaderCache`. The log says what it did
+every 30 seconds.
 
 
 Controllers and button pictures
@@ -339,7 +367,7 @@ In a story co-op game:
   roam together and fight the same enemies, and you can come along on the host's story missions.
 - **Following the host:** if a friend is more than 75 m from the host for a few seconds (a cutscene, a mission start
   or fast travel moved the host on), the game's own hero warp brings them next to the host, with a loading screen when
-  it is far. **Teleport to** a friend (the pause menu's MULTIPLAYER tab) takes you to any player at once, and
+  it is far. A **teleport request** (see below) takes you to any player who says yes, and
   **Follow the host** (F10, Multiplayer) turns the automatic part off for free roaming on your own. When the host dies, the checkpoint restart brings everyone back anyway.
 
 In a free roam game:
@@ -471,14 +499,47 @@ Game**, **New Game** and **Load Game** are single player, and **MULTIPLAYER** op
 | **Your Name** | The name the other players see |
 
 In a game, the pause menu has a **MULTIPLAYER** tab after OPTIONS, with the game's own multiplayer icon and the game's
-own multiplayer page from the console version (the one that offered Chaos Squad). The mod fills its list: **Teleport
-to** each of the other players, **Find a Chaos Squad Match**, **Your Character Online** (story or multiplayer
+own multiplayer page from the console version (the one that offered Chaos Squad). The mod fills its list: the
+other players (**Player 2: Name** and so on: **Request to Teleport** and **Track Player**), **Accept** / **Decline** a
+teleport request and **Cancel** your own while there is one, **Find a Chaos Squad Match**, **Your Character Online** (story or multiplayer
 character), **Play Chaos Squad** and **Play Online: Host This World** (from single player), **Switch
 to Chaos Squad** and **Copy Invite Code** (while you host), and **Back to Single Player** (leaves the game the game's own
 way and continues your own save). Up and down choose, A (or a click) does it. The pause menu's **map**
 shows the other players where they are now, with their names, and moves them as they move.
 
 The mod menu (F10) keeps its Multiplayer page too, with every setting.
+
+**Teleport requests:** any player can ask to teleport to any other, host or guest alike (up to 8 players in free roam
+and Chaos Squad, 4 in story co-op): choose them in the pause menu's MULTIPLAYER tab (or the Multiplayer screen's
+**PLAYERS**) and **Request to Teleport**. The other player gets a small panel at the side of the screen (*"Joe wants
+to teleport to your location. Allow?"* **ACCEPT** / **DECLINE**) while the game goes on:
+
+- **Keyboard and mouse:** **F6** (`TeleportKey`) opens it: left / right or a click choose, ENTER does it, Y accepts,
+  N declines, ESC closes it again (the request stays).
+- **Controller:** **Back + A** accepts and **Back + B** declines at once; **Back + Y** opens it for the D-pad and A.
+  Back on its own still opens the game's map (when you let go).
+- **Every teleport needs a yes,** the host's too. A request ends by itself after 15 seconds; you can cancel your own
+  (Back + B, F6 or the menu). Several requests wait in turn ("2 more requests waiting") and never replace each other.
+- **One request at a time, then a pause:** a new one can be sent `TeleportCooldown` seconds after the last (10 by
+  default; `[Multiplayer]` in `SunsetOverdriveReborn.ini`, 0 to 120; the host's setting counts).
+- **The host checks every request** and tells everyone what happens: only the player who asked moves, and only for
+  their own request (no forced, repeated or made-up teleports).
+- **Where you land:** near the other player, where their hero stood on the ground a moment ago (not inside walls,
+  under the city, in the air or on top of anyone), 1.5 to 15 m from them; if no such place is known, right next to
+  them. Far away, with the game's own loading screen.
+- **Missions stay intact:** while a story mission or quest runs in the host's world, teleports go to the host only
+  (nobody skips ahead of it, and the host can't teleport away from it). Nobody teleports, or takes a teleport, in a
+  cutscene, on a loading screen or while respawning. Your progress, inventory, health and missions are untouched.
+- Requests end when either player leaves, when the game ends, and when it goes on with a new host.
+
+**The minimap** shows every other player: a disc in their own colour with their number (their place in the game, the
+host is 1; the same on every player's minimap). A player past the edge of the circle stays on the edge with a pointer
+towards them, sliding round it as they move; a white triangle above or below the disc means they are more than 4 m
+higher or lower. Discs never cover each other, follow the players smoothly at any frame rate, and jump at once after a
+teleport or a respawn. The game's own marks, the map and its turning are as they were.
+
+**Track Player** (the same player choices): their disc gets a white ring and the distance to them in metres, live,
+until **Stop Tracking**, or they leave.
 
 **How players connect** (**Players Connect** on the Host a Game screen, or F10's Multiplayer page). No VPN is needed for any of them:
 
@@ -548,7 +609,7 @@ PCGamingWiki issues
 | Only 16:9 resolutions, from a short list | Any resolution the monitor offers, plus render scale (Options > Video) |
 | Fixed 16:9: black bars or a zoomed-in picture on ultrawide | The picture fills 21:9 and 32:9 screens and shows more at the sides (Hor+), plus the FOV slider |
 | Keyboard/mouse and controller fight (weapon wheel, camera, prompts) | Input: **Last used wins** (default), or controller only / keyboard + mouse only. **Controller only** takes over only once you press something on a connected controller, so the keyboard and mouse never stop working with no controller plugged in |
-| Stutter while moving through the city | Vulkan (DXVK), above-normal priority and no power-saving cores. Measured at a 120 fps cap: no frame over 20 ms standing still or crossing the city at 30 and 45 m/s. On an NVMe SSD (DirectX 11): 2 km at 45 m/s, 99.9% of frames under 18.6 ms, worst 22.4 ms |
+| Stutter while moving through the city | Vulkan (DXVK), above-normal priority and no power-saving cores; on DirectX 11, the SSD stutter fix (after SunsetIOFix: paced reads, a loader budget, read-backs that never stall, a shader cache). Measured at a 120 fps cap: no frame over 20 ms standing still or crossing the city at 30 and 45 m/s. On an NVMe SSD (DirectX 11): 2 km at 45 m/s, 99.9% of frames under 18.6 ms, worst 22.4 ms |
 | "Install on a hard drive, not an SSD" (stutter said to be worse on NVMe; marked dubious) | Not needed: measured on an NVMe SSD, a save loads in about 2 s and the game's streaming thread almost never waits for the drive (it keeps 8 reads of up to 680 KB in flight; 0.01 s of waiting in a whole load), and moving through the city does not stutter (row above). The log says which drive the game is on (NVMe SSD, SSD or hard drive) |
 | Green glow and flickering corruption with depth of field | The depth of field passes are checked as they run: any pixel that is not a number (what drew the green blocks on some drivers) is replaced by its neighbours. Depth of field can stay on |
 | "Save files have been corrupted" when they are not | Fixed: the game read every file in its save folder as a save, so Steam Cloud's `steam_autocloud.vdf` came out as a corrupted one. Only real saves reach the game now (no Steam Cloud changes or read-only files needed). The same file was behind crashes in the save menus |
@@ -660,6 +721,54 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.14**
+- New: **teleport requests.** Any player can ask to teleport to any other, host or guest alike (up to 8 players in
+  free roam and Chaos Squad, 4 in story co-op): choose them in the pause menu's MULTIPLAYER tab or the Multiplayer
+  screen's PLAYERS page, then **Request to Teleport**. The other player gets a small panel at the side of the screen
+  (*"Joe wants to teleport to your location. Allow?"*) with **Accept** and **Decline** while the game goes on: **F6**
+  opens it for the keyboard and mouse, **Back + A** accepts and **Back + B** declines on a controller (**Back + Y**
+  opens it for the D-pad), and the MULTIPLAYER tab has the same choices. Every teleport needs a yes, the host's too.
+  Requests end by themselves after 15 seconds, can be cancelled, and wait in turn without replacing each other; a new
+  one can be sent 10 seconds after the last (`TeleportCooldown`). The host checks every request and tells everyone
+  what happens; only the player who asked moves, and only for their own request. You land near the other player
+  where their hero stood on the ground a moment ago (not in walls, under the city or on top of anyone). While a story
+  mission runs in the host's world, teleports go to the host only. Requests end when a player leaves, the game ends
+  or it goes on with a new host. It replaces Teleport To, which took you to a player without asking. See Teleport
+  requests under Online co-op.
+- New: **the other players on the minimap,** each with a number and a colour of their own (the host is 1), the same on
+  every player's minimap. Past the edge of the circle a player stays on the edge with a pointer, sliding round it as
+  they move; a white triangle shows a player more than 4 m higher or lower. Marks never cover each other, move
+  smoothly at any frame rate, and jump at once after a teleport or a respawn. Drawn by the game's own minimap (the
+  mod's patch of its HUD movie), so they tilt and scale with it.
+- New: **Track Player** (the player's page in the pause menu's MULTIPLAYER tab or the Multiplayer screen): their mark
+  gets a white ring and the distance to them in metres, live, until Stop Tracking or they leave.
+- New: **SMAA Fallback** for TAA (F10 > Graphics, Options > Video; issue #41): the mod's own SMAA (plain SMAA, the
+  reference at Ultra: no FXAA, no SMAA T2x) runs on every frame before TAA blends the frames, so still pictures get
+  SMAA's edges too and the edges stay smooth where TAA has no past frames to blend. Off by default
+  (`TaaSmaaFallback`).
+- New: **SSD stutter fix** (issue #46), after Vevo999's [SunsetIOFix](https://github.com/Vevo999/SunsetIOFix): on
+  DirectX 11 the game's reads of its data are paced like a quick hard drive's, new textures and buffers are spread
+  over a few frames, the GPU's small read-backs never stall a frame, and the game's shaders are made ahead at start-up
+  (`SunsetOverdriveReborn_shadercache.bin`). Video (Advanced) and F10 > Display: Off, **With DirectX 11** (the default)
+  or Always. Measured on an NVMe SSD on DirectX 11, crossing the city at 45 m/s for 2 km: 99.9% of frames under
+  12.7 to 13.8 ms with it (21.5 ms without), 13 to 16 hitches instead of 41; the 2673 shaders are made in under a
+  second at start-up. SunsetIOFix is a proxy `xinput9_1_0.dll` too, so the
+  two could not be used together. See Vulkan (DXVK).
+- Changed: **the mod's own screens look like the F10 menu**: the Multiplayer screen (with Mission Fast-Forward), the
+  Story Mission screen, the update question, split screen's join screen and ready board, the lobby and notices at the
+  bottom, and the teleport panel. Its dark panel, black header with a gold stripe, and the gold brush on the chosen
+  row in place of the pink and purple.
+- Changed: the setting for Improved SMAA T2x is `ImprovedSmaaT2x` in `SunsetOverdriveReborn.ini` (it was
+  `ImprovedTaa`); the old one is read once and replaced.
+- Fixed (during 2.14 testing): a teleport request that came in while the game was working out the time could end at
+  once ("no answer in 15 seconds") or leave its player waiting for a move that never came. Every clock reading is now
+  taken after the requests are locked.
+- Fixed (during 2.14 testing): Back on its own, while a teleport request was shown, did not open the game's map after
+  it was let go: the controller's packet number now changes with it.
+- Fixed: on the Multiplayer screen in a game, the row under the mouse pointer was chosen again each time Windows
+  reported the pointer, even when it had not moved, so the arrow keys could not move off it. Only a pointer that moves
+  chooses a row now.
 
 **2.13**
 - New: **your character comes with you online.** Story co-op, free roam and Chaos Squad, as a guest or as the host:

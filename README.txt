@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 2.13
+Sunset Overdrive Reborn 2.14
 ============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -31,7 +31,7 @@ What it does
   - Vignette, color grading, lens dirt, lens flare (the sun's too) and enemy outlines on or off
   - Anti-aliasing: TAA by default (the mod's own: eight samples a pixel, no ghost trails, on while the
     camera moves), SMAA T2x (the game's own, with the mod's resolve), FXAA or SMAA (both the mod's own, at
-    their highest quality), with a TAA Sharpness slider
+    their highest quality), with a TAA Sharpness slider and SMAA Fallback (the mod's SMAA under TAA)
   - Motion blur off everywhere, radial blur (the streaks when you boost on rails) on or off, and screen
     shake on or off
   - Gyro aiming with DualSense, DualShock 4, Switch Pro, Joy-Cons and other controllers with a gyro
@@ -42,8 +42,12 @@ What it does
   - Every setting of the F10 menu is also in the game's Options (Monitor, Your Name, multiplayer, split screen)
   - MULTIPLAYER on the title screen: a full-screen menu for the controller (mouse and keyboard too) to host,
     join (a list that refreshes by itself), join with a code and set your name
-  - The pause menu's MULTIPLAYER tab: Teleport to a Friend, Play Chaos Squad, Play Online: Host This World,
-    Copy Invite Code (while you host), Back to Single Player
+  - The pause menu's MULTIPLAYER tab: the players (Request to Teleport, Track Player), Play Chaos Squad,
+    Play Online: Host This World, Copy Invite Code (while you host), Back to Single Player
+  - Teleport requests: ask to teleport to any player; they accept or decline (F6, Back + A / Back + B)
+  - The minimap shows every other player with a number and colour of their own, on the edge when far
+  - SSD stutter fix for DirectX 11 (after Vevo999's SunsetIOFix): paced reads, a loader budget,
+    read-backs that never stall a frame, a shader cache (Video Advanced > SSD Stutter Fix)
   - Chaos Squad on the pause menu's map: the city's photo booths with the game's yellow smiley mark
   - The pause menu's map shows the other players live, with their names
   - Borderless fullscreen or a window that fits the resolution, on the monitor you pick
@@ -73,9 +77,19 @@ Playing together (experimental)
   While it runs the game takes 4 players at most; when it is done it is open to 8 again.
   The host keeps every cutscene and their own progress; friends tag along as their own character
   (see below), and a friend's world never overwrites your own saves. A friend who falls more than 75 m behind the host is brought next to them ("Follow the host"
-  in F10 > Multiplayer). The pause menu's MULTIPLAYER tab > Teleport to a Friend takes you to any
-  player at once, and the pause menu's map shows every player live, with their names.
-  Everyone needs this mod (2.13) and the same Steam version of the game. No VPN needed.
+  in F10 > Multiplayer). The pause menu's map shows every player live, with their names.
+  Everyone needs this mod (2.14) and the same Steam version of the game. No VPN needed.
+  Teleport requests: choose a player in the pause menu's MULTIPLAYER tab (or the Multiplayer
+  screen's PLAYERS) > Request to Teleport. They get a panel ("Joe wants to teleport to your location.
+  Allow?") while the game goes on: F6 opens it (arrows or a click, ENTER, Y / N, ESC), Back + A
+  accepts and Back + B declines on a controller (Back + Y opens it). Every teleport needs a yes, the
+  host's too. A request ends after 15 seconds or when cancelled; several wait in turn; a new one
+  can go 10 seconds after the last (TeleportCooldown under [Multiplayer] in the INI; the host's
+  counts). Only the player who asked moves, near the other player where they stood a moment ago.
+  While a story mission runs in the host's world, teleports go to the host only.
+  The minimap shows every other player: a disc in their colour with their number (the host is 1),
+  on the edge with a pointer when they are far, a white triangle when they are 4 m higher or lower.
+  Track Player (the same player choices) adds a ring and the distance in metres until Stop Tracking.
   Your character online: your character comes with you into every online game, whoever hosts
   (story co-op, free roam, Chaos Squad), and keeps everything it earns there (weapons, amps,
   traits, outfits, money, levels, your look), saved on your own PC. "Multiplayer: Your Character"
@@ -197,6 +211,19 @@ Files
 
 Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.
 Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not affiliated with them.
+
+New in 2.14
+  - Teleport requests between any two players (host or guest), with Accept / Decline on the other
+    player's screen: F6 on the keyboard, Back + A / Back + B on a controller, or the pause menu's
+    MULTIPLAYER tab. 15 seconds to answer, a 10 second cooldown, cancel your own, several wait in turn.
+  - The other players on the minimap, each with a number and colour of their own, on the edge with a
+    pointer when far, a triangle when higher or lower; Track Player shows the distance in metres.
+  - SMAA Fallback for TAA: the mod's SMAA on every frame before TAA blends them (Options > Video, F10).
+  - SSD stutter fix for DirectX 11, after Vevo999's SunsetIOFix (on with DirectX 11 by default).
+  - The mod's screens (Multiplayer, Story Mission, update question, split screen join screen, teleport
+    panel, notices) look like the F10 menu.
+  - The INI setting for Improved SMAA T2x is ImprovedSmaaT2x (it was ImprovedTaa; read once and replaced).
+  - Everyone needs 2.14 to play together.
 
 New in 2.13
   - Your character comes with you online (story co-op, free roam, Chaos Squad; guest or host) and

@@ -217,6 +217,11 @@ void OnlineTick() {
     extern void CoopTick(bool guest); CoopTick(online && st == 9 && !host && !s_hosting);
     extern void GuestTick(bool); GuestTick(online && st == 9 && !host && !s_hosting);
     extern void MmTick(); MmTick();
+    { extern void TpTick(); TpTick();
+#ifdef SOR_DEV
+      extern void TpAutoTick(); TpAutoTick();
+#endif
+    }
     { static ULONGLONG next = 0; ULONGLONG now = GetTickCount64(); if (now >= next) { next = now + 1000; extern bool PadKeepPlayerController(); PadKeepPlayerController(); } }
     bool linkHost = LinkRole() == 1; int players = linkHost ? LinkPlayers() : 0;
     extern void LinkSetInWorld(bool); if (linkHost) LinkSetInWorld(InWorld());

@@ -136,7 +136,7 @@ static int* RowSetting(const char* key, int* numeric) {
         { "gyro", &cfg.gyroMode, 0 }, { "gyrosens", &cfg.gyroSens, 100 }, { "gyrovert", &cfg.gyroVertical, 100 }, { "gyrospace", &cfg.gyroSpace, 0 },
         { "gyroinvx", &cfg.gyroInvertX, 0 }, { "gyroinvy", &cfg.gyroInvertY, 0 },
         { "lensdirt", &cfg.lensDirt, 0 }, { "lensflare", &cfg.lensFlare, 0 }, { "grading", &cfg.colorGrading, 0 },
-        { "outlines", &cfg.outlines, 0 }, { "ultrawide", &cfg.ultrawide, 0 }, { "hudedges", &cfg.hudEdges, 0 }, { "taasharp", &cfg.taaSharpen, 1 }, { "hudcracks", &cfg.hudCracks, 0 }, { "showfps", &cfg.showFps, 0 },
+        { "outlines", &cfg.outlines, 0 }, { "ultrawide", &cfg.ultrawide, 0 }, { "hudedges", &cfg.hudEdges, 0 }, { "taasharp", &cfg.taaSharpen, 1 }, { "taasmaa", &cfg.taaSmaa, 0 }, { "stutter", &cfg.stutterFix, 0 }, { "hudcracks", &cfg.hudCracks, 0 }, { "showfps", &cfg.showFps, 0 },
         { "vulkan", &cfg.vulkan, 0 }, { "drawdist", &cfg.drawDistance, 0 }, { "detail", &cfg.lodDetail, 0 }, { "prompts", &cfg.buttonPrompts, 0 }, { "input", &cfg.inputMode, 0 },
         { "deadzone", &cfg.deadzone, 1 }, { "runbg", &cfg.runInBackground, 0 }, { "mutebg", &cfg.muteInBackground, 0 },
         { "skipintro", &cfg.skipIntro, 0 }, { "renderscale", &cfg.renderScale, 1 }, { "windowmode", &cfg.windowMode, 0 },
@@ -241,9 +241,9 @@ static void RowSet(int row, int choice) {
     if (!strcmp(k, "fov")) UpdateGameHooks();
     else if (!strcmp(k, "ultrawide")) { UpdateGameHooks(); DisplayApply(); ApplyResolution(); }      // the picture's box is worked out again
     else if (!strcmp(k, "vignette") || !strcmp(k, "lensdirt") || !strcmp(k, "lensflare") || !strcmp(k, "grading") ||
-             !strcmp(k, "outlines") || !strcmp(k, "aa")) D3DSettingsChanged();
+             !strcmp(k, "outlines") || !strcmp(k, "aa") || !strcmp(k, "taasmaa")) D3DSettingsChanged();
     else if (!strcmp(k, "priority")) SetPriorityClass(GetCurrentProcess(), cfg.highPriority ? ABOVE_NORMAL_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
-    else if (!strcmp(k, "nomblur") || !strcmp(k, "morepads")) OverlayNotify("This one takes effect from the next start  -  F10 to restart now");
+    else if (!strcmp(k, "nomblur") || !strcmp(k, "morepads") || !strcmp(k, "stutter")) OverlayNotify("This one takes effect from the next start  -  F10 to restart now");
     else if (!strcmp(k, "mutebg")) { if (!cfg.muteInBackground) MuteProcess(false); }
     else if (!strcmp(k, "vulkan")) OverlayNotify(cfg.vulkan ? "Vulkan: from the next start  -  F10 to restart now" : "DirectX 11: from the next start  -  F10 to restart now");
     else if (!strcmp(k, "skipintro")) {}
@@ -334,6 +334,7 @@ static const char* Answer(const char* key) {
         static ULONGLONG told = 0; if (g_devMapSelf && now - told > 3000) { told = now; Log("Map: records %s", buf); }
         return buf;
     }
+    if (!strncmp(key, "SOR_RADAR|", 10)) { extern const char* RadarQuery(const char*); return RadarQuery(key + 10); }   // the minimap, every frame (radar.cpp)
     if (!strncmp(key, "SOR_MAPDBG|", 11)) { static int told = 0; if (told++ < 6) Log("Map: the game's heading for this player: %s", key + 11); return ""; }
     if (!strcmp(key, "SOR_OPEN_SPLITSCREEN")) { extern void SplitJoinShow(); SplitJoinShow(); Log("Title screen: Split screen chosen"); return ""; }
     if (!strcmp(key, "SOR_OPEN_MULTIPLAYER")) { extern bool InputLastWasPad(); MpShow(InputLastWasPad()); return ""; }

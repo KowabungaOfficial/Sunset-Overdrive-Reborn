@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "2.13"
+#define SOR_VERSION "2.14"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
@@ -33,6 +33,9 @@ struct Settings {
     int   ultrawide = 1;         // wider than 16:9: keep the 16:9 vertical view and widen the sides (Hor+)
     int   taaSharpen = 40;       // TAA Sharpness: contrast-adaptive sharpening while the mod's TAA is on (0 off); nothing sharpens otherwise
     int   antiAliasing = 4;      // 0 off, 1 FXAA (the mod's), 2 SMAA (the mod's), 3 SMAA T2x (the game's), 4 TAA (the mod's) - options.cpp, d3d.cpp
+    int   stutterFix = 1;        // SSD stutter fix (stutter.cpp): 0 off, 1 with DirectX 11, 2 always
+    int   stutterMBps = 600, stutterBurstMB = 2, stutterLoaderMs = 2, stutterReadbackMs = 12, stutterShaders = 1;
+    int   taaSmaa = 0;           // SMAA fallback: SMAA on each frame under the mod's TAA (edges stay smooth where TAA has no past frames to use; d3d.cpp)
     int   betterTaa = 1;         // Improved SMAA T2x: the mod's two-frame resolve (history clipped, Catmull-Rom, follows the camera; d3d.cpp)
     int   screenShake = 1;       // camera shake (explosions, landings, hits...): 0 none
     int   hudEdges = 1;          // wider than 16:9: the HUD's side elements at the screen's sides (not the middle 16:9)
@@ -68,6 +71,8 @@ struct Settings {
     int   netMode = 0;           // 0 Internet (listen server, P2P when the router port can't be opened), 1 P2P only, 2 your own network only
     int   mpPublic = 0;          // list the game on the world list (else invite code only)
     int   coopFollow = 1;        // a friend in the host's game is brought along when they fall far behind
+    int   tpCooldown = 10;       // seconds between a player's teleport requests (tp.cpp; the host's setting rules its game)
+    int   tpKey = VK_F6;         // keyboard and mouse: opens a teleport request to answer it (tp.cpp)
     char  playerName[32] = "";   // the name other players see (empty: the Steam name)
     char  playerId[20] = "";     // this PC's own id (made once): guests keep a character for each host by it (guest.cpp)
     int   guestOwnChar = 0;      // a new multiplayer character starts as a copy of your newest story save (else a new character)
@@ -182,6 +187,10 @@ const char* OnlineCode();                             // the invite code while h
 
 // The Multiplayer screen (mp.cpp; drawn by overlay.cpp)
 struct MpRowView { char label[64]; char value[72]; bool arrows, on, sel; };
+// Teleport requests (tp.cpp): what the panel shows. ask: a request to this player (from name, seconds left, how many
+// more wait); out: this player's own (1 waiting for the answer, 2 accepted: moving); focus: the panel takes the input.
+struct TpView { bool ask; char name[40]; int secs, waiting; bool focus; int choice; bool out; char outName[40]; int outState, outSecs; };
+void TpGetView(TpView* v);
 struct MpViewData { const char* title; char sub[200]; char status[200]; MpRowView rows[10]; int n; bool more, pad; bool entry, osk; char entryLabel[48]; char text[40]; int kr, kc, caps; const char* hint; };
 bool MpOpen(); void MpShow(bool fromPad); void MpView(MpViewData* v); void MpRowRects(const float (*r)[4], int n);
 const char* OnlineHowReached();                       // how players reach this game (hosting)

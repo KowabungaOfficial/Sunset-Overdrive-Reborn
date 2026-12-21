@@ -111,6 +111,57 @@ static void GotoPlayerJob(void*) {
     Hero t = *me; alignas(16) static float m[16]; memcpy(m, me->m, sizeof m); m[12] = p[0]; m[13] = p[1]; m[14] = p[2]; t.m = m;
     WarpBeside(*me, t, why);
 }
+// Teleport requests (tp.cpp): this PC's hero goes to a safe place near the player who said yes. Where that player's hero
+// stood a moment ago is safe: a hero was there (not inside a wall, not under the city), it was standing (the height
+// steady over a second: not jumping, falling or flying), and it is near (1.5 to 15 m from where the hero is now, so
+// the two do not stand inside each other). Their game tells where their hero is 4 times a second (link.cpp keeps the
+// last 12 seconds); the newest such place wins. With none (the other player has been in the air, or only just
+// arrived), the place their hero is now, a little above it. A place far below the city (y below -30) is never used.
+int LinkTrail(uint32_t v, float (*pos)[3], ULONGLONG* at, int max);
+int LinkSpots(uint32_t v, float (*pos)[3], int max);
+// Where to land near player v (now: where v's hero is): a place where v's hero stood a moment ago (the trail, 4 times a
+// second for 12 s) or earlier (spots it stood still at), 1.5 to 15 m away, on the ground (no height change for a second,
+// walking pace) and not under the city, with no hero within 1.2 m.
+static bool SafeSpot(uint32_t v, const float* now, const float (*others)[3], int nOthers, float* out) {
+    auto ok = [&](const float* c) {
+        if (c[1] < -30.f || !isfinite(c[0]) || !isfinite(c[1]) || !isfinite(c[2])) return false;
+        float dx = c[0] - now[0], dy = c[1] - now[1], dz = c[2] - now[2], d = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (d < 1.5f || d > 15.f) return false;
+        for (int k = 0; k < nOthers; k++) { float ox = c[0] - others[k][0], oy = c[1] - others[k][1], oz = c[2] - others[k][2]; if (ox * ox + oy * oy + oz * oz < 1.44f) return false; }
+        return true; };
+    float t[48][3]; ULONGLONG at[48]; int n = LinkTrail(v, t, at, 48);
+    for (int i = 2; i + 2 < n; i++) {                   // newest first; i-2..i+2 is about a second around the sample
+        float* c = t[i]; bool steady = true;
+        for (int j = i - 2; j <= i + 2 && steady; j++) { if (fabsf(t[j][1] - c[1]) > 0.35f) steady = false;
+            if (j > i - 2) { float dx = t[j][0] - t[j - 1][0], dz = t[j][2] - t[j - 1][2]; if (dx * dx + dz * dz > 3.0f * 3.0f) steady = false; } }   // under 12 m/s
+        if (steady && ok(c)) { memcpy(out, c, 12); return true; }
+    }
+    float s[16][3]; int k = LinkSpots(v, s, 16);
+    for (int i = 0; i < k; i++) if (ok(s[i])) { memcpy(out, s[i], 12); return true; }
+    return false;
+}
+bool CoopTeleportTo(uint32_t v, const char* name, float* landed, char* why, size_t whyN) {
+    Hero h[32]; int n = Heroes(h, 32); Hero* me = nullptr; for (int i = 0; i < n; i++) if (h[i].mine) { me = &h[i]; break; }
+    if (!me) { snprintf(why, whyN, "your hero is not in the world"); return false; }
+    float cur[3]; bool have = false;
+    for (int i = 0; i < n && !have; i++) if (!h[i].mine) { const char* nm = LinkNameNear(&h[i].m[12], 25.f); if (nm && !strcmp(nm, name)) { memcpy(cur, &h[i].m[12], 12); have = true; } }
+    if (!have) have = LinkPosOf(name, cur);
+    if (!have) { snprintf(why, whyN, "%s's position is not known", name); return false; }
+    if (cur[1] < -30.f) { snprintf(why, whyN, "%s is somewhere no one can go", name); return false; }
+    float others[32][3]; int no = 0; for (int i = 0; i < n; i++) if (!h[i].mine) memcpy(others[no++], &h[i].m[12], 12);
+    float spot[3]; bool safe = SafeSpot(v, cur, others, no, spot);
+    if (!safe) { memcpy(spot, cur, 12); spot[1] += 0.4f; }
+    alignas(16) float m[16]; memcpy(m, me->m, sizeof m);       // this hero's own facing; only the place changes
+    float d = sqrtf((m[12] - spot[0]) * (m[12] - spot[0]) + (m[13] - spot[1]) * (m[13] - spot[1]) + (m[14] - spot[2]) * (m[14] - spot[2]));
+    m[12] = spot[0]; m[13] = spot[1] + 0.2f; m[14] = spot[2];
+    uint8_t flags = d > kFadeDistance ? 0x80 : 0;
+    typedef void (*Warp_t)(void* comp, const float* mat, uint8_t flags, void* lookAt, int extra);
+    ((Warp_t)(Base() + kWarp))(me->comp, m, flags, nullptr, 0);
+    Log("Co-op: teleported to %s (%.0f m%s; %s, %.1f m from them)", name, d, flags ? ", with a loading screen" : "", safe ? "where they stood a moment ago" : "where they are",
+        sqrtf((spot[0] - cur[0]) * (spot[0] - cur[0]) + (spot[1] - cur[1]) * (spot[1] - cur[1]) + (spot[2] - cur[2]) * (spot[2] - cur[2])));
+    landed[0] = spot[0]; landed[1] = spot[1]; landed[2] = spot[2];
+    return true;
+}
 void CoopGotoPlayer(const char* name) {
     snprintf(s_gotoName, sizeof s_gotoName, "%s", name ? name : "");
     if (!s_ok || !RunOnGameThread(GotoPlayerJob, nullptr)) { Log("Co-op: teleport: not in the game world"); OverlayNotify("Teleporting works in the game world"); }
