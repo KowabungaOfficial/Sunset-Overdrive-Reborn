@@ -97,6 +97,10 @@ static int MissionStateOf(void* sys, const char* name) {
     int idx = -1; ((int* (*)(void*, int*, uint32_t))(B + 0x1240f90))(sys, &idx, crc);
     return idx < 0 ? -1 : ((int (*)(void*, int))(B + 0x1241140))(sys, idx);
 }
+#ifdef SOR_DEV
+// Developer: a mission's state now (-1: not found), for "ifup" / "ifnotup" in test scripts.
+int DevMissionState(const char* name) { void* sys = *(void**)((uint8_t*)g_exe + 0x41fb948); return sys && name ? MissionStateOf(sys, name) : -1; }
+#endif
 // Noted missions that the player's own story has since finished (played the normal way, or skipped in another copy of the
 // story) are crossed off, once the player has been in their own world for 10 s, then every minute. A noted mission that
 // is already under way in the player's story (it was started before it was finished in the friend's game, as a side
@@ -198,6 +202,12 @@ void InstallFastForward() {
 static char s_devName[64];
 static void DevCompleteJob(void*) {
     void* sys = *(void**)((uint8_t*)g_exe + 0x41fb948); if (!sys || !o_Complete) return;
+    if (!_stricmp(s_devName, "riot")) {     // the Chaos Squad mission under way (an RS_ mission in state 1)
+        uint8_t* arr = *(uint8_t**)((uint8_t*)sys + 0x20); int cnt = *(int*)((uint8_t*)sys + 0x28); s_devName[0] = 0;
+        for (int i = 0; arr && i < cnt && i < 1024; i++) { uint8_t* def = *(uint8_t**)(arr + i * 0x30); const char* nm = def ? *(const char**)(def + 0x18) : nullptr;
+            if (nm && !strncmp(nm, "RS_", 3) && MissionStateOf(sys, nm) == 1) { snprintf(s_devName, sizeof s_devName, "%s", nm); break; } }
+        if (!s_devName[0]) { Log("dev: no Chaos Squad mission is under way"); return; }
+    }
     Log("dev: completing %s (state %d)", s_devName, MissionStateOf(sys, s_devName));
     // the game's own entry (hooked), as when the mission is played to its end
     ((Complete_t)((uint8_t*)g_exe + kCompleteMission))(sys, s_devName, false); ((void (*)(void*, const char*))((uint8_t*)g_exe + kSaveMissionState))(sys, s_devName);

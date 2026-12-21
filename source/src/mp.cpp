@@ -237,7 +237,11 @@ static void LeaveThen(char what, int type) {
     if (what != 'm') { extern void MmCancel(const char*); MmCancel("the player chose something else"); }
     Pending(what, 'C', type);
     Log("Multiplayer screen: back to the title screen, then %s", what == 'h' ? (type == 2 ? "host Chaos Squad and continue" : "host and continue") : what == 'm' ? "find a Chaos Squad match" : "continue the game");
-    Close(); InterlockedExchange(&s_pauseExit, 1);
+    // Asked at the title screen (no world to leave), the host-and-continue starts at once (MpTitlePoll); leaving 1.5 s
+    // later closed the game it had just started.
+    Close();
+    extern bool InWorld(); if (!InWorld()) { Log("Multiplayer screen: at the title screen already"); return; }
+    InterlockedExchange(&s_pauseExit, 1);
     extern bool GuestCharacterInPlay(); extern void GuestSaveNow(const char*);
     if (GuestCharacterInPlay()) GuestSaveNow("leaving the game");     // the player's character keeps what was earned
     CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { extern bool GuestCharacterInPlay(); extern void GuestLeaving(); Sleep(GuestCharacterInPlay() ? 2000 : 1500);

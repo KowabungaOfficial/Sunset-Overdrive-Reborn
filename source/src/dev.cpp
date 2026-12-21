@@ -174,6 +174,17 @@ static void DumpStacks() {
     CloseHandle(snap);
 }
 static void Run(char* line) {
+    {   // "ifhost <command>" / "ifguest <command>": the command only on the copy that hosts / is a guest now
+        const char* p = line; while (*p == ' ' || *p == '\t') p++; extern int LinkRole();
+        bool h = !_strnicmp(p, "ifhost ", 7), g = !_strnicmp(p, "ifguest ", 8);
+        if (h || g) { int r = LinkRole(); if (h ? r == 1 : r >= 2) { char rest[512]; snprintf(rest, sizeof rest, "%s", p + (h ? 7 : 8)); Run(rest); }
+                      else Log("dev: %s (not %s now)", p, h ? "the host" : "a guest"); return; }
+        // "ifup <mission> <command>" / "ifnotup <mission> <command>": only while the mission is (is not) up (state 1)
+        bool up = !_strnicmp(p, "ifup ", 5), notup = !_strnicmp(p, "ifnotup ", 8);
+        if (up || notup) { const char* m = p + (up ? 5 : 8); const char* sp = strchr(m, ' '); if (!sp) return;
+            char name[64]; snprintf(name, sizeof name, "%.*s", (int)(sp - m), m); extern int DevMissionState(const char*); int st = DevMissionState(name);
+            if ((st == 1) == up) { char rest[512]; snprintf(rest, sizeof rest, "%s", sp + 1); Run(rest); } else Log("dev: %s (%s is in state %d)", p, name, st); return; }
+    }
     char* cmd = strtok(line, " \t\r\n"); if (!cmd || *cmd == '#') return;
     char* a1 = strtok(nullptr, " \t\r\n"); char* a2 = strtok(nullptr, " \t\r\n"); char* a3 = strtok(nullptr, " \t\r\n"); char* a4 = strtok(nullptr, "\r\n");
     Log("dev: %s %s %s %s %s", cmd, a1 ? a1 : "", a2 ? a2 : "", a3 ? a3 : "", a4 ? a4 : "");
@@ -241,6 +252,9 @@ static void Run(char* line) {
     else if (IEquals(cmd, "gyrocal")) { extern void GyroCalibrate(); GyroCalibrate(); }
     else if (IEquals(cmd, "keepold") && a1) { extern void DevKeepOld(const char*); DevKeepOld(a1); }
     else if (IEquals(cmd, "oldback") && a1) { extern void DevOldBack(const char*); DevOldBack(a1); }
+    else if (IEquals(cmd, "hitch") && a1) { extern volatile LONG g_devHitchMs, g_devHitchTimes, g_devHitchEvery; InterlockedExchange(&g_devHitchMs, atoi(a1));
+        InterlockedExchange(&g_devHitchEvery, a3 ? atoi(a3) : 0); InterlockedExchange(&g_devHitchTimes, a2 ? atoi(a2) : 1); Log("dev: hitch: %s frame(s) of %s ms", a2 ? a2 : "1", a1); }
+    else if (IEquals(cmd, "savenow")) { extern void DevSaveNow(int); DevSaveNow(a1 ? atoi(a1) : 1); Sleep(500); }
     else if (IEquals(cmd, "savetwice")) { extern void DevSaveTwiceTest(); DevSaveTwiceTest(); }
     else if (IEquals(cmd, "oldsavesback") && a1) { extern void DevOldSavesBack(const char*, const char*); DevOldSavesBack(a1, a2); }
     else if (IEquals(cmd, "oldsaves")) { extern void DevOldSaves(const char*); DevOldSaves(a1); }
@@ -285,6 +299,12 @@ static void Run(char* line) {
     else if (IEquals(cmd, "fg")) { HWND w = GameWindow(), f = GetForegroundWindow(); Log("dev: the game's window is %sin front (focus %p, game %p)", f == w ? "" : "not ", (void*)f, (void*)w); }
     else if (IEquals(cmd, "activate")) { extern void GameTellActive(); GameTellActive(); Log("dev: told the game it is active"); }
     else if (IEquals(cmd, "users")) { extern void DevUsers(); DevUsers(); }
+    else if (IEquals(cmd, "heroes")) { extern void CoopDevHeroes(); CoopDevHeroes(); Sleep(100); }
+    else if (IEquals(cmd, "netsim")) { extern void LinkDevSim(int, int, int, int);       // netsim <delay ms> <jitter ms> <loss %> <duplicated %> | netsim off
+        if (!a1 || IEquals(a1, "off")) LinkDevSim(0, 0, 0, 0); else LinkDevSim(atoi(a1), a2 ? atoi(a2) : 0, a3 ? (int)(atof(a3) * 10) : 0, a4 ? (int)(atof(a4) * 10) : 0); }
+    else if (IEquals(cmd, "outage") && a1) { extern void LinkDevOutage(int); LinkDevOutage(atoi(a1)); }
+    else if (IEquals(cmd, "savefail") && a1) { extern void SavesDevFail(int, bool); bool mod = IEquals(a1, "mod"); SavesDevFail(atoi(mod && a2 ? a2 : a1), mod); }
+    else if (IEquals(cmd, "stats")) { extern void DevStats(int); DevStats(a1 ? atoi(a1) : -1); }
     else if (IEquals(cmd, "padcalls")) { extern int PadCalls(int); int a[4], b[4]; for (int i = 0; i < 4; i++) a[i] = PadCalls(i); Sleep(1000); for (int i = 0; i < 4; i++) b[i] = PadCalls(i);
         Log("dev: the game read controllers %d %d %d %d times in a second", b[0] - a[0], b[1] - a[1], b[2] - a[2], b[3] - a[3]); }
     else if (IEquals(cmd, "fakejoin") && a1) { extern void LinkFakeJoin(int); LinkFakeJoin(atoi(a1)); }
@@ -379,4 +399,38 @@ void StartDevCommands() {
     CloseHandle(CreateThread(nullptr, 0, DevThread, nullptr, 0, nullptr)); }
 #else
 void StartDevCommands() {}
+#endif
+
+#ifdef SOR_DEV
+// Developer: one line of the process's state (stats), or one every <seconds> (stats <seconds>; stats 0 stops): memory,
+// handles, threads, CPU, the link's traffic and round trip, the frame rate and the longest frame since the last line.
+#include <psapi.h>
+#include <tlhelp32.h>
+static volatile LONG s_statsEvery = 0;
+static void StatsLine() {
+    static ULONGLONG lastT = 0; static ULONGLONG lastCpu = 0; static long lastIn = 0, lastOut = 0;
+    PROCESS_MEMORY_COUNTERS_EX pm = {}; pm.cb = sizeof pm; K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pm, sizeof pm);
+    DWORD handles = 0; GetProcessHandleCount(GetCurrentProcess(), &handles);
+    int threads = 0; HANDLE sn = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (sn != INVALID_HANDLE_VALUE) { THREADENTRY32 te = { sizeof te }; DWORD me = GetCurrentProcessId(); if (Thread32First(sn, &te)) do if (te.th32OwnerProcessID == me) threads++; while (Thread32Next(sn, &te)); CloseHandle(sn); }
+    FILETIME c, e, k, u; GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
+    ULONGLONG cpu = ((((ULONGLONG)k.dwHighDateTime << 32) | k.dwLowDateTime) + (((ULONGLONG)u.dwHighDateTime << 32) | u.dwLowDateTime)) / 10000;   // ms
+    ULONGLONG now = GetTickCount64(); SYSTEM_INFO si; GetSystemInfo(&si);
+    double cpuPct = lastT && now > lastT ? (double)(cpu - lastCpu) * 100.0 / (double)(now - lastT) / si.dwNumberOfProcessors : 0;
+    extern void LinkTraffic(long*, long*); extern int LinkRtt(int*); long in = 0, out = 0; LinkTraffic(&in, &out);
+    double secs = lastT && now > lastT ? (now - lastT) / 1000.0 : 0;
+    int most = 0; int rtt = LinkRtt(&most);
+    long lost = 0, duped = 0, passed = 0; int held = 0; extern void LinkDevSimStats(long*, long*, long*, int*); LinkDevSimStats(&lost, &duped, &passed, &held);
+    extern volatile float g_frameMaxMs; float fmax = g_frameMaxMs; g_frameMaxMs = 0;
+    Log("stats: memory %llu MB (private %llu MB, peak %llu MB), handles %lu, threads %d, CPU %.0f%%, link in %.1f KB/s out %.1f KB/s, round trip %d ms (most %d), sim lost %ld duped %ld held %d, fps %.0f, longest frame %.0f ms",
+        (unsigned long long)(pm.WorkingSetSize >> 20), (unsigned long long)(pm.PrivateUsage >> 20), (unsigned long long)(pm.PeakWorkingSetSize >> 20), handles, threads, cpuPct,
+        secs ? (in - lastIn) / 1024.0 / secs : 0.0, secs ? (out - lastOut) / 1024.0 / secs : 0.0, rtt, most, lost, duped, held, g_fps, fmax);
+    lastT = now; lastCpu = cpu; lastIn = in; lastOut = out;
+}
+static DWORD WINAPI StatsThread(void*) { for (;;) { LONG e = s_statsEvery; if (e <= 0) return 0; Sleep((DWORD)e * 1000); if (s_statsEvery > 0) StatsLine(); } }
+void DevStats(int every) {
+    if (every < 0) { StatsLine(); return; }
+    LONG was = InterlockedExchange(&s_statsEvery, every); StatsLine();
+    if (every > 0 && was <= 0) CloseHandle(CreateThread(nullptr, 0, StatsThread, nullptr, 0, nullptr));
+}
 #endif

@@ -173,9 +173,16 @@ void MmTick() {
         }
         if (LinkRole() == 0) {        // the host left or their game was lost: the group finds each other again
             s_step = 0; s_guestLobby = false;
-            Log("Chaos Squad matchmaking: the host's game is gone: the group looks for each other (group %s)", s_group);
-            OverlayNotify("The host left: finding your group a new host...");
-            snprintf(s_leftHost, sizeof s_leftHost, "%s", s_hostNow); s_leftAt = now;
+            // Only this player's connection was lost (the host did not end their game or send the player back): the
+            // host's match most likely goes on, so it is the first place to look (a host whose game crashed is not
+            // there: that join fails, then the usual search finds the group's new lobby). Before, the host's match
+            // was passed over for 2 minutes as if the host had left, and the player hosted a lobby alone.
+            extern bool LinkHostLeft(); extern bool LinkKickedRecently(); bool lost = !LinkHostLeft() && !LinkKickedRecently();
+            if (lost) { Log("Chaos Squad matchmaking: the connection to the host was lost: back to their match, or the group's (group %s)", s_group);
+                OverlayNotify("Connection lost: getting you back into the match..."); *s_leftHost = 0; }
+            else { Log("Chaos Squad matchmaking: the host's game is gone: the group looks for each other (group %s)", s_group);
+                OverlayNotify("The host left: finding your group a new host...");
+                snprintf(s_leftHost, sizeof s_leftHost, "%s", s_hostNow); s_leftAt = now; }
             s_regroup = true; s_triedN = 0; s_joins = 0; Set(kRegroup);
         }
         return;

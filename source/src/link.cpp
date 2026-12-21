@@ -23,6 +23,7 @@
 #include <vector>
 #include <unordered_map>
 #include <math.h>
+#include <algorithm>
 
 static const uint32_t kMagic = 0x4c524f53;   // "SORL"
 static const uint16_t kProto = 1;
@@ -80,6 +81,50 @@ static volatile ULONGLONG s_kickedAt = 0;          // the host sent this player 
 bool LinkKickedRecently() { return s_kickedAt && GetTickCount64() - s_kickedAt < 10000; }
 bool LinkWasKicked() { return s_kickedAt != 0; }
 static void Put32(std::string& b, uint32_t v) { b.append((const char*)&v, 4); }
+static volatile LONG s_rtt = -1, s_rttMax = 0;      // the last round trip on the link (ms; the host: the slowest player's), the most since asked
+int LinkRtt(int* most) { if (most) *most = (int)InterlockedExchange(&s_rttMax, 0); return (int)s_rtt; }
+#ifdef SOR_DEV
+// Developer: a network simulator for what this copy receives over the link (each copy sets its own, so both directions
+// need it set on both ends): a delay and a jitter for every frame; the game's datagrams (tUdp) can also be lost,
+// duplicated and, by the jitter, reordered; the rest keeps its order, as TCP does. An outage stops the link reading
+// and sending for a while, as when the internet goes away (TCP holds what was sent; 20 s with nothing is a lost link).
+static volatile LONG s_simLat = 0, s_simJit = 0, s_simLoss = 0, s_simDup = 0; static volatile ULONGLONG s_simOutUntil = 0;
+struct Held { ULONGLONG at; uint64_t seq; int ci; SOCKET s; std::string f; };
+static std::vector<Held> s_held; static ULONGLONG s_heldOrdered = 0; static uint64_t s_heldSeq = 0;
+static volatile LONG s_simLost = 0, s_simDuped = 0, s_simPassed = 0;
+static unsigned SimRand() { static unsigned x = 2463534242u; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x; }
+void LinkDevSim(int lat, int jit, int lossPct10, int dupPct10) {
+    InterlockedExchange(&s_simLat, lat); InterlockedExchange(&s_simJit, jit); InterlockedExchange(&s_simLoss, lossPct10); InterlockedExchange(&s_simDup, dupPct10);
+    Log("dev: network: delay %d ms, jitter %d ms, game packets lost %.1f%%, duplicated %.1f%%", lat, jit, lossPct10 / 10.0, dupPct10 / 10.0);
+}
+void LinkDevOutage(int ms) { s_simOutUntil = GetTickCount64() + ms; Log("dev: network: outage for %d ms", ms); }
+void LinkDevSimStats(long* lost, long* duped, long* passed, int* held) { *lost = s_simLost; *duped = s_simDuped; *passed = s_simPassed; *held = (int)s_held.size(); }
+static bool SimOutage() { return s_simOutUntil && GetTickCount64() < s_simOutUntil; }
+// A frame received on connection ci: held for later (true), or handled now (false). Lock held.
+static bool SimHold(int ci, SOCKET s, const std::string& f, ULONGLONG now) {
+    if (!s_simLat && !s_simJit && !s_simLoss && !s_simDup) return false;
+    bool udp = !f.empty() && (uint8_t)f[0] == tUdp;
+    int copies = 1;
+    if (udp && s_simLoss && (int)(SimRand() % 1000) < s_simLoss) { InterlockedIncrement(&s_simLost); return true; }
+    if (udp && s_simDup && (int)(SimRand() % 1000) < s_simDup) { copies = 2; InterlockedIncrement(&s_simDuped); }
+    for (int k = 0; k < copies; k++) {
+        ULONGLONG at = now + s_simLat + (s_simJit ? SimRand() % (unsigned)(s_simJit + 1) : 0);
+        if (!udp) { if (at < s_heldOrdered) at = s_heldOrdered; s_heldOrdered = at; }
+        s_held.push_back({ at, s_heldSeq++, ci, s, f });
+    }
+    InterlockedIncrement(&s_simPassed);
+    return true;
+}
+static void Handle(int ci, int type, const char* p, size_t n);
+static void SimRelease(ULONGLONG now) {
+    if (s_held.empty()) return;
+    std::vector<Held> due; std::vector<Held> keep;
+    for (auto& h : s_held) (h.at <= now ? due : keep).push_back(std::move(h));
+    s_held.swap(keep);
+    std::sort(due.begin(), due.end(), [](const Held& a, const Held& b) { return a.at != b.at ? a.at < b.at : a.seq < b.seq; });
+    for (auto& h : due) if (h.ci < (int)s_conns.size() && s_conns[h.ci].s == h.s && h.s != INVALID_SOCKET) Handle(h.ci, (uint8_t)h.f[0], h.f.data() + 1, h.f.size() - 1);
+}
+#endif
 static void Put16(std::string& b, uint16_t v) { b.append((const char*)&v, 2); }
 static uint32_t Get32(const char* p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint16_t Get16(const char* p) { uint16_t v; memcpy(&v, p, 2); return v; }
@@ -254,7 +299,7 @@ static void Handle(int ci, int type, const char* p, size_t n) {
             if (GuestCharacterInPlay()) { GuestSaveNow("the host sent you back to the title screen"); Sleep(1500); }     // the player's character keeps what was earned (before the host closes the connection, 3 s after)
             extern void GuestLeaving(); GuestLeaving(); OverlayNotify(why); OnlineLeave(); return 0; }, nullptr, 0, nullptr));
         break; }
-    case tPong: break;
+    case tPong: if (n >= 4) { LONG r = (LONG)((uint32_t)GetTickCount64() - Get32(p)); if (r >= 0 && r < 600000) { InterlockedExchange(&s_rtt, r); if (r > s_rttMax) InterlockedExchange(&s_rttMax, r); } } break;
     }
 }
 
@@ -273,11 +318,16 @@ bool LinkLostRecently() { return s_lostAt && GetTickCount64() - s_lostAt < 10000
 // Developer: the connection to the host breaks, as on a network failure (no goodbye).
 void LinkDevDrop() { EnterCriticalSection(&s_cs); for (auto& c : s_conns) if (c.s != INVALID_SOCKET) shutdown(c.s, SD_BOTH); LeaveCriticalSection(&s_cs); Log("dev: the link's connections are cut"); }
 #endif
+// A friend's world that does not load (fixes.cpp): the link to the host is let go as on a network failure, so the
+// player joins again the usual way (guest.cpp reconnects; mm.cpp goes back to the host's match).
+void LinkDropForRetry() {
+    EnterCriticalSection(&s_cs); for (auto& c : s_conns) if (c.s != INVALID_SOCKET) shutdown(c.s, SD_BOTH); LeaveCriticalSection(&s_cs);
+}
 static DWORD WINAPI HostGone(void*) {
     Sleep(4000);
     extern bool TitleScreenShown(); if (s_role || TitleScreenShown()) return 0;
-    Log("Link: the host's game is gone: back to the title screen");
-    OverlayNotify("The host's game ended"); extern void OnlineLeave(); extern void GuestLeaving(); GuestLeaving(); OnlineLeave();
+    Log("Link: the host's game is gone%s: back to the title screen", s_hostLeft ? "" : " (or the connection to it)");
+    OverlayNotify(s_hostLeft ? "The host's game ended" : "The connection to the host's game was lost"); extern void OnlineLeave(); extern void GuestLeaving(); GuestLeaving(); OnlineLeave();
     return 0;
 }
 static void DropConn(int i, const char* why) {
@@ -328,6 +378,9 @@ static void Pump() {
     }
     for (int i = 0; i < (int)s_conns.size(); i++) {
         Conn& c = s_conns[i]; if (c.s == INVALID_SOCKET) continue;
+#ifdef SOR_DEV
+        if (SimOutage()) { if (now - c.lastIn > 20000u && c.lastIn > 1) DropConn(i, "no answer for 20 seconds"); continue; }
+#endif
         if (FD_ISSET(c.s, &rd)) {
             char buf[65536]; int k = recv(c.s, buf, sizeof buf, 0);
             if (k <= 0) { DropConn(i, k == 0 ? "closed" : "network error"); continue; }
@@ -336,6 +389,9 @@ static void Pump() {
                 uint32_t len = Get32(c.in.data()); if (len < 1 || len > (1u << 20)) { DropConn(i, "garbled data"); break; }
                 if (c.in.size() < 4 + len) break;
                 std::string f = c.in.substr(4, len); c.in.erase(0, 4 + len);
+#ifdef SOR_DEV
+                if (SimHold(i, c.s, f, now)) continue;
+#endif
                 Handle(i, (uint8_t)f[0], f.data() + 1, f.size() - 1);
             }
             if (s_conns[i].s == INVALID_SOCKET) continue;
@@ -359,6 +415,9 @@ static void Pump() {
         if (!st.connecting && !st.out.empty() && FD_ISSET(st.s, &wr)) SendSome(st.s, st.out);
     }
     for (uint64_t k : gone) CloseStream(k, true);
+#ifdef SOR_DEV
+    SimRelease(now);
+#endif
     LeaveCriticalSection(&s_cs);
 }
 static DWORD WINAPI LinkThread(void*) { while (!s_stop) Pump(); return 0; }

@@ -508,8 +508,20 @@ What to expect:
 - Tested with copies of the game on one PC (split screen copies, and test connections for players 5 to 8): joining from
   the network list, story co-op, Chaos Squad missions with 4 players, a free roam game with 7, and
   the story mission picker. Matchmaking was tested with three copies set to P2P only, so they found and joined each
-  other through the internet's relays and P2P tunnels, also when the host left and the other two carried on in a new
-  lobby. It has not yet been tried between two PCs over the internet.
+  other through the internet's relays and P2P tunnels: a match of three, joining a match already on, a dropped
+  connection (back in the host's match in 8 seconds), a player leaving with Back to Single Player, the host leaving
+  (the others carried on in a new lobby), and looking for a match from your own world. A three-player match went on
+  past its first mission through the riot's votes, Night Defense and Defend Gumbo. For 2.13 the developer build's link
+  also simulated bad networks between the copies: round trips of 30 to 550 ms, 1 to 25% of the game's packets lost,
+  jitter, duplicated and out of order packets, and cut connections. At 550 ms the squad still finished a mission and
+  voted on the next one in step; a 5 second outage changed nothing, and after a 25 second one the player was back in
+  the match 7 seconds later; when the host's game was closed outright, everyone's character was saved. Copies ran at
+  30, 60 and 120 fps at once (and capped at 144 to 240): heroes ran at the same speed at every frame rate, the others
+  saw them about 0.3 s behind, always moving forward and stopping where they stopped, also while one copy froze for a
+  second at a time. Hosts left during a fight and on a mission's reward screen (the group was in a new match within
+  half a minute, and the old host joined it), and ten minutes of joining, leaving, dropping and saving at random ended
+  with all three in one match, no crash, and steady memory. Real routers (strict NAT, CGNAT, firewalls) and two PCs
+  over the internet are still untested.
 
 How it works, with the code addresses, is in [`source/CHAOS-SQUAD-NOTES.md`](source/CHAOS-SQUAD-NOTES.md). In short:
 the PC build never calls the session's Host function, it encrypts every message with an Xbox Live key it does not
@@ -572,8 +584,9 @@ Not there yet
   buildings keep switching at the game's own distance. The code stays in the developer build, off.
 - **A few button pictures** in some pause and crafting menus (the big A/B/X/Y on splatters) are still Xbox; the
   pictures from the game's main button set (the one the Options menu and most prompts use) follow the setting.
-- **Chaos Squad:** the matchmaking and the lobby are the mod's own (the host's world is the match). A whole match played to
-  its end (past the last mission of the last area) has not been tested, nor its end screens, nor a match with a save
+- **Chaos Squad:** the matchmaking and the lobby are the mod's own (the host's world is the match). A round's end (the
+  personal rewards, the vote to continue, the next round's world) was tested with three players; a whole match played to
+  its end (past the last mission of the last area) has not been, nor its final screens, nor a match with a save
   at the very start of the story (Horror Night). Between missions, friends get a short loading screen as they are
   brought to the host. On the Chaos Squad screens (the score after a mission) your own name is always right, and with
   one friend theirs too; with three players or more the others still show the game's leftover name.
@@ -593,6 +606,10 @@ Not there yet
 - **Gyro aiming** was tested with SDL's virtual DualSense (turning and tilting moved the camera the right way), not
   with a real controller in hand: report a controller whose gyro turns the wrong way or drifts.
 - **Flicker on Windows 7 below 1080p** is not reproduced on Windows 11 (see the table above).
+- **Online play** was tested with copies of the game on one PC, with the network's trouble simulated; real routers
+  (strict NAT, CGNAT, firewalls) and players on two PCs over the internet have not been tried yet (see Online co-op).
+- **Mission Fast-Forward** keeps one set of notes for your story character, not one per save file: an older save
+  loaded on purpose, or a new story, is offered the same skips (you can still choose to play the mission).
 
 
 Building from source
@@ -693,6 +710,17 @@ Changelog
   or when the connection ended (only the game's own saves counted then).
 - Fixed (during 2.13 testing): matchmaking could try to join a Chaos Squad game that had already ended (the online
   list keeps a game for a few minutes after its host is gone); it now only joins games heard of in the last search.
+- Fixed: a Chaos Squad match was started over when the game loaded a new world for one of its own missions (Defend
+  Gumbo has its own; its loading screen says "Traps will take damage from OD"). The mod took it for a new match: it set
+  the match's missions back to not started and started the riot again, which threw the squad out of the mission it had
+  voted for, back to the first area, and a friend loading into the mission stayed on the loading screen. The riot is
+  now started only in the match's first world; in its later worlds the match is the game's.
+- Fixed (during 2.13 testing): in a matchmade Chaos Squad match, a player whose own connection to the host dropped
+  (the host still playing) was treated as if the host had left: the host's match was passed over for 2 minutes and
+  the player hosted a lobby alone. The player now goes back into the host's match (8 seconds in testing); if the
+  host's game is gone, the usual search finds the group.
+- Fixed (during 2.13 testing): when only the connection to the host was lost, the notice said "The host's game
+  ended"; it now says the connection was lost.
 - Fixed (during 2.13 testing): a game started with no controller plugged in gave its player no controller at all: one
   plugged in later (or the mod's own, which presses Y at a Chaos Squad match's first mission) did nothing in the world,
   not even Start, while the keyboard worked. The game takes a device's buttons only for the player it is bound to.
@@ -707,6 +735,40 @@ Changelog
   the rest of the search, so two players waiting alone could miss each other for good; now for 90 seconds. Games on
   the P2P list count when the last search found them (not by the local network's 12 seconds), and a group looking
   for its new host searches the online list every 4 seconds.
+- Fixed (during 2.13 testing): when the host left (quit, or went back to single player), a guest's earnings in that
+  game were lost: the mod saves the character as the connection ends, the game saved at the same moment, two saves in
+  one second have one name, and the game then deleted "the save before", which was the one it had just written. The
+  session had no save left, and the character's save stayed as it was before the game. A save written in the last
+  seconds now stays (as it already did outside online games).
+- Fixed (during 2.13 testing): joining a Chaos Squad match that had been going for some minutes (through matchmaking,
+  an invite code, or joining again after a lost connection) could crash the game within seconds. The game makes a
+  hero at the riot's spawn place, and a friend's game, which loads the city around the host, did not have that part
+  of the city: the hero was made at the middle of the map, under the city, fell, died, asked to spawn again, and so
+  on, about ten heroes a second, until the game crashed. Such a hero now appears beside the host's hero.
+- Fixed (during 2.13 testing): a friend's game crashed when the host's game loaded a new world for a Chaos Squad
+  mission (Defend Gumbo): a player marker asked about a hero that was being removed.
+- Fixed (during 2.13 testing): a Chaos Squad match's second round never had a mission up. At a round's end the game
+  starts the next round's first mission and then loads the next round's world, whose riot then found that mission
+  already started and started nothing; the mod took it for a mission with a world of its own (as Defend Gumbo has)
+  and left it. The world after the vote to continue now has its riot started as the match's first world has.
+- Fixed (during 2.13 testing): with three players or more, a friend left behind could be "brought along" to another
+  friend instead of to the host (the first other hero the game listed); it is now the host's hero.
+- Fixed (during 2.13 testing): when a Chaos Squad match went on to its next round (after Night Defense: the personal
+  rewards, the vote to continue, then a new world), friends waited about 25 seconds on the loading screen: their world
+  loaded around the host's hero before the host's game had put it in its place (it is at the middle of the map for
+  a moment). Their world now loads at the match's start place then: about a second in testing.
+- Fixed (during 2.13 testing): a friend whose game waited more than 45 seconds for the host's new world (load step 12,
+  parts of the city that never came) joins the host's game again instead of waiting for good.
+- Fixed (during 2.13 testing): hosting from the title screen just after leaving a game could close the new game a
+  moment later (the leave was still being carried out).
+- New: **a save that cannot be read** (empty, cut short or damaged: a full disk, or the game or the PC stopped while it
+  was being written) stays out of the game's save list, so CONTINUE takes the newest whole save instead of "corrupted
+  save"; the file stays where it is. When the game's newest save could not be written whole, the save before it,
+  which the game deletes after saving, stays in the save folder. Back from an online game, your character's save is
+  made from the newest whole save of that game.
+- Changed: your character's save after an online game is written whole or not at all (into a temporary file, then
+  renamed), and if it cannot be written (a full disk) it is tried again before the next online game, or at the next
+  start.
 - Changed: split screen players keep what they earn in a Chaos Squad match (in their own saves, as in story co-op).
 - Changed: everyone needs 2.13 to play together (the host now tells the others who they are, for matchmaking).
 

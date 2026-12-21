@@ -219,6 +219,11 @@ New in 2.13
     loading your save.
   - Fixed: after hosting from the pause menu and leaving, joining a friend in the same run saved
     straight into your story.
+  - Fixed: a Chaos Squad match started over when the game loaded a world for one of its own missions
+    (Defend Gumbo): the squad was thrown out of the mission it voted for, and a friend loading into it
+    stayed on the loading screen. The mod now starts the riot only in the match's first world.
+  - Fixed: in a matchmade match, a player whose own connection dropped hosted a lobby alone instead of
+    going back into the host's match (now back in about 8 seconds).
   - Fixed: a game started with no controller plugged in gave its player none: one plugged in later
     (or the mod's own, which presses Y at a match's first mission) did nothing in the world, not even
     Start. A connected controller no player has is now given to yours within a second.
@@ -228,6 +233,25 @@ New in 2.13
   - Fixed: matchmaking over the internet: P2P only picked games on your local network it cannot join;
     a game it failed to join was passed over for the rest of the search (now 90 seconds); the P2P
     list counts what the last search found.
+  - Fixed: when the host left, a guest's earnings in that game were lost (two saves in one second have
+    one name, and the game deleted the one it had just written). A save written in the last seconds
+    now stays.
+  - Fixed: joining a Chaos Squad match some minutes in (matchmaking, invite code, or joining again
+    after a lost connection) could crash within seconds: the hero was made under the city, fell, and
+    asked to spawn again, over and over. It now appears beside the host's hero.
+  - Fixed: a friend's game crashed when the host's game loaded Defend Gumbo's world.
+  - Fixed: a Chaos Squad match's second round never had a mission up.
+  - Fixed: at a Chaos Squad round's end (a new world), friends waited about 25 seconds on the loading
+    screen; now about a second.
+  - Fixed: with three players or more, a friend left behind was brought to another friend instead of
+    to the host.
+  - Fixed: a friend waiting more than 45 seconds for the host's new world joins the host's game again.
+  - Fixed: hosting from the title screen just after leaving a game could close the new game.
+  - A save that cannot be read (empty, cut short or damaged: a full disk, or the game or PC stopped
+    while saving) stays out of the save list, so CONTINUE takes your newest whole save; when the
+    game's newest save could not be written, the save before it stays in the folder.
+  - Your character's save after an online game is written whole or not at all, and tried again
+    before the next online game if it could not be written (a full disk).
   - Split screen players keep what they earn in Chaos Squad matches.
   - Everyone needs 2.13 to play together.
 

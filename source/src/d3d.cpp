@@ -20,7 +20,7 @@ void VulkanFirstFrame();
 #include <algorithm>
 #include <string>
 
-float g_fps = 0, g_frameMs = 0;
+float g_fps = 0, g_frameMs = 0; volatile float g_frameMaxMs = 0;     // the longest frame since the stats last asked
 volatile LONG g_shaderCount = 0, g_shaderReflected = 0;
 static ID3D11Device* s_dev; static ID3D11DeviceContext* s_ctx; static IDXGISwapChain* s_swap;
 static bool s_ready = false;
@@ -952,7 +952,15 @@ static volatile LONG s_shotRequest = 0;
 void RequestScreenshot() { InterlockedExchange(&s_shotRequest, 1); }
 
 static void ReleaseTargets();
+#ifdef SOR_DEV
+// Developer: "hitch <ms> [times] [every ms]": frames that take that long (a sudden stall: shaders compiling, a disk read).
+volatile LONG g_devHitchMs = 0, g_devHitchTimes = 0, g_devHitchEvery = 0;
+#endif
 static void Limit() {
+#ifdef SOR_DEV
+    if (g_devHitchTimes > 0) { static ULONGLONG last = 0; ULONGLONG t = GetTickCount64();
+        if (t - last >= (ULONGLONG)g_devHitchEvery) { last = t; InterlockedDecrement(&g_devHitchTimes); Sleep((DWORD)g_devHitchMs); } }
+#endif
     static LARGE_INTEGER freq, next; static HANDLE timer; if (!freq.QuadPart) { QueryPerformanceFrequency(&freq);
         timer = CreateWaitableTimerExW(nullptr, nullptr, 2 /* high resolution */, TIMER_ALL_ACCESS); if (!timer) timer = CreateWaitableTimerW(nullptr, TRUE, nullptr); }
     LARGE_INTEGER now; QueryPerformanceCounter(&now);
@@ -988,7 +996,7 @@ void FrameTimesStop(const char* label) {
 static void Measure() {
     static LARGE_INTEGER freq, last; if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
     LARGE_INTEGER now; QueryPerformanceCounter(&now);
-    if (last.QuadPart) { float ms = (float)((now.QuadPart - last.QuadPart) * 1000.0 / freq.QuadPart); g_frameMs = g_frameMs ? g_frameMs * 0.9f + ms * 0.1f : ms; g_fps = g_frameMs > 0 ? 1000.0f / g_frameMs : 0;
+    if (last.QuadPart) { float ms = (float)((now.QuadPart - last.QuadPart) * 1000.0 / freq.QuadPart); if (ms > g_frameMaxMs) g_frameMaxMs = ms; g_frameMs = g_frameMs ? g_frameMs * 0.9f + ms * 0.1f : ms; g_fps = g_frameMs > 0 ? 1000.0f / g_frameMs : 0;
         if (s_ftOn) { LONG i = s_ftN; if (i < 65536) { s_ft[i] = ms; s_ftN = i + 1; } } }
     last = now;
 }
