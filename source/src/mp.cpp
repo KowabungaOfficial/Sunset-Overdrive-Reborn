@@ -225,9 +225,9 @@ static void Refresh() {
     }
 }
 static int CountRows() { Row r[44]; return Rows(r, 44); }
-static void Move(int d) {
+static void Move(int d) {       // (no wrap-around: up on the first row does not land on the last one, BACK TO SINGLE PLAYER)
     Row r[44]; int n = Rows(r, 44); if (!n) return;
-    for (int k = 0; k < n; k++) { s_sel = (s_sel + d + n) % n; if (r[s_sel].on) break; }
+    for (int i = s_sel + d; i >= 0 && i < n; i += d) if (r[i].on) { s_sel = i; break; }
 }
 
 // ---- actions
@@ -348,7 +348,10 @@ static void Activate(int i) {
 // asks for the list every frame ("=" when nothing changed), moves the choice and presses A through the mod's text lookup.
 enum PageAct { kPgTeleport, kPgChaos, kPgHost, kPgSingle, kPgCode, kPgFind, kPgChar, kPgPlayer, kPgTpReq, kPgTpCancel, kPgTpAccept, kPgTpDecline, kPgTrack, kPgBack };
 struct PageRow { char label[72]; int act; char arg[40]; uint32_t v; };
-static PageRow s_pg[20]; static int s_pgN, s_pgSel; static bool s_pgForce = true; static char s_pgLast[2048]; static ULONGLONG s_pgAt;
+static PageRow s_pg[20]; static int s_pgN, s_pgSel, s_pgTop; static bool s_pgForce = true; static char s_pgLast[2048]; static ULONGLONG s_pgAt;
+// The page shows 6 rows from its own line down (the 7th would be under the bottom of the screen): with more (8 players,
+// or a host's own rows), the rows shown move with the choice, one row ahead of it while there are more.
+static const int kPgShown = 6; static bool s_pgMouse = false;     // (a row the mouse chose: the rows stay put under it)
 static uint32_t s_pgPlayer = 0; static char s_pgPlayerName[40];     // a player picked in the list: their own rows
 static void PageBuild() {
     PageRow r[20]; int n = 0; uint32_t rv = 0;
@@ -389,20 +392,27 @@ static void PageBuild() {
     int keep = -1; for (int i = 0; i < n && *was; i++) if (!strcmp(r[i].label, was)) keep = i;
     s_pgSel = keep >= 0 ? keep : (s_pgSel >= n ? n - 1 : s_pgSel < 0 ? 0 : s_pgSel);
 }
-void MpPageOpen() { s_pgSel = 0; s_pgN = 0; s_pgForce = true; s_pgAt = 0; s_pgPlayer = 0; Log("Multiplayer page: open (pause menu)"); }
+void MpPageOpen() { s_pgSel = 0; s_pgTop = 0; s_pgMouse = false; s_pgN = 0; s_pgForce = true; s_pgAt = 0; s_pgPlayer = 0; Log("Multiplayer page: open (pause menu)"); }
 // "sel\x1erow0\x1erow1...", or "=" when it is the same as last time (the list is looked at again 4 times a second)
 const char* MpPageView() {
     ULONGLONG now = GetTickCount64();
     if (!s_pgForce && now - s_pgAt < 250) return "=";
     s_pgAt = now; PageBuild();
-    static char v[2048]; int o = snprintf(v, sizeof v, "%d", s_pgSel);
-    for (int i = 0; i < s_pgN && o < (int)sizeof v - 80; i++) o += snprintf(v + o, sizeof v - o, "\x1e%s", s_pg[i].label);
+    if (s_pgN <= kPgShown) s_pgTop = 0;
+    else {
+        int ahead = s_pgMouse ? 0 : 1;
+        int lo = s_pgSel - (s_pgSel + 1 < s_pgN ? kPgShown - 1 - ahead : kPgShown - 1), hi = s_pgSel > 0 ? s_pgSel - ahead : 0;
+        if (s_pgTop < lo) s_pgTop = lo; if (s_pgTop > hi) s_pgTop = hi;
+        if (s_pgTop > s_pgN - kPgShown) s_pgTop = s_pgN - kPgShown; if (s_pgTop < 0) s_pgTop = 0;
+    }
+    static char v[2048]; int o = snprintf(v, sizeof v, "%d", s_pgSel - s_pgTop);
+    for (int i = s_pgTop; i < s_pgN && i < s_pgTop + kPgShown && o < (int)sizeof v - 80; i++) o += snprintf(v + o, sizeof v - o, "\x1e%s", s_pg[i].label);
     if (!s_pgForce && !strcmp(v, s_pgLast)) return "=";
     s_pgForce = false; snprintf(s_pgLast, sizeof s_pgLast, "%s", v); return v;
 }
-void MpPageMove(int d) { if (s_pgN > 0) { s_pgSel = (s_pgSel + d + s_pgN) % s_pgN; s_pgForce = true; } }
-// A on the chosen row. "x": the game leaves the world its own way (EXIT TO MAIN MENU), and the title screen goes on
-// (host / continue); "p": the pause menu closes; "": nothing more to do.
+void MpPageMove(int d) { s_pgMouse = false; int t = s_pgSel + d; if (t >= 0 && t < s_pgN) { s_pgSel = t; s_pgForce = true; } }   // (no wrap-around, as MpScreen)
+// A on the chosen row. "p": the pause menu closes; "": nothing more to do. (The page still knows "x": the game's own
+// EXIT TO MAIN MENU, which does nothing from this page; see below.)
 const char* MpPageDo() {
     if (s_pgSel < 0 || s_pgSel >= s_pgN) return "";
     PageRow r = s_pg[s_pgSel]; Log("Multiplayer page: %s", r.label);
@@ -411,14 +421,17 @@ const char* MpPageDo() {
     case kPgPlayer: s_pgPlayer = r.v; snprintf(s_pgPlayerName, 40, "%s", r.arg); s_pgSel = 0; s_pgForce = true; return "";
     case kPgBack: s_pgPlayer = 0; s_pgSel = 0; s_pgForce = true; return "";
     case kPgTpReq: s_pgPlayer = 0; s_pgForce = true; return TpRequest(r.v) ? "p" : "";
-    case kPgTpCancel: TpCancel(); s_pgForce = true; return "";
-    case kPgTpAccept: TpAnswer(true); s_pgForce = true; return "p";
-    case kPgTpDecline: TpAnswer(false); s_pgForce = true; return "";
+    case kPgTpCancel: TpCancel(); s_pgSel = 0; s_pgForce = true; return "";       // (the row goes: the choice goes to the first row)
+    case kPgTpAccept: TpAnswer(true); s_pgSel = 0; s_pgForce = true; return "p";
+    case kPgTpDecline: TpAnswer(false); s_pgSel = 0; s_pgForce = true; return "";
     case kPgTrack: { uint32_t tr = 0; bool on = RadarTracking(&tr) && tr == r.v; RadarTrack(on ? 0 : r.v); s_pgForce = true; return on ? "" : "p"; }
-    case kPgChaos: LeaveThen('h', 2); return MpPausePoll();
-    case kPgHost: LeaveThen('h', cfg.gameType == 2 ? 0 : cfg.gameType); return MpPausePoll();
-    case kPgSingle: LeaveThen('c', 0); return MpPausePoll();
-    case kPgFind: { extern void MmFind(); MmFind(); } return MpPausePoll();
+    // Leaving: the pause menu closes and the mod leaves (LeaveThen, 1.5 seconds later). The tab is a page of its own, and
+    // the game's EXIT TO MAIN MENU (options:option_pressed) only does something from the pause menu's Options: from this
+    // page nothing came of it and the player stayed in the game.
+    case kPgChaos: LeaveThen('h', 2); return "p";
+    case kPgHost: LeaveThen('h', cfg.gameType == 2 ? 0 : cfg.gameType); return "p";
+    case kPgSingle: LeaveThen('c', 0); return "p";
+    case kPgFind: { extern void MmFind(); MmFind(); } return "p";
     case kPgChar: cfg.mpCharacter = !cfg.mpCharacter; SaveSettings(); s_pgForce = true; return "";
     case kPgCode: { extern void CopyTextToClipboard(const char*); CopyTextToClipboard(r.arg); OverlayNotify("Invite code copied"); return ""; }
     }
@@ -426,8 +439,8 @@ const char* MpPageDo() {
 }
 // the mouse on a row: it becomes the chosen one ("s": the page plays the move sound)
 const char* MpPageHover(int i) {
-    if (i < 0 || i >= s_pgN || i == s_pgSel) return "";
-    s_pgSel = i; s_pgForce = true;
+    i += s_pgTop; if (i < 0 || i >= s_pgN || i == s_pgSel) return "";
+    s_pgSel = i; s_pgMouse = true; s_pgForce = true;
 #ifdef SOR_DEV
     Log("dev: the mouse chose row %d", i);
 #endif
@@ -435,9 +448,9 @@ const char* MpPageHover(int i) {
 }
 // a click on a row: the first one chooses it, a click on the chosen one presses A
 const char* MpPagePick(int i) {
-    if (i < 0 || i >= s_pgN) return "";
+    i += s_pgTop; if (i < 0 || i >= s_pgN) return "";
     if (i == s_pgSel) return MpPageDo();
-    s_pgSel = i; s_pgForce = true; return "";
+    s_pgSel = i; s_pgMouse = true; s_pgForce = true; return "";
 }
 
 static void Change(int d) {

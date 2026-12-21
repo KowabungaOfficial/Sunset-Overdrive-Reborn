@@ -793,3 +793,39 @@ The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, i
   21.5 ms, worst 34.2 ms, 41 hitches; with it 12.7 ms, worst 33.3 ms, 16 hitches (the run that filled the cache), and
   13.8 ms, worst 32.5 ms, 13 hitches with the cache (2673 shaders made ahead in 0.9 s, 2966 given back to the game).
   A world load is paced too (about 1 GB at 600 MB/s), as SunsetIOFix does.
+
+## Mod 2.15: the MULTIPLAYER tab, player numbers on guests and name tags
+
+- **The MULTIPLAYER tab** (mp.cpp, the pause menu's pause/Multiplayer.gfx): its Back to Single Player (and Play Chaos
+  Squad, Host This World, Find a Match from a world) answered "x", for which the page calls
+  `options:option_pressed(17, 1)`, EXIT TO MAIN MENU. The game's handler for that (two of them, for the pause and the
+  lobby Options: `cmp edx, [event id]` at 0x4f4778 / 0x518878, case 17 sets the exit byte) belongs to the Options
+  screen, so from the tab, a movie of its own since 2.07, nothing happened: the menu stayed open and the player stayed
+  in the world (seen twice on a guest). The page now answers "p" (the pause menu closes) and LeaveThen's own leave
+  runs 1.5 seconds later, as for the Multiplayer screen. The page shows 6 rows from its line down: the mod sends 6 at
+  a time (`kPgShown`), moving with the choice one row ahead of it (not for a row the mouse chose), and the
+  PICK/HOVER row numbers are counted from the first row sent.
+- **Player numbers** (link.cpp): a guest's member list began with itself (LinkJoin), then the host's list as it came,
+  so the host was Player 2 on a guest. The host's list includes the guest itself, in the host's order: the first time
+  a guest finds itself in it, its own entry moves to that place (`s_placed`).
+- Tested (four copies, TestSaves, 8 players with 4 bots): the tab's accept / decline / cancel rows (they appear and go
+  while the tab is open), a player's rows (Request to Teleport, Track, Back), scrolling to Back to Single Player and
+  leaving from it as a guest (free roam and Chaos Squad) and as the host; Back + Y with the D-pad (right, A declines;
+  B closes it and the request stays; right then left, A accepts) and F6 with Tab, the arrows, Enter and Esc; numbers
+  and colours the same on all four copies, again after the players joined the Chaos Squad match in another order;
+  players spread 80 to 250 m apart (edge marks), and teleports of 249 m (free roam) and 165 m (Chaos Squad) with the
+  loading screen.
+- **The mouse on the MULTIPLAYER tab** (tested after, one copy hosting with 7 test players: 12 rows): the page's rows
+  follow the real pointer (dev `hover`, which moves it with SetCursorPos from inside the game; a posted WM_MOUSEMOVE
+  does not reach them, and the remote desktop's own pointer moves were put back at once). The row under the pointer
+  is chosen and the rows stay put, at the bottom row too; Down from there scrolls one row ahead; a click on the
+  chosen row does it (a player's page, then Back).
+- **Name tags** (players.cpp): the HUD's POIAlly.Update asks the mod for a marker's name (localize "SOR_ALLY|...")
+  only when the HUD is told something new about that marker, while the game looks at every friend's marker each
+  frame (0x12a0760, about 50 times a second). Each name used to be the nearest player to the marker by the link's
+  last place (`LinkNameNear`), so heroes together (players join beside the host) all got the nearest one's name: on
+  a guest, three markers in a row were "Tester3". Now the markers the game looked at in the last 1.5 s, at their
+  heroes' places now, and the players the link has places for (`LinkPlaces`; dev test players left out) are paired
+  nearest first, a pair given before counting 2 m nearer; a marker the game has stopped looking at keeps its name
+  out of the pairing for a minute. Tested with four copies: distinct names on every copy at the join, after two
+  heroes moved 4 m off, and after two teleported onto the host.

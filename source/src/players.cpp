@@ -81,8 +81,12 @@ static const uint32_t kPoiUpdate = 0x12a0760, kHudCall = 0x1954400;
 typedef void (*PoiUpdate_t)(void* poi, uint8_t* data, int index); static PoiUpdate_t o_PoiUpdate;
 typedef bool (*HudCall_t)(void* hud, const char* name, uint8_t* values, uint32_t count, void* a5, float a6, int a7, void* a8); static HudCall_t o_HudCall;
 static thread_local const uint8_t* t_poi = nullptr;
-struct NamedMark { double x, y; char name[40]; ULONGLONG at; };
+struct NamedMark { double x, y; float w[3]; uintptr_t key; ULONGLONG at; };     // a friend's marker: where on the screen, where in the world, which
 static NamedMark s_marks[32]; static int s_markNext; static SRWLOCK s_markLock = SRWLOCK_INIT;
+// Every friend's marker the game keeps up to date (kind 2), whether or not the HUD was told anything new: where its
+// hero is now and when the game last looked at it.
+struct AllyMark { uintptr_t key; float w[3]; ULONGLONG seen; unsigned n; };
+static AllyMark s_ally[16];
 const char* LinkNameNear(const float* xyz, float maxDist);
 // The newest mission marker on the HUD (kind 3: a mission's start, "Start the ... mission"), for matchmade Chaos Squad
 // (mm.cpp: the host is taken onto it when the match starts).
@@ -145,6 +149,14 @@ void MarkDev() {
 }
 #endif
 static void Hook_PoiUpdate(void* poi, uint8_t* data, int index) {
+    if (data && *(const uint32_t*)data == 2) {
+        const float* at = (const float*)(data + 0xc); ULONGLONG now = GetTickCount64();
+        AcquireSRWLockExclusive(&s_markLock);
+        AllyMark* a = nullptr; for (auto& e : s_ally) if (e.seen && e.key == (uintptr_t)data) { a = &e; break; }
+        if (!a) { a = &s_ally[0]; for (auto& e : s_ally) if (e.seen < a->seen) a = &e; a->key = (uintptr_t)data; a->n = 0; }
+        a->w[0] = at[0]; a->w[1] = at[1] - 1.9f; a->w[2] = at[2]; a->seen = now; a->n++;
+        ReleaseSRWLockExclusive(&s_markLock);
+    }
     if (data && *(const uint32_t*)data == 3) {
         AcquireSRWLockExclusive(&s_objLock); memcpy(s_objAt, data + 0xc, sizeof s_objAt); s_objWhen = GetTickCount64();
         ReleaseSRWLockExclusive(&s_objLock); }
@@ -167,21 +179,65 @@ static bool Hook_HudCall(void* hud, const char* name, uint8_t* v, uint32_t count
 #endif
         if (tx == 5 && ty == 5) {
             const float* at = (const float*)(t_poi + 0xc); float hero[3] = { at[0], at[1] - 1.9f, at[2] };
-            if (const char* nm = LinkNameNear(hero, 15.0f)) {
+            if (LinkNameNear(hero, 15.0f)) {
                 AcquireSRWLockExclusive(&s_markLock);
                 NamedMark& m = s_marks[s_markNext++ & 31];
-                m.x = *(double*)(v + 0x30 * 2 + 0x20); m.y = *(double*)(v + 0x30 * 3 + 0x20); snprintf(m.name, sizeof m.name, "%s", nm); m.at = GetTickCount64();
+                m.x = *(double*)(v + 0x30 * 2 + 0x20); m.y = *(double*)(v + 0x30 * 3 + 0x20); memcpy(m.w, hero, sizeof m.w); m.key = (uintptr_t)t_poi; m.at = GetTickCount64();
                 ReleaseSRWLockExclusive(&s_markLock);
             }
         }
     }
     return o_HudCall(hud, name, v, count, a5, a6, a7, a8);
 }
+// Whose name a friend's marker shows. The markers the HUD placed lately (each one's newest place) each get a different
+// player: the nearest marker and player first, then the next nearest pair of the ones left. Each player's place is
+// where their game last told (up to a quarter of a second old), so heroes standing on top of each other used to give
+// every marker the same name, the nearest one's. A pair matched before counts 2 m nearer, so the names stay put while
+// the heroes cross or stand together.
+int LinkPlaces(char (*names)[40], float (*pos)[3], int max);
+struct GivenName { uintptr_t key; char name[40]; ULONGLONG at; };
+static GivenName s_given[16];
 static bool NameAtMark(double x, double y, char* out, size_t n) {
-    bool ok = false; ULONGLONG now = GetTickCount64(), best = 0;
-    AcquireSRWLockShared(&s_markLock);
-    for (auto& m : s_marks) if (m.at && now - m.at < 3000 && fabs(m.x - x) < 0.01 && fabs(m.y - y) < 0.01 && m.at >= best) { best = m.at; snprintf(out, n, "%s", m.name); ok = true; }
-    ReleaseSRWLockShared(&s_markLock);
+    ULONGLONG now = GetTickCount64();
+    char names[8][40]; float pos[8][3]; int np = LinkPlaces(names, pos, 8);
+    AcquireSRWLockExclusive(&s_markLock);
+    int me = -1; double gap = 0.01;                 // the marker asking: the record at that place on the screen (the HUD's own
+    for (int i = 0; i < 32; i++) { const NamedMark& m = s_marks[i];       // numbers come back exactly; two heroes together
+        if (!m.at || now - m.at >= 3000) continue;                        // are a few pixels apart), the newest if several
+        double e = fabs(m.x - x) + fabs(m.y - y);
+        if (e < gap || (me >= 0 && e == gap && m.at > s_marks[me].at)) { gap = e; me = i; } }
+    if (me < 0 || !np) { ReleaseSRWLockExclusive(&s_markLock); return false; }
+    // the friends' markers there are: the ones the game looked at in the last 1.5 seconds, where their heroes are now
+    // (the HUD is told only what changed, so a marker that stands still sends nothing); the one asking in any case
+    uintptr_t mkey[16]; float mw[16][3]; int nm = 0, mine = -1;
+    for (auto& e : s_ally) if (e.seen && now - e.seen < 1500 && nm < 16) { mkey[nm] = e.key; memcpy(mw[nm], e.w, 12); if (e.key == s_marks[me].key) mine = nm; nm++; }
+    if (mine < 0 && nm < 16) { mine = nm; mkey[nm] = s_marks[me].key; memcpy(mw[nm], s_marks[me].w, 12); nm++; }
+    if (mine < 0) { ReleaseSRWLockExclusive(&s_markLock); return false; }
+#ifdef SOR_DEV
+    { static ULONGLONG last = 0; static int dumps = 0; if (dumps < 6 && now - last > 20000) { last = now; dumps++;
+        for (auto& e : s_ally) if (e.seen && now - e.seen < 60000) Log("dev: name tags: marker %llx looked at %u times, last %llu ms ago", (unsigned long long)e.key, e.n, now - e.seen); } }
+#endif
+    auto given = [&](uintptr_t key) -> GivenName* { for (auto& g : s_given) if (g.at && g.key == key) return &g; return nullptr; };
+    float d[16][8];
+    for (int i = 0; i < nm; i++) { GivenName* g = given(mkey[i]);
+        for (int j = 0; j < np; j++) { float dx = mw[i][0] - pos[j][0], dy = mw[i][1] - pos[j][1], dz = mw[i][2] - pos[j][2];
+            d[i][j] = sqrtf(dx * dx + dy * dy + dz * dz); if (d[i][j] > 15.0f) d[i][j] = 1e9f; else if (g && !strcmp(g->name, names[j])) d[i][j] -= 2.0f; } }
+    int whose[16]; bool taken[8] = {}; for (int i = 0; i < nm; i++) whose[i] = -1;
+    for (auto& e : s_ally) if (e.seen && now - e.seen >= 1500 && now - e.seen < 60000 && e.key != mkey[mine])   // a marker that stood
+        if (GivenName* g = given(e.key)) for (int j = 0; j < np; j++) if (!strcmp(g->name, names[j])) taken[j] = true;   // still keeps its name
+    for (int round = 0; round < nm && round < np; round++) {
+        int bi = -1, bj = -1; float best = 1e8f;
+        for (int i = 0; i < nm; i++) if (whose[i] < 0) for (int j = 0; j < np; j++) if (!taken[j] && d[i][j] < best) { best = d[i][j]; bi = i; bj = j; }
+        if (bi < 0) break; whose[bi] = bj; taken[bj] = true;
+    }
+    bool ok = whose[mine] >= 0;                     // (only the marker asking takes its name: the others show theirs until they ask)
+    if (ok) { GivenName* g = given(mkey[mine]);
+        if (!g) { g = &s_given[0]; for (auto& e : s_given) if (e.at < g->at) g = &e; g->key = mkey[mine]; g->name[0] = 0; }
+        if (strcmp(g->name, names[whose[mine]])) {
+            static int said = 0; if (said < 24) { said++; Log("Names: a friend's marker is %s's (%d marker(s), %d player(s) near)", names[whose[mine]], nm, np); }
+            memcpy(g->name, names[whose[mine]], 40); }
+        g->at = now; snprintf(out, n, "%s", g->name); }
+    ReleaseSRWLockExclusive(&s_markLock);
     return ok;
 }
 // The name over another player's hero. The HUD's POIAlly marker asks with what the game gave it:
