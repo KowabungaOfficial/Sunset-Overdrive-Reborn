@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "2.17"
+#define SOR_VERSION "2.18"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
@@ -224,3 +224,20 @@ static inline const char* IFind(const char* hay, const char* needle) {
     for (; *hay; hay++) if (_strnicmp(hay, needle, n) == 0) return hay;
     return nullptr;
 }
+
+// Developer builds: the performance tools (perf.cpp). PERF(id) times the rest of the function on this thread; ORIG(call)
+// leaves the game's own call (the original function inside a hook) out of the time. Release builds: nothing.
+enum { kPfPSSet, kPfPSSmp, kPfCSSet, kPfDispatch, kPfDraw, kPfPresentMod, kPfPresentCall, kPfMap, kPfRead, kPfOtherD3D, kPfCount };
+#ifdef SOR_DEV
+#include <intrin.h>
+extern volatile LONG g_perfOn; void PerfAdd(int id, unsigned long long cycles);
+struct PerfScope { int id; unsigned long long t0, acc; bool on;
+    explicit PerfScope(int i) : id(i), t0(0), acc(0), on(g_perfOn != 0) { if (on) t0 = __rdtsc(); }
+    void Pause() { if (on) acc += __rdtsc() - t0; } void Resume() { if (on) t0 = __rdtsc(); }
+    ~PerfScope() { if (on) PerfAdd(id, acc + (__rdtsc() - t0)); } };
+#define PERF(id) PerfScope _perf(id)
+#define ORIG(x) (_perf.Pause(), (x), _perf.Resume())
+#else
+#define PERF(id) ((void)0)
+#define ORIG(x) (x)
+#endif

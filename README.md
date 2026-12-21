@@ -162,7 +162,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.16 --> 2.17): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.17 --> 2.18): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -726,6 +726,17 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.18**
+- Fixed: the mod knew some of the game's shaders and samplers by where they sit in memory and never forgot them, so a
+  new one the game made where an old one had been could be taken for the old one: the depth of field clean-up could run
+  after a different pass, a different pass could be skipped as TAA's SMAA, or a sampler could get the sharper TAA twin
+  made for other settings (wrong filtering or wrapping). What the mod knew about an address now goes when something new
+  comes there.
+- Changed: the mod's work on every draw is a little lighter (the shader and sampler it looks up are kept in a small
+  cache per thread, without a lock), and on DirectX 11 the copy of a GPU result the game will read is sent to the GPU
+  at once. About 0.6% more fps at 4K on the test PC, the same pictures.
+- Changed: everyone needs 2.18 to play together.
 
 **2.17**
 - Fixed: DirectX 11 could stay at 40 to 50 fps with the graphics card half idle (issue #51). The SSD stutter fix waited

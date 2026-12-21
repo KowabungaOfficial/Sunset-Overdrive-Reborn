@@ -254,6 +254,13 @@ static void Run(char* line) {
     else if (IEquals(cmd, "kbpatch") && a1) { extern void KeybindPatch(int); KeybindPatch(atoi(a1)); }
     else if (IEquals(cmd, "kbset") && a1 && a2) { extern void KeybindSet(int, int); KeybindSet(atoi(a1), atoi(a2)); Sleep(300); }
     else if (IEquals(cmd, "ftime") && a1) { extern void FrameTimesStart(); extern void FrameTimesStop(const char*); if (IEquals(a1, "start")) FrameTimesStart(); else FrameTimesStop(a2 ? a2 : "dev"); }
+    else if (IEquals(cmd, "selftest")) { extern void DevSelfTest(); DevSelfTest(); }
+    else if (IEquals(cmd, "opt") && a1 && a2) {     // opt cache|earlyflush 0|1: the 2.18 speed-ups off or on (developer A/B)
+        extern volatile LONG g_devNoCache, g_devNoEarlyFlush; int on = atoi(a2);
+        if (IEquals(a1, "cache")) InterlockedExchange(&g_devNoCache, !on); else if (IEquals(a1, "earlyflush")) InterlockedExchange(&g_devNoEarlyFlush, !on);
+        Log("dev: speed-up %s %s", a1, on ? "on" : "off"); }
+    else if (IEquals(cmd, "perf") && a1) { extern void PerfStart(); extern void PerfStop(const char*); extern void PerfMemoryLine(const char*);
+        if (IEquals(a1, "start")) PerfStart(); else if (IEquals(a1, "stop")) PerfStop(a2 ? a2 : "run"); else if (IEquals(a1, "mem")) PerfMemoryLine(a2 ? a2 : "now"); }
     else if (IEquals(cmd, "stutter") && a1) { extern void DevStutter(const char*); DevStutter(a1); }
     else if (IEquals(cmd, "stutterstat")) { extern void DevStutter(const char*); DevStutter("stat"); }
     else if (IEquals(cmd, "rbflush") && a1) { extern volatile LONG g_devRbNoFlush; InterlockedExchange(&g_devRbNoFlush, !atoi(a1)); }
