@@ -52,12 +52,18 @@ static void NoteReader(void* at, bool ov) {
     if (i < 16) { if (!s_readers[i].at) { s_readers[i].at = at; s_readers[i].ov = ov; Log("dev: archive read from +0x%llx %s", (unsigned long long)((uint8_t*)at - B()), ov ? "with an OVERLAPPED" : "without an OVERLAPPED"); } s_readers[i].n++; }
     ReleaseSRWLockExclusive(&s_rdLock);
 }
+// The SSD stutter fix (stutter.cpp) paces the data files' reads where the game makes them: the streaming thread's
+// overlapped ReadFile (call at 0x1956827; paced here when it finishes at once, else when its result is collected by
+// GetOverlappedResult at 0x195689b) and the async reader's ReadFileEx (call at 0x119c520: its completion routine).
+bool StutterOn(); void StutterPace(DWORD); LPOVERLAPPED_COMPLETION_ROUTINE StutterWrapCompletion(LPOVERLAPPED, LPOVERLAPPED_COMPLETION_ROUTINE); void StutterUnwrap(LPOVERLAPPED);
+static const uint32_t kStreamReadRet = 0x195682d, kStreamWaitRet = 0x19568a1, kAsyncReadRet = 0x119c526;
 static BOOL WINAPI Hook_ReadFile(HANDLE h, LPVOID b, DWORD n, LPDWORD got, LPOVERLAPPED ov) {
-    if (!s_trace || !FromGame(__builtin_return_address(0))) return o_ReadFile(h, b, n, got, ov);
-    Count(n); if (ov) InterlockedIncrement64(&s_asyncReads);
-    if (IsArch(h)) NoteReader(__builtin_return_address(0), ov != nullptr);
+    void* ret = __builtin_return_address(0); bool pace = StutterOn() && (uint8_t*)ret == B() + kStreamReadRet;
+    if (!pace && (!s_trace || !FromGame(ret))) return o_ReadFile(h, b, n, got, ov);
+    if (s_trace) { Count(n); if (ov) InterlockedIncrement64(&s_asyncReads); if (IsArch(h)) NoteReader(ret, ov != nullptr); }
     uint64_t t = Us(); BOOL r = o_ReadFile(h, b, n, got, ov); DWORD e = GetLastError();
-    if (r || e != ERROR_IO_PENDING) InterlockedAdd64(&s_syncUs, (LONG64)(Us() - t));     // done before returning: the time was spent here
+    if (s_trace && (r || e != ERROR_IO_PENDING)) InterlockedAdd64(&s_syncUs, (LONG64)(Us() - t));     // done before returning: the time was spent here
+    if (pace && r) StutterPace(got ? *got : ov ? (DWORD)ov->InternalHigh : 0);
     SetLastError(e); return r;
 }
 // Dev: "slowio <ms>" makes every read of the game's archive take that much longer, to load like a hard drive does.
@@ -66,11 +72,22 @@ void IoSlow(int ms) { InterlockedExchange(&s_slowMs, ms < 0 ? 0 : ms); Log("dev:
 // (Every overlapped read the game makes counts: the data files are opened in a way the archive list does not see, and
 // the game's other files are read without an OVERLAPPED.)
 static BOOL WINAPI Hook_ReadFileEx(HANDLE h, LPVOID b, DWORD n, LPOVERLAPPED ov, LPOVERLAPPED_COMPLETION_ROUTINE cr) {
-    if (s_slowMs && FromGame(__builtin_return_address(0))) Sleep(s_slowMs);
-    if (s_trace && FromGame(__builtin_return_address(0))) { Count(n); InterlockedIncrement64(&s_asyncReads); }
+    void* ret = __builtin_return_address(0);
+    if (s_slowMs && FromGame(ret)) Sleep(s_slowMs);
+    if (s_trace && FromGame(ret)) { Count(n); InterlockedIncrement64(&s_asyncReads); }
+    if (StutterOn() && (uint8_t*)ret == B() + kAsyncReadRet) {
+        LPOVERLAPPED_COMPLETION_ROUTINE w = StutterWrapCompletion(ov, cr); BOOL ok = o_ReadFileEx(h, b, n, ov, w);
+        if (!ok && w != cr) { DWORD e = GetLastError(); StutterUnwrap(ov); SetLastError(e); }
+        return ok;
+    }
     return o_ReadFileEx(h, b, n, ov, cr);
 }
 static BOOL WINAPI Hook_GetOverlappedResult(HANDLE h, LPOVERLAPPED ov, LPDWORD got, BOOL wait) {
+    if (StutterOn() && (uint8_t*)__builtin_return_address(0) == B() + kStreamWaitRet) {
+        BOOL r = o_GetOverlappedResult(h, ov, got, wait); DWORD e = GetLastError();
+        if (r && got) StutterPace(*got);
+        SetLastError(e); return r;
+    }
     if (s_slowMs && wait && FromGame(__builtin_return_address(0))) Sleep(s_slowMs);
     if (!s_trace || !wait || !FromGame(__builtin_return_address(0))) return o_GetOverlappedResult(h, ov, got, wait);
     uint64_t t = Us(); BOOL r = o_GetOverlappedResult(h, ov, got, wait); InterlockedAdd64(&s_waitUs, (LONG64)(Us() - t)); return r;
@@ -131,11 +148,17 @@ void InstallIo() {
     HookExport(GetModuleHandleA("kernelbase.dll") ? "kernelbase.dll" : "kernel32.dll", "VirtualAlloc", (void*)Hook_VirtualAlloc, (void**)&o_VirtualAlloc);
 #endif
     FindDrive();
+    bool dev = false;
 #ifdef SOR_DEV
-    const char* kb = GetModuleHandleA("kernelbase.dll") ? "kernelbase.dll" : "kernel32.dll";
-    HookExport(kb, "ReadFile", (void*)Hook_ReadFile, (void**)&o_ReadFile);
-    HookExport(kb, "ReadFileEx", (void*)Hook_ReadFileEx, (void**)&o_ReadFileEx);
-    HookExport(kb, "GetOverlappedResult", (void*)Hook_GetOverlappedResult, (void**)&o_GetOverlappedResult);
+    dev = true;
+#endif
+    if (dev || StutterOn()) {      // the read hooks: the developer build's trace, and the SSD stutter fix
+        const char* kb = GetModuleHandleA("kernelbase.dll") ? "kernelbase.dll" : "kernel32.dll";
+        HookExport(kb, "ReadFile", (void*)Hook_ReadFile, (void**)&o_ReadFile);
+        HookExport(kb, "ReadFileEx", (void*)Hook_ReadFileEx, (void**)&o_ReadFileEx);
+        HookExport(kb, "GetOverlappedResult", (void*)Hook_GetOverlappedResult, (void**)&o_GetOverlappedResult);
+    }
+#ifdef SOR_DEV
     CloseHandle(CreateThread(nullptr, 0, TraceThread, nullptr, 0, nullptr));
 #endif
 }

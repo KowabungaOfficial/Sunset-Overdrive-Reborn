@@ -310,6 +310,13 @@ static void Run(char* line) {
     else if (IEquals(cmd, "padcalls")) { extern int PadCalls(int); int a[4], b[4]; for (int i = 0; i < 4; i++) a[i] = PadCalls(i); Sleep(1000); for (int i = 0; i < 4; i++) b[i] = PadCalls(i);
         Log("dev: the game read controllers %d %d %d %d times in a second", b[0] - a[0], b[1] - a[1], b[2] - a[2], b[3] - a[3]); }
     else if (IEquals(cmd, "fakejoin") && a1) { extern void LinkFakeJoin(int); LinkFakeJoin(atoi(a1)); }
+    else if (IEquals(cmd, "tp")) { extern void TpDev(const char*, const char*, const char*); TpDev(a1, a2, a3); }
+    else if (IEquals(cmd, "track") && a1) {      // track <name> | track off: Track Player on the minimap
+        extern int LinkPlayersV(uint32_t*, char (*)[40], int, bool); extern void RadarTrack(uint32_t);
+        uint32_t v[8]; char n[8][40]; int k = LinkPlayersV(v, n, 8, false); uint32_t t = 0; for (int i = 0; i < k; i++) if (!strcmp(n[i], a1)) t = v[i];
+        RadarTrack(t); }
+    else if (IEquals(cmd, "tpbots") && a1) { extern void LinkTpBots(int, int); LinkTpBots(atoi(a1), a2 ? atoi(a2) : 5); }
+    else if (IEquals(cmd, "tpbot") && a1 && a2) { extern void LinkTpBot(int, const char*, const char*, const char*); char* a4b = a4 ? strtok(a4, " ") : nullptr; LinkTpBot(atoi(a1), a2, a3, a4b); }
     else if (IEquals(cmd, "missiontest")) {      // missiontest list | missiontest <part of a name>: start that mission on the game thread, as the host's game would | missiontest reset <name>
         extern void DevMissionTest(const char*); char w[64]; snprintf(w, sizeof w, "%s%s%s", a1 ? a1 : "", a2 ? " " : "", a2 ? a2 : ""); DevMissionTest(w); Sleep(500); }
     else if (IEquals(cmd, "split")) {   // split <players> [layout] [kbm] | split stop

@@ -168,7 +168,7 @@ void DisplayPump() {
     // Keep the mouse inside the window while the game hides the pointer (playing), not in menus or the overlay.
     static int was = -1; CURSORINFO ci = { sizeof ci }; GetCursorInfo(&ci);
     bool fg = GetForegroundWindow() == w, hidden = !(ci.flags & CURSOR_SHOWING);
-    int want = cfg.clipCursor && fg && hidden && !OverlayOpen() ? 1 : 0;
+    extern bool InputTaken(); int want = cfg.clipCursor && fg && hidden && !InputTaken() ? 1 : 0;
     if (want) { RECT r; GetClientRect(w, &r); POINT a = { r.left, r.top }, b = { r.right, r.bottom }; ClientToScreen(w, &a); ClientToScreen(w, &b); RECT s = { a.x, a.y, b.x, b.y }; ClipCursor(&s); }
     else if (was == 1) ClipCursor(nullptr);
     was = want;

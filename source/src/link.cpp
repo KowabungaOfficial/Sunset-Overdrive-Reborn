@@ -28,7 +28,7 @@
 static const uint32_t kMagic = 0x4c524f53;   // "SORL"
 static const uint16_t kProto = 1;
 const uint16_t kLinkPort = 39750;
-enum { tHello = 1, tWelcome, tMember, tLeave, tListen, tUdp, tOpen, tData, tClose, tRefuse, tPing, tPong, tState, tPos, tShare, tKick };
+enum { tHello = 1, tWelcome, tMember, tLeave, tListen, tUdp, tOpen, tData, tClose, tRefuse, tPing, tPong, tState, tPos, tShare, tKick, tTp };
 
 // ------------------------------------------------------------ this copy's own address
 static uint32_t s_me = 0;                    // host order, 127.x.y.z
@@ -45,7 +45,9 @@ static select_t o_select; static listen_t o_listen; static closesocket_t o_close
 
 // ------------------------------------------------------------ state (the link thread and the game's threads share it)
 static CRITICAL_SECTION s_cs;
-struct Member { uint32_t v; char name[40]; char base[40] = {}; /* host: the name as the player chose it; name: as shown (numbered when two match) */ std::vector<uint16_t> listen; int conn; /* host: index in s_conns, -1 = this PC */ uint64_t steam = 0; float pos[3] = {}; ULONGLONG posAt = 0; float yaw = 0; bool hasYaw = false; };
+struct Member { uint32_t v; char name[40]; char base[40] = {}; /* host: the name as the player chose it; name: as shown (numbered when two match) */ std::vector<uint16_t> listen; int conn; /* host: index in s_conns, -1 = this PC */ uint64_t steam = 0; float pos[3] = {}; ULONGLONG posAt = 0; float yaw = 0; bool hasYaw = false;
+                 float trail[48][3] = {}; ULONGLONG trailAt[48] = {}; int trailN = 0, trailHead = 0; /* where the hero was, 4 times a second for 12 s (teleports: tp.cpp) */
+                 float spots[16][3] = {}; int spotN = 0, spotHead = 0; /* places the hero stood still for a moment, 2 m or more apart (older than the trail) */ };
 struct Conn { SOCKET s = INVALID_SOCKET; std::string in, out; uint32_t v = 0; bool hello = false; ULONGLONG lastIn = 0, lastPing = 0, kickAt = 0; };
 struct Stream { SOCKET s; uint32_t peer; bool opener; bool connecting; std::string out; };
 struct Packet { uint32_t v; uint16_t port; std::string data; };
@@ -135,7 +137,19 @@ static uint32_t Get32(const char* p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint16_t Get16(const char* p) { uint16_t v; memcpy(&v, p, 2); return v; }
 static std::string Frame(int type, const std::string& body) { std::string f; Put32(f, (uint32_t)body.size() + 1); f.push_back((char)type); f += body; return f; }
 static void Queue(int ci, const std::string& f) { if (ci >= 0 && ci < (int)s_conns.size() && s_conns[ci].s != INVALID_SOCKET && s_conns[ci].out.size() < (16u << 20)) s_conns[ci].out += f; }
+int LinkTrail(uint32_t v, float (*pos)[3], ULONGLONG* at, int max);
 static Member* FindMember(uint32_t v) { for (auto& m : s_members) if (m.v == v) return &m; return nullptr; }
+static void Trail(Member& m) {
+    memcpy(m.trail[m.trailHead], m.pos, 12); m.trailAt[m.trailHead] = m.posAt; m.trailHead = (m.trailHead + 1) % 48; if (m.trailN < 48) m.trailN++;
+    if (m.trailN < 5) return;
+    const float* t[5]; for (int i = 0; i < 5; i++) t[i] = m.trail[(m.trailHead - 1 - i + 96) % 48];
+    if (m.trailAt[(m.trailHead - 1 + 48) % 48] - m.trailAt[(m.trailHead - 5 + 48) % 48] > 2000) return;   // a gap (a loading screen)
+    const float* c = t[2]; if (c[1] < -30.f || !isfinite(c[0]) || !isfinite(c[1]) || !isfinite(c[2])) return;
+    for (int i = 0; i < 5; i++) { if (fabsf(t[i][1] - c[1]) > 0.35f) return;      // on the ground: no height change for a second
+        if (i) { float dx = t[i][0] - t[i - 1][0], dz = t[i][2] - t[i - 1][2]; if (dx * dx + dz * dz > 9.f) return; } }
+    if (m.spotN) { const float* l = m.spots[(m.spotHead - 1 + 16) % 16]; float dx = l[0] - c[0], dy = l[1] - c[1], dz = l[2] - c[2]; if (dx * dx + dy * dy + dz * dz < 4.f) return; }
+    memcpy(m.spots[m.spotHead], c, 12); m.spotHead = (m.spotHead + 1) % 16; if (m.spotN < 16) m.spotN++;
+}
 // Where a message for this address goes: -1 here, else the link connection to send it on (-2 nowhere).
 static int Route(uint32_t v) {
     if (v == s_me) return -1;
@@ -258,7 +272,8 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         Member* have = FindMember(m.v); if (have) { have->listen = m.listen; have->steam = m.steam; if (strcmp(have->name, m.name)) { Log("Link: %s is now shown as %s", have->name, m.name); memcpy(have->name, m.name, 40); } } else { s_members.push_back(m); char ip[24]; IpText(m.v, ip, sizeof ip); Log("Link: player %s (%s) is in the game", m.name, ip); }
         break; }
     case tLeave: if (n >= 4 && s_role >= 2) { uint32_t v = Get32(p); Member* m = FindMember(v); if (m) Log("Link: %s left", m->name);
-        if (v == s_hostV) { InterlockedExchange(&s_hostLeft, 1); InterlockedExchange(&s_hostBack, n >= 5 && p[4] ? 1 : 0); Log("Link: the host ended their game%s", s_hostBack ? " (hosting again in a moment)" : ""); } DropMember(v); } break;
+        if (v == s_hostV) { InterlockedExchange(&s_hostLeft, 1); InterlockedExchange(&s_hostBack, n >= 5 && p[4] ? 1 : 0); Log("Link: the host ended their game%s", s_hostBack ? " (hosting again in a moment)" : ""); } DropMember(v);
+        extern void TpPlayerLeft(uint32_t); TpPlayerLeft(v); } break;
     case tListen: {
         if (n < 6) return; uint32_t v = Get32(p); uint16_t port = Get16(p + 4);
         if (s_role == 1 && v != c.v) return;          // a player speaks only for themselves
@@ -290,7 +305,7 @@ static void Handle(int ci, int type, const char* p, size_t n) {
     case tPos: {                                      // a player's hero is here (for the names over heroes)
         if (n < 16) return; uint32_t v = Get32(p);
         if (s_role == 1 && v != c.v) return;
-        if (Member* m = FindMember(v)) { memcpy(m->pos, p + 4, 12); m->posAt = GetTickCount64(); if (n >= 20) { memcpy(&m->yaw, p + 16, 4); m->hasYaw = true; } }
+        if (Member* m = FindMember(v)) { memcpy(m->pos, p + 4, 12); m->posAt = GetTickCount64(); if (n >= 20) { memcpy(&m->yaw, p + 16, 4); m->hasYaw = true; } Trail(*m); }
         if (s_role == 1) Broadcast(Frame(tPos, std::string(p, n)), ci);
         break; }
     case tShare: {                                    // something one player did that every player gets (1: a collectable)
@@ -299,6 +314,10 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         if (s_role == 1) Broadcast(Frame(tShare, std::string(p, n)), ci);
         if (p[4] == 1) { extern void CollectReceived(const char*, size_t); CollectReceived(p + 5, n - 5); }
         else { extern void SplitShared(int, const char*, size_t); SplitShared((uint8_t)p[4], p + 5, n - 5); }
+        break; }
+    case tTp: {                                       // a teleport request (tp.cpp): the host is the referee, a guest hears from the host only
+        extern void TpHostReceive(uint32_t, const char*, size_t); extern void TpClientReceive(const char*, size_t);
+        if (s_role == 1) TpHostReceive(c.v, p, n); else if (s_role == 3) TpClientReceive(p, n);
         break; }
     case tPing: Queue(ci, Frame(tPong, std::string(p, n))); break;
     case tKick: {                                     // the host sent this player back to the title screen
@@ -345,11 +364,13 @@ static void DropConn(int i, const char* why) {
     CloseSock(c.s); c.s = INVALID_SOCKET;
     if (s_role == 1) {
         Member* m = c.v ? FindMember(c.v) : nullptr;
-        if (m) { Log("Link: %s left (%s)", m->name, why); std::string b; Put32(b, c.v); Broadcast(Frame(tLeave, b), i); DropMember(c.v); NumberNames(); OverlayNotify("A player left your game"); }
+        if (m) { Log("Link: %s left (%s)", m->name, why); std::string b; Put32(b, c.v); Broadcast(Frame(tLeave, b), i); uint32_t gone = c.v; DropMember(gone); NumberNames(); OverlayNotify("A player left your game");
+                 extern void TpPlayerLeft(uint32_t); TpPlayerLeft(gone); }
     } else {
         Log("Link: the connection to the host ended (%s)", why);
         bool wasIn = s_role == 3; if (wasIn) s_lostAt = GetTickCount64();
         while (s_members.size()) DropMember(s_members.back().v);
+        extern void TpReset(const char*); TpReset("the connection to the host ended");
         InterlockedExchange(&s_role, 0);
         extern bool SplitGuest(); if (wasIn && !LinkKickedRecently() && !SplitGuest()) CloseHandle(CreateThread(nullptr, 0, HostGone, nullptr, 0, nullptr));
     }
@@ -443,6 +464,7 @@ bool LinkHost(const char* secret) {
     bool ok = true;
     if (s_role != 1) {
         InterlockedExchange(&s_cap, 0);              // a new game: no story mission holds it
+        { extern void TpReset(const char*); TpReset("a new game"); }
         if (s_role) { for (int i = 0; i < (int)s_conns.size(); i++) if (s_conns[i].s != INVALID_SOCKET) DropConn(i, "hosting instead"); }
         s_conns.clear(); s_members.clear();
         SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); s_serverPort = 0;
@@ -480,6 +502,7 @@ void LinkStop() {
         InterlockedExchange(&s_lobbyState, 0); InterlockedExchange(&s_lobbySecs, 0); InterlockedExchange(&s_lobbyPlayers, 0); s_lobbyAt = 0;
     }
     LeaveCriticalSection(&s_cs);
+    extern void TpReset(const char*); TpReset("the game ended");
 }
 // Connects to a host (an address and port); true once the connection is under way. LinkRole() is 3 once the host let us in.
 bool LinkJoin(const char* host, uint16_t port, const char* secret) {
@@ -550,7 +573,7 @@ void LinkSendPos(const float* xyz, float yaw) {
     if (!s_role) return;
     EnterCriticalSection(&s_cs);
     std::string b; Put32(b, s_me); b.append((const char*)xyz, 12); b.append((const char*)&yaw, 4);      // (2.05: the heading too; older versions read the first 12)
-    if (Member* m = FindMember(s_me)) { memcpy(m->pos, xyz, 12); m->posAt = GetTickCount64(); m->yaw = yaw; m->hasYaw = true; }
+    if (Member* m = FindMember(s_me)) { memcpy(m->pos, xyz, 12); m->posAt = GetTickCount64(); m->yaw = yaw; m->hasYaw = true; Trail(*m); }
     if (s_role == 1) Broadcast(Frame(tPos, b), -1); else Queue(0, Frame(tPos, b));
     LeaveCriticalSection(&s_cs);
 }
@@ -652,6 +675,70 @@ void LinkFakeJoin(int n) {
     EnterCriticalSection(&s_cs); int k = (int)s_members.size(); LeaveCriticalSection(&s_cs);
     Log("dev: the host has %d player(s), up to %d", k, (int)s_max);
 }
+// Dev: test players for teleport requests ("tpbots <n> [first number]"): like fakejoin, but they play their part of
+// the teleport protocol (tp.cpp) and say where their hero is (where the host's hero stood 3 s before, so a teleport
+// to one lands on real ground). Each answers requests by its mode ("tpbot <i> mode accept|decline|ignore [ms]") and
+// can ask ("tpbot <i> req <name>", "tpbot <i> cancel"). They have no game: a "go" to one is answered "done" in place.
+struct Bot { SOCKET s; uint32_t v; char name[40]; volatile LONG mode; volatile LONG ms; uint32_t outId, outTo; volatile LONG bad; float off[3]; };
+static Bot s_bots[8]; static int s_botN = 0; static SRWLOCK s_botLock = SRWLOCK_INIT;
+static void BotSend(Bot& b, int type, const std::string& body) { std::string f = Frame(type, body); AcquireSRWLockExclusive(&s_botLock); send(b.s, f.data(), (int)f.size(), 0); ReleaseSRWLockExclusive(&s_botLock); }
+static std::string TpMsg(int op, uint32_t id, uint32_t from, uint32_t to) { std::string m; m.push_back((char)op); Put32(m, id); Put32(m, from); Put32(m, to); return m; }
+static DWORD WINAPI BotThread(void* p) {
+    Bot& b = *(Bot*)p; std::string in; char buf[8192]; ULONGLONG nextPos = 0, nextPing = 0;
+    struct Ans { uint32_t id, from; ULONGLONG due; }; std::vector<Ans> todo;
+    for (;;) {
+        ULONGLONG now = GetTickCount64();
+        if (now >= nextPing) { nextPing = now + 2000; BotSend(b, tPing, std::string(8, '\0')); }
+        if (now >= nextPos) { nextPos = now + 250; float t[48][3]; ULONGLONG at[48]; int k = LinkTrail(s_me, t, at, 48);
+            if (k) { int j = k > 12 ? 12 : k - 1; float pp[3]; memcpy(pp, t[j], 12); if (b.bad) pp[1] = -100.f; for (int c = 0; c < 3; c++) pp[c] += b.off[c];      // "bad": under the city; "at": moved by an offset
+                std::string body; Put32(body, b.v); body.append((const char*)pp, 12); float yaw = 0; body.append((const char*)&yaw, 4); BotSend(b, tPos, body); } }
+        for (size_t i = 0; i < todo.size(); ) if (now >= todo[i].due) { std::string m = TpMsg(3, todo[i].id, todo[i].from, b.v); m.push_back(b.mode == 1 ? 1 : 0); BotSend(b, tTp, m);
+            Log("dev: %s %s the request %u", b.name, b.mode == 1 ? "accepts" : "declines", todo[i].id); todo.erase(todo.begin() + i); } else i++;
+        int r = recv(b.s, buf, sizeof buf, 0);
+        if (r == 0 || (r < 0 && WSAGetLastError() != WSAETIMEDOUT)) { Log("dev: %s is gone", b.name); return 0; }
+        if (r > 0) in.append(buf, r);
+        while (in.size() >= 5) { uint32_t len = Get32(in.data()); if (in.size() < 4 + len) break; std::string f = in.substr(4, len); in.erase(0, 4 + len);
+            if ((uint8_t)f[0] != tTp || f.size() < 14) continue;
+            int op = (uint8_t)f[1]; uint32_t id = Get32(f.data() + 2), from = Get32(f.data() + 6), to = Get32(f.data() + 10);
+            if (op == 10 && to == b.v) { Log("dev: %s is asked by %08x (request %u)", b.name, from, id); if (b.mode == 1 || b.mode == 2) todo.push_back({ id, from, now + (ULONGLONG)b.ms }); }
+            else if (op == 11 && from == b.v && id == b.outId) { float t[48][3]; ULONGLONG at[48]; int k = LinkTrail(to, t, at, 48); float pos[3] = {}; if (k) memcpy(pos, t[0], 12);
+                Log("dev: %s got \"go\" (request %u): done in place (a test player has no hero)", b.name, id);
+                std::string m = TpMsg(4, id, b.v, to); m.push_back(1); m.append((const char*)pos, 12); BotSend(b, tTp, m); b.outId = 0; }
+            else if (op == 11) Log("dev: %s got a \"go\" that is not for its request (%u): ignored", b.name, id);
+            else if (op == 12) { Log("dev: %s: request %u ended (reason %d)", b.name, id, f.size() > 14 ? (uint8_t)f[14] : 0); if (id == b.outId && from == b.v) b.outId = 0; }
+            else if (op == 13) Log("dev: %s saw %08x teleport to %08x", b.name, from, to);
+        }
+    }
+}
+void LinkTpBots(int n, int firstNum) {
+    uint16_t port = s_serverPort; if (s_role != 1 || !port) { Log("dev: tpbots needs a hosted game"); return; }
+    for (int i = 0; i < n && s_botN < 8; i++) {
+        Bot& b = s_bots[s_botN]; SOCKET f = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); if (f == INVALID_SOCKET) break;
+        DWORD to = 50; setsockopt(f, SOL_SOCKET, SO_RCVTIMEO, (const char*)&to, sizeof to);
+        sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = htonl(0x7f000001);
+        if (connect(f, (sockaddr*)&a, sizeof a)) { closesocket(f); continue; }
+        b.s = f; b.v = 0x7f5a0200 + (uint32_t)s_botN + 1; snprintf(b.name, 40, "Bot%d", firstNum + s_botN); b.mode = 1; b.ms = 800; b.outId = 0; b.bad = 0; b.off[0] = b.off[1] = b.off[2] = 0;
+        std::string h; Put32(h, kMagic); Put16(h, kProto); Put32(h, b.v); char ver[16] = {}; strncpy(ver, SOR_VERSION, 15); h.append(ver, 16);
+        char nm[40] = {}; memcpy(nm, b.name, 39); h.append(nm, 40); char sec[16] = {}; strncpy(sec, s_secret, 15); h.append(sec, 16); uint64_t st = 0; h.append((const char*)&st, 8);
+        std::string fr = Frame(tHello, h); send(f, fr.data(), (int)fr.size(), 0);
+        s_botN++; CloseHandle(CreateThread(nullptr, 0, BotThread, &b, 0, nullptr)); Sleep(150);
+        Log("dev: %s (%08x) joins", b.name, b.v);
+    }
+}
+void LinkTpBot(int i, const char* what, const char* arg, const char* arg2) {
+    if (i < 1 || i > s_botN || !what) { Log("dev: no test player %d", i); return; }
+    Bot& b = s_bots[i - 1];
+    if (!strcmp(what, "mode") && arg) { InterlockedExchange(&b.mode, !strcmp(arg, "accept") ? 1 : !strcmp(arg, "decline") ? 2 : 0); if (arg2) InterlockedExchange(&b.ms, atoi(arg2)); Log("dev: %s answers: %s", b.name, arg); }
+    else if (!strcmp(what, "req") && arg) {
+        uint32_t to = 0; EnterCriticalSection(&s_cs); for (auto& m : s_members) if (!strcmp(m.name, arg)) to = m.v; LeaveCriticalSection(&s_cs);
+        if (!to) { Log("dev: %s: no player %s", b.name, arg); return; }
+        static uint32_t ids = 9000; b.outId = ++ids; b.outTo = to; BotSend(b, tTp, TpMsg(1, b.outId, b.v, to)); Log("dev: %s asks to teleport to %s (request %u)", b.name, arg, b.outId);
+    }
+    else if (!strcmp(what, "cancel") && b.outId) { BotSend(b, tTp, TpMsg(2, b.outId, b.v, b.outTo)); Log("dev: %s cancels request %u", b.name, b.outId); }
+    else if (!strcmp(what, "leave")) { shutdown(b.s, SD_BOTH); Log("dev: %s leaves", b.name); }
+    else if (!strcmp(what, "at") && arg) { float o[3] = {}; sscanf(arg, "%f,%f,%f", &o[0], &o[1], &o[2]); memcpy(b.off, o, 12); Log("dev: %s is %.0f %.0f %.0f m from where the host was", b.name, o[0], o[1], o[2]); }
+    else if (!strcmp(what, "bad")) { InterlockedExchange(&b.bad, 1); Log("dev: %s now says it is under the city (y -100)", b.name); }
+}
 void LinkDebugPos(const float* xyz) {
     ULONGLONG now = GetTickCount64(); EnterCriticalSection(&s_cs);
     for (auto& m : s_members) { float dx = m.pos[0] - xyz[0], dy = m.pos[1] - xyz[1], dz = m.pos[2] - xyz[2];
@@ -683,6 +770,45 @@ int LinkOthers(uint32_t* vs, char (*names)[40], int max) {
 int LinkPlayers() { EnterCriticalSection(&s_cs); int n = (int)s_members.size(); LeaveCriticalSection(&s_cs); return n; }
 int LinkNames(char (*out)[40], int max) { EnterCriticalSection(&s_cs); int k = 0; for (auto& m : s_members) if (k < max) { memcpy(out[k], m.name, 40); out[k][39] = 0; k++; } LeaveCriticalSection(&s_cs); return k; }
 void LinkTraffic(long* in, long* out) { *in = s_bytesIn; *out = s_bytesOut; }
+// ---- teleport requests (tp.cpp): a guest's message goes to the host; the host's to one player (itself included)
+void LinkTpToHost(const std::string& body) {
+    extern void TpHostReceive(uint32_t, const char*, size_t);
+    if (s_role == 1) { TpHostReceive(s_me, body.data(), body.size()); return; }
+    if (s_role != 3) return;
+    EnterCriticalSection(&s_cs); Queue(0, Frame(tTp, body)); LeaveCriticalSection(&s_cs);
+}
+void LinkTpToPlayer(uint32_t v, const std::string& body) {
+    extern void TpClientReceive(const char*, size_t);
+    if (s_role != 1) return;
+    if (v == s_me) { TpClientReceive(body.data(), body.size()); return; }
+    EnterCriticalSection(&s_cs); int r = Route(v); if (r >= 0) Queue(r, Frame(tTp, body)); LeaveCriticalSection(&s_cs);
+}
+// A player's name by link address (false: not in the game).
+bool LinkNameOf(uint32_t v, char* out, size_t n) {
+    EnterCriticalSection(&s_cs); Member* m = FindMember(v); if (m) snprintf(out, n, "%s", m->name); LeaveCriticalSection(&s_cs); return m != nullptr;
+}
+uint32_t LinkHostV() { return s_role == 1 ? s_me : s_hostV; }
+// The other players with their link addresses and names, in the order they joined (this PC's player left out).
+int LinkPlayersV(uint32_t* vs, char (*names)[40], int max, bool withMe) {
+    EnterCriticalSection(&s_cs); int k = 0;
+    for (auto& m : s_members) if ((withMe || m.v != s_me) && k < max) { vs[k] = m.v; memcpy(names[k], m.name, 40); names[k][39] = 0; k++; }
+    LeaveCriticalSection(&s_cs); return k;
+}
+// Where a player's hero was (their game tells it 4 times a second), newest first, for the last 12 seconds.
+int LinkTrail(uint32_t v, float (*pos)[3], ULONGLONG* at, int max) {
+    EnterCriticalSection(&s_cs); int k = 0; ULONGLONG now = GetTickCount64();
+    if (Member* m = FindMember(v)) for (int i = 0; i < m->trailN && k < max; i++) {
+        int j = (m->trailHead - 1 - i + 96) % 48; if (now - m->trailAt[j] > 12000) break;
+        memcpy(pos[k], m->trail[j], 12); at[k] = m->trailAt[j]; k++;
+    }
+    LeaveCriticalSection(&s_cs); return k;
+}
+
+int LinkSpots(uint32_t v, float (*pos)[3], int max) {
+    EnterCriticalSection(&s_cs); int k = 0;
+    if (Member* m = FindMember(v)) for (int i = 0; i < m->spotN && k < max; i++) memcpy(pos[k++], m->spots[(m->spotHead - 1 - i + 32) % 16], 12);
+    LeaveCriticalSection(&s_cs); return k;
+}
 
 // ------------------------------------------------------------ the game's sockets
 static uint16_t LocalPort(SOCKET s) {

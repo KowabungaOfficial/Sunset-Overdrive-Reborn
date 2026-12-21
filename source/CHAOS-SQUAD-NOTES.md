@@ -731,3 +731,65 @@ The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, i
   a friend's game, a Chaos Squad match or matchmaking, a join under way, migrating or reconnecting, a session's saves)
   now keeps it from asking, and `FastForwardTick` puts an open question away when the player goes online (it is asked
   again in their own game). Tested: asked 11 s into the copy's own story, put away the moment it hosted.
+
+## Mod 2.14: teleport requests, the minimap, SMAA under TAA and the SSD stutter fix
+
+- **Teleport requests** (tp.cpp) go over the link as a new frame, `tTp` (17): op, request id, from, to (13 bytes), then
+  per op an answer byte, an end reason and seconds, or where the player landed. A player sends REQ, CANCEL, ANSWER and
+  DONE to the host; the host sends ASK (to the player asked), GO (to the one who asked), END (declined, expired,
+  cancelled, left, rule, cooldown, busy, failed, gone, not now, self), MOVED (to everyone) and SENT (the cooldown). The
+  host's own requests take the same path inside its PC. Request ids are each player's own: everything matches on
+  (id, from). A player moves only for a GO matching its own open request (`s_out`, state 1).
+- The host is the referee: one open request a player, `TeleportCooldown` (its own setting) after the last accepted
+  one, 15 s to answer, 20 s for the DONE after a GO. During a story mission in the host's world (players.cpp's
+  `Hook_StartMission` tells `TpMissionStarted`; story.cpp's `StoryMissionState` tells when it is over), teleports go
+  to the host only (not in Chaos Squad). Requests are cleared when a player leaves (the host's `DropConn`, a client's
+  `tLeave`), and on `LinkStop`, `LinkJoin` and `LinkHost` (a new game or host migration).
+- The lock rule: tp.cpp's lock is never held while calling the link (which takes `s_cs`): names and players are looked
+  up first, messages are sent after the lock is let go. Whether this player can teleport (in the world, no cutscene,
+  a hero) is worked out on the game thread every tick (`TpTick`), with the hero's place (radar.cpp reads it).
+- Found in testing: the clock read before taking the lock. Another thread could note a request a moment later, and
+  `now - at` went "negative" (an unsigned wrap): a request just made looked 584 million years old and ended at once
+  ("no answer in 15 seconds"), and a player could drop its own open request so its GO was ignored and the host waited
+  20 s for a DONE ("one request at a time" for the next round). Every time difference is now taken after the lock,
+  through `Since(now, at)` (0 when `at` is newer).
+- Where a player lands (coop.cpp `SafeSpot`): each player's position comes 4 times a second; the link now keeps the
+  last 48 (12 s, `Member::trail`) and the places a hero stood still for a moment, 2 m or more apart (`Member::spots`,
+  16). A sample counts as ground when its height stays within 0.35 m for the second around it at walking pace (under
+  12 m/s); the newest such sample 1.5 to 15 m from the player, above y = -30 and 1.2 m from every hero, is the place.
+  None: 0.4 m above the player. Farther than 120 m the game's warp shows its loading screen (flag 0x80).
+- Controller chords: Back + A / B / Y while a request is shown. The game opens its map with Back, so Back is held back
+  from the game while a request is shown and replayed for 4 reads when let go on its own. The game reads a controller
+  only when the XInput packet number changes: the replay changes it (without that Back on its own did nothing).
+- Test players for 8: `tpbots <n> [first number]` on the host connects n link players (Bot5...) that ping, report the
+  host's own position from 3 s before (offset with `tpbot <i> at dx,dy,dz`, or under the city with `bad`), answer
+  requests (`mode accept|decline|ignore [ms]`), ask (`req <name>`), cancel and leave. A GO to one is answered DONE in
+  place. Tested with 4 copies (TestSaves) and 4 test players, free roam: all 56 directions (7 rounds of 8 requests,
+  player i asks player i + r), 7 requests to one player (3 accepted, 2 declined with a command and Back + B, 2 expired),
+  F6 + arrows + ENTER, a click on ACCEPT, cancels (a command, a test player, Back + B), a player leaving with a request
+  open (either side), the cooldown (refused 4 s after, accepted 11 s after), a story mission (only to the host, the host
+  refused too), no safe place (a test player under the city: "could not teleport"), a made-up GO (ignored), a moving
+  player (landed where they ran past a second before), 300 ms lag both ways, and the host's game killed with requests
+  open (every request ended; after host migration teleports work again).
+- **The minimap** (Radar.gfx, the HUD's `Radar` class): the game moves and turns `map_terrain` (the city's picture in
+  `map_proxy_holder` at -235, -241) under the player's arrow at 0, 0; the mask (`mask_map`) is 224.9 wide. The patch
+  (menupatch.py `build_radar`) adds an `enterFrame` listener, `SorRadar`, that sends both matrices and the mask's
+  width (`SOR_RADAR|...`) and draws the records it gets (radar.cpp `RadarQuery`) in a MovieClip layer at the player
+  arrow's index. The picture's units: u = 1.60284 x + 1725.1, v = 1.51825 z + 1726.9 (the pause map's own scale, 5 and
+  4 units over), measured against where the radar put the picture under the arrow at 21 places (within 0.05). Marks
+  are placed relative to this hero (only the scale matters). Other players are shown 0.3 s behind, between the two
+  positions that bracket that time, plus a little time-based smoothing; a jump over 30 m (teleport, respawn) is shown
+  at once.
+- **SMAA under TAA** (d3d.cpp): the mod's own SMAA pass (reference SMAA, Ultra, after the tone map) already ran for
+  Anti-aliasing: SMAA. With TAA and `TaaSmaaFallback` it runs too, on the jittered frame before the TAA resolve (the
+  log says so once: "SMAA ran on this frame before the TAA resolve"); the game's own SMAA compute passes stay off.
+- **SSD stutter fix** (stutter.cpp, after SunsetIOFix): paces the reads at the game's three call sites (ReadFile
+  0x1956827, its GetOverlappedResult 0x195689b, ReadFileEx 0x119c520: return addresses +6), on the streaming threads
+  only; times texture, buffer and shader creation off the main and present threads against a 2 ms budget a frame;
+  hooks the context's Map, Unmap, CopyResource, CopySubresourceRegion and CopyStructureCount for small staging buffers
+  read back by the CPU; and keeps every shader's bytecode in `SunsetOverdriveReborn_shadercache.bin`, made again at
+  start-up through the device (so d3d.cpp's own look at each shader happens) and handed back for the same bytecode.
+  Measured (DirectX 11, NVMe SSD, the developer speed run: 2 km at 45 m/s, uncapped): without it 99.9% of frames under
+  21.5 ms, worst 34.2 ms, 41 hitches; with it 12.7 ms, worst 33.3 ms, 16 hitches (the run that filled the cache), and
+  13.8 ms, worst 32.5 ms, 13 hitches with the cache (2673 shaders made ahead in 0.9 s, 2966 given back to the game).
+  A world load is paced too (about 1 GB at 600 MB/s), as SunsetIOFix does.

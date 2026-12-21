@@ -41,6 +41,7 @@ static int StateOf(const char* name) {          // -1: not in the mission system
 #endif
     return st;
 }
+int StoryMissionState(const char* name) { return name && *name ? StateOf(name) : -1; }     // tp.cpp (game thread)
 static void Track(const char* name) {
     AcquireSRWLockExclusive(&s_lock);
     bool have = false; for (int i = 0; i < s_nActive; i++) if (!strcmp(s_active[i].name, name)) have = true;

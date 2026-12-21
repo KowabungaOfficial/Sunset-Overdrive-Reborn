@@ -433,8 +433,12 @@ static void TaaAfter(ID3D11DeviceContext* c, TaaState& s) {
 #ifdef SOR_DEV
 static void DevDumpShader(const void* code, size_t n, uint64_t hash);
 #endif
+bool StutterShaderReuse(BYTE, const void*, SIZE_T, void*, void**); void StutterShaderMade(BYTE, const void*, SIZE_T, void*);
+void* StutterCreateBegin(); void StutterCreateEnd(void*); void StutterFrame(); void StutterHookDevice(ID3D11Device*, ID3D11DeviceContext*);
 static HRESULT STDMETHODCALLTYPE Hook_CreatePS(ID3D11Device* d, const void* code, SIZE_T n, ID3D11ClassLinkage* l, ID3D11PixelShader** out) {
+    if (StutterShaderReuse(2, code, n, l, (void**)out)) return S_OK;          // the SSD stutter fix's shader cache: made already
     HRESULT h = o_CreatePS(d, code, n, l, out);
+    if (SUCCEEDED(h)) StutterShaderMade(2, code, n, l);
     if (SUCCEEDED(h) && out && *out && code) {
         ShaderInfo* si = Classify(code, n, "PS");
         if (si->hash == kTaaResolveHash) { s_taaPS = *out; Log("TAA: the game's temporal anti-aliasing pass (SMAA T2x resolve) is loaded"); MakeBetterTaa(); }
@@ -539,7 +543,9 @@ static void DevTrace(ID3D11DeviceContext* c, bool cs, UINT a, UINT b, UINT d) {
 }
 #endif
 static HRESULT STDMETHODCALLTYPE Hook_CreateCS(ID3D11Device* d, const void* code, SIZE_T n, ID3D11ClassLinkage* l, ID3D11ComputeShader** out) {
+    if (StutterShaderReuse(3, code, n, l, (void**)out)) return S_OK;
     HRESULT h = o_CreateCS(d, code, n, l, out);
+    if (SUCCEEDED(h)) StutterShaderMade(3, code, n, l);
     if (SUCCEEDED(h) && out && *out && code) { ShaderInfo* si = Classify(code, n, "CS");
         if (si->hash == kSmaaEdgeCS) s_smaaEdgeCS = *out; else if (si->hash == kSmaaBlendCS) s_smaaBlendCS = *out; else if (si->hash == kAppendSizeCS) s_appendSizeCS = *out;
 #ifdef SOR_DEV
@@ -719,7 +725,9 @@ static void STDMETHODCALLTYPE Hook_PSSetShader(ID3D11DeviceContext* c, ID3D11Pix
     t_taa = false;
     if (ps && ps == s_taaPS) { bool mod = ModResolve();
         if (s_taaFrame < s_frameNo - 100) Log("Temporal anti-aliasing on: %s", NativeTaa() ? (mod ? "TAA (the mod's)" : "SMAA T2x (the mod's TAA did not compile)") : mod ? "SMAA T2x with the mod's resolve" : "SMAA T2x (the game's resolve)");
-        s_taaFrame = s_frameNo; if (mod) { ps = s_taaBetter; t_taa = true; } }
+        s_taaFrame = s_frameNo; if (mod) { ps = s_taaBetter; t_taa = true; }
+        extern volatile LONG g_smaaFrame; static volatile LONG said = 0;
+        if (NativeTaa() && cfg.taaSmaa && g_smaaFrame == s_frameNo && !InterlockedExchange(&said, 1)) Log("TAA: SMAA fallback: SMAA ran on this frame before the TAA resolve"); }
     if (!s_effectsOn) { t_curPS = nullptr; o_PSSetShader(c, ps, ci, n); return; }
     ShaderInfo* si = Lookup(ps); t_curPS = si;
     if (si && si->kind == kToneMap) {
@@ -825,11 +833,15 @@ static bool BeforeDraw(ID3D11DeviceContext* c, Blank& b) {
 #define DEVTRACE(a, b, d)
 #endif
 static void Fxaa(ID3D11DeviceContext* c); static void Smaa(ID3D11DeviceContext* c); bool ModSmaaReady();
+// SMAA fallback (TAA): the mod's SMAA (the Anti-aliasing: SMAA pass, below) on every frame right after the tone map, so
+// the frame the TAA resolves has its edges smoothed already: still pictures get SMAA's edges, and wherever TAA has no
+// past frames to blend (fast motion, things coming into view, the frame after a cut) SMAA's edges are what is left.
+static bool TaaSmaaOn() { return NativeTaa() && cfg.taaSmaa; }
 #ifdef SOR_DEV
 extern volatile LONG g_devGameSmaa;
 #endif
 static void AfterDraw(ID3D11DeviceContext* c, Blank& b) { for (int i = 0; i < b.n; i++) { c->PSSetShaderResources(b.slot[i], 1, &b.was[i]); if (b.was[i]) b.was[i]->Release(); }
-    extern bool ModFxaaOn(); if (t_curPS && t_curPS->kind == kToneMap) { if (ModFxaaOn()) Fxaa(c); else if (cfg.antiAliasing == 2 && ModSmaaReady()
+    extern bool ModFxaaOn(); if (t_curPS && t_curPS->kind == kToneMap) { if (ModFxaaOn()) Fxaa(c); else if ((cfg.antiAliasing == 2 || TaaSmaaOn()) && ModSmaaReady()
 #ifdef SOR_DEV
         && !g_devGameSmaa
 #endif
@@ -899,6 +911,7 @@ static HRESULT STDMETHODCALLTYPE Hook_CreateRTV(ID3D11Device* d, ID3D11Resource*
     return o_CreateRTV(d, r, v, o);
 }
 static HRESULT STDMETHODCALLTYPE Hook_CreateTex2D(ID3D11Device* d, const D3D11_TEXTURE2D_DESC* desc, const D3D11_SUBRESOURCE_DATA* init, ID3D11Texture2D** out) {
+    struct T { void* t = StutterCreateBegin(); ~T() { StutterCreateEnd(t); } } stutterTimer;      // the SSD stutter fix's loader budget
     D3D11_TEXTURE2D_DESC nd; int art;
     if (out && !init && PromoteRg(desc, &nd)) {
         HRESULT h = o_CreateTex2D(d, &nd, init, out);
@@ -931,6 +944,7 @@ static void HookDevice(ID3D11Device* d, ID3D11DeviceContext* c) {
     Hook(VT(c, 13), (void*)Hook_Draw, (void**)&o_Draw, "Draw");
     Hook(VT(c, 20), (void*)Hook_DrawIdxInst, (void**)&o_DrawIdxInst, "DrawIndexedInstanced");
     Hook(VT(c, 21), (void*)Hook_DrawInst, (void**)&o_DrawInst, "DrawInstanced");
+    StutterHookDevice(d, c);
     // a black texture for the lens dirt / flare slots
     uint32_t px = 0; D3D11_TEXTURE2D_DESC td = { 1, 1, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, { 1, 0 }, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
     D3D11_SUBRESOURCE_DATA sd = { &px, 4, 4 }; ID3D11Texture2D* t = nullptr;
@@ -1241,7 +1255,7 @@ static DWORD WINAPI SmaaCompile(void*) {
     return 0;
 }
 void SmaaWanted() {
-    if (cfg.antiAliasing != 2 || !s_dev || InterlockedCompareExchange(&s_smState, 1, 0) != 0) return;
+    if ((cfg.antiAliasing != 2 && !TaaSmaaOn()) || !s_dev || InterlockedCompareExchange(&s_smState, 1, 0) != 0) return;
     if (HANDLE h = CreateThread(nullptr, 0, SmaaCompile, nullptr, 0, nullptr)) CloseHandle(h); else InterlockedExchange(&s_smState, 3);
 }
 static bool SmaaTargets(const D3D11_TEXTURE2D_DESC& d, DXGI_FORMAT view) {
@@ -1262,8 +1276,10 @@ static bool SmaaTargets(const D3D11_TEXTURE2D_DESC& d, DXGI_FORMAT view) {
         for (auto* x : all) if (*x) { (*x)->Release(); *x = nullptr; } }
     return ok;
 }
+volatile LONG g_smaaFrame = -1;
 static void Smaa(ID3D11DeviceContext* c) {
     if (!s_dev || s_smState != 2) return;
+    g_smaaFrame = s_frameNo;
     ID3D11RenderTargetView* rt[8] = {}; ID3D11DepthStencilView* ds = nullptr; c->OMGetRenderTargets(8, rt, &ds);
     ID3D11Texture2D* tex = nullptr; D3D11_RENDER_TARGET_VIEW_DESC rvd = {};
     if (rt[0]) { ID3D11Resource* r = nullptr; rt[0]->GetResource(&r); rt[0]->GetDesc(&rvd); if (r) { r->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&tex); r->Release(); } }
@@ -1400,11 +1416,11 @@ static void Summary() {
 }
 static HRESULT STDMETHODCALLTYPE Hook_Present(IDXGISwapChain* sw, UINT sync, UINT fl) {
     Summary();
-    if (!(fl & DXGI_PRESENT_TEST)) { OnPresent(sw); DisplayPump(); Limit(); Measure(); }
+    if (!(fl & DXGI_PRESENT_TEST)) { OnPresent(sw); DisplayPump(); Limit(); Measure(); StutterFrame(); }
     return o_Present(sw, sync, fl);
 }
 static HRESULT STDMETHODCALLTYPE Hook_Present1(IDXGISwapChain1* sw, UINT sync, UINT fl, const DXGI_PRESENT_PARAMETERS* p) {
-    if (!(fl & DXGI_PRESENT_TEST)) { OnPresent(sw); DisplayPump(); Limit(); Measure(); }
+    if (!(fl & DXGI_PRESENT_TEST)) { OnPresent(sw); DisplayPump(); Limit(); Measure(); StutterFrame(); }
     return o_Present1(sw, sync, fl, p);
 }
 static HRESULT STDMETHODCALLTYPE Hook_Resize(IDXGISwapChain* sw, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl) {

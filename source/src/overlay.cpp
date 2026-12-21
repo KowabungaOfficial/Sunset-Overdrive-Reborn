@@ -23,6 +23,9 @@ static bool s_vkFellBack = false;
 void VulkanFellBack() { s_vkFellBack = true; }
 static Settings s_launch;     // the settings the game was started with (for "needs a restart")
 bool OverlayOpen() { return s_open != 0; }
+static bool InputLastWasPadForOverlay() { extern bool InputLastWasPad(); return InputLastWasPad(); }
+// The mod's own screens that take the game's input (the menu, an open teleport panel): the mouse and keys stay away from the game.
+bool InputTaken() { extern bool TpFocused(); return s_open != 0 || TpFocused(); }
 void OverlaySetPage(int p) { s_page = p; }
 void OverlayToggle() { InterlockedExchange(&s_toggle, 1); }
 void OverlayShowPage(int p) { s_page = p; if (!OverlayOpen()) OverlayToggle(); }
@@ -72,6 +75,20 @@ LRESULT OverlayWndProc(HWND h, UINT m, WPARAM w, LPARAM l, bool* eaten) {
         if ((down || up) && (int)w == cfg.menuKey) { if (down && !rep) OverlayToggle(); *eaten = true; return 0; }
         if (down || up || m == WM_CHAR || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST && m != WM_LBUTTONUP && m != WM_RBUTTONUP)) { *eaten = !up; return 0; }
         return 0;
+    }
+    extern bool TpPanelShown(); extern bool TpFocused(); extern bool TpKey(UINT); extern void TpMouse(float, float, bool);
+    if (!OverlayOpen() && TpPanelShown()) {           // a teleport request: F6 opens the panel; open, it takes the keys and the mouse
+        if ((down || up) && (int)w == cfg.tpKey) { if (down && !(l & 0x40000000)) TpKey((UINT)w); *eaten = true; return 0; }
+        if (TpFocused()) {
+            if (down && (!(l & 0x40000000) || w == VK_LEFT || w == VK_RIGHT)) TpKey((UINT)w);
+            if (m == WM_LBUTTONDOWN || m == WM_MOUSEMOVE) { RECT cr; GetClientRect(h, &cr); unsigned bw = 0, bh = 0; OverlaySize(&bw, &bh);
+                float sx = cr.right > 0 && bw ? bw / (float)cr.right : 1, sy = cr.bottom > 0 && bh ? bh / (float)cr.bottom : 1;
+                TpMouse(GET_X_LPARAM(l) * sx, GET_Y_LPARAM(l) * sy, m == WM_LBUTTONDOWN); }
+            if (m == WM_SETCURSOR && LOWORD(l) == HTCLIENT) { SetCursor(nullptr); *eaten = true; return TRUE; }
+            if ((down || up) && (int)w == cfg.menuKey) { if (down && !(l & 0x40000000)) OverlayToggle(); *eaten = true; return 0; }
+            if (down || up || m == WM_CHAR || (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST && m != WM_LBUTTONUP && m != WM_RBUTTONUP)) { *eaten = !up; return 0; }
+            return 0;
+        }
     }
     if ((down || up) && (int)w == cfg.menuKey) { if (down && !(l & 0x40000000)) OverlayToggle(); *eaten = true; return 0; }
     if ((down || up) && cfg.screenshotKey && (int)w == cfg.screenshotKey) { if (down && !(l & 0x40000000)) RequestScreenshot(); *eaten = true; return 0; }
@@ -191,8 +208,8 @@ static void DrawBrush(ImDrawList* dl, ImVec2 a, ImVec2 b, ImVec4 col, unsigned s
         float y = cy + t * 0.5f - t * i / 4; pts.push_back(ImVec2(xs - W * 0.008f * Rnd(seed, 40 + i), y + Tilt(xs))); }
     ImU32 c = ImGui::GetColorU32(col);
     dl->AddConcavePolyFilled(pts.Data, pts.Size, c);
-    ImGuiWindow* win = ImGui::GetCurrentWindow();
-    ImU32 bg = ImGui::GetColorU32((win->Flags & ImGuiWindowFlags_ChildWindow) ? ImGuiCol_ChildBg : ImGuiCol_WindowBg);
+    ImGuiWindow* win = GImGui->CurrentWindow;          // (read only: the mod's full-screen screens draw outside any window, and writing would show ImGui's "Debug" window)
+    ImU32 bg = ImGui::GetColorU32((win && (win->Flags & ImGuiWindowFlags_ChildWindow)) ? ImGuiCol_ChildBg : ImGuiCol_WindowBg);
     for (int k = 0; k < K; k++) {
         float bh = (y1K[k] - y0K[k]), ym = (y0K[k] + y1K[k]) * 0.5f;
         if (Rnd(seed, 50 + k) < 0.55f) {                 // a loose bristle running on past its clump
@@ -318,7 +335,7 @@ static bool SliderHundredths(const char* label, int* v, int lo, int hi, const ch
 static bool NeedsRestart() {
     char now[1024], then[1024]; Settings keep = cfg; BuildMultiplayerArgs(now, sizeof now); cfg = s_launch; BuildMultiplayerArgs(then, sizeof then); cfg = keep;
     return strcmp(now, then) || cfg.vulkan != s_launch.vulkan || cfg.noMotionBlur != s_launch.noMotionBlur || strcmp(cfg.extraArgs, s_launch.extraArgs) || (cfg.morePads && !s_launch.morePads) ||
-           (cfg.windowMode == 0) != (s_launch.windowMode == 0) || cfg.highPriority != s_launch.highPriority;
+           (cfg.windowMode == 0) != (s_launch.windowMode == 0) || cfg.highPriority != s_launch.highPriority || cfg.stutterFix != s_launch.stutterFix;
 }
 
 // ------------------------------------------------------------ pages
@@ -355,6 +372,8 @@ static void PageDisplay() {
     { const char* gpu = nullptr; bool vk = RendererIsVulkan(&gpu);
       if (D3DReady()) { if (vk) ImGui::TextColored(kGood, "   Running on Vulkan (DXVK " DXVK_VERSION ") - %s", gpu); else ImGui::TextColored(kDim, "   Running on DirectX 11"); }
       if (s_vkFellBack) ImGui::TextColored(kBad, "   Vulkan did not start last time, so it was switched off. Turn it back on to try again."); }
+    static const char* stutter[] = { "Off", "With DirectX 11", "Always" };
+    Choice("SSD stutter fix", &cfg.stutterFix, stutter, 3, "Smooths the hitches the game has on DirectX 11 with a fast drive while you travel: its reads of the city's data are paced like a hard drive's, new textures are spread over a few frames, the GPU's small read-backs never stall a frame, and the game's shaders are made ahead at start-up. Based on Vevo999's SunsetIOFix. Vulkan does not have these hitches, so by default it is on with DirectX 11 only.", true);
     Section("Sharp on high-DPI screens");
     Note("Always on: the game is told it handles display scaling itself, so it is no longer blurry or the wrong size with Windows scaling above 100% (no compatibility settings needed).");
 }
@@ -376,6 +395,7 @@ static void PageGraphics() {
                 "SMAA: the mod's own, the reference SMAA at its highest quality (Ultra): smooths the stair steps on edges without blurring textures, some shimmer in motion. FXAA: the mod's own, at its highest quality, the lightest on the GPU. This replaces the game's own Anti-Aliasing option.")) D3DSettingsChanged();
     if (cfg.antiAliasing == 3) Toggle("Improved SMAA T2x", &cfg.betterTaa, "SMAA T2x with the mod's resolve: the frame before is checked against the current one (no ghost trails) and read sharper, and it stays on while the camera moves (the game's own switches itself off then, so edges went jagged and smooth again). Off: the game's own resolve.");
     if (cfg.antiAliasing == 4) SliderI("TAA sharpness", &cfg.taaSharpen, 0, 100, cfg.taaSharpen ? "%d" : "Off", "Brings back the detail TAA softens. 30 to 60 suits most screens.");
+    if (cfg.antiAliasing == 4 && Toggle("SMAA fallback", &cfg.taaSmaa, "Runs SMAA (plain SMAA, one frame) on every frame before TAA blends the frames: edges stay smooth where TAA has nothing to blend with (fast motion, things coming into view, the first frames after a cut). Costs a little more GPU time.")) D3DSettingsChanged();
     if (cfg.antiAliasing >= 3) {
         { extern bool TaaActive(); const char* nm = cfg.antiAliasing == 4 ? "TAA" : "SMAA T2x"; if (D3DReady()) { if (TaaActive()) ImGui::TextColored(kGood, "   %s is on now", nm); else ImGui::TextColored(kDim, "   %s starts when the game draws the world", nm); } }
     }
@@ -733,8 +753,53 @@ static void Toast(unsigned w, unsigned h) {
     ImDrawList* dl = ImGui::GetForegroundDrawList(); ImGui::PushFont(s_head); ImVec2 ts = ImGui::CalcTextSize(t);
     ImVec2 p((w - ts.x) * 0.5f, h - ts.y - 60 * s_scale);
     dl->AddRectFilled(ImVec2(p.x - 18 * s_scale, p.y - 10 * s_scale), ImVec2(p.x + ts.x + 18 * s_scale, p.y + ts.y + 10 * s_scale), IM_COL32(8, 8, 8, (int)(220 * a)), 10 * s_scale);
-    dl->AddRectFilled(ImVec2(p.x - 18 * s_scale, p.y + ts.y + 7 * s_scale), ImVec2(p.x + ts.x + 18 * s_scale, p.y + ts.y + 10 * s_scale), ImGui::GetColorU32(ImVec4(1.000f, 0.600f, 0.086f, a)));
+    dl->AddRectFilled(ImVec2(p.x - 18 * s_scale, p.y + ts.y + 7 * s_scale), ImVec2(p.x + ts.x + 18 * s_scale, p.y + ts.y + 10 * s_scale), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, a)));
     dl->AddText(p, ImGui::GetColorU32(ImVec4(1, 1, 1, a)), t); ImGui::PopFont();
+}
+
+// ---- the mod's own screens, drawn like the menu (F10): a near-black panel with rounded corners, a black header with the
+// title in white over a gold stripe, choices painted gold when chosen (the title menu's brush) in the menu's lettering,
+// the rest on dark grey plates; notes in grey, warnings in red, "ready" in green.
+static ImU32 C32(ImVec4 c, float a = 1) { c.w *= a; return ImGui::GetColorU32(c); }
+static float ScreenPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, const char* title, float u) {
+    float headH = 92 * u;
+    dl->AddRectFilled(a, b, C32(kBg), 16 * u);
+    dl->AddRectFilled(a, ImVec2(b.x, a.y + headH), C32(ImVec4(0.020f, 0.020f, 0.020f, 1)), 16 * u, ImDrawFlags_RoundCornersTop);
+    dl->AddRectFilled(ImVec2(a.x, a.y + headH - 5 * u), ImVec2(b.x, a.y + headH), C32(kGold));
+    float zt = 52 * u; ImVec2 ts = s_big->CalcTextSizeA(zt, FLT_MAX, 0, title);
+    dl->AddText(s_big, zt, ImVec2(a.x + 30 * u, a.y + (headH - 5 * u - ts.y) * 0.5f), C32(kText), title);
+    return a.y + headH;
+}
+static void ScreenButton(ImDrawList* dl, ImVec2 a, ImVec2 b, const char* label, bool sel, float u, unsigned seed, float fs, bool centre = true, bool off = false) {
+    if (sel) DrawBrush(dl, a, b, kGold, seed); else dl->AddRectFilled(a, b, C32(kRaised), 8 * u);
+    ImVec2 ts = s_btn->CalcTextSizeA(fs, FLT_MAX, 0, label);
+    ImVec2 p(centre ? (a.x + b.x - ts.x) * 0.5f : a.x + 26 * u, (a.y + b.y - ts.y) * 0.5f);
+    if (off) dl->AddText(s_btn, fs, p, C32(kDim, 0.6f), label); else BrushText(dl, s_btn, fs, p, label, nullptr);
+}
+static void ScreenText(ImDrawList* dl, ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) {
+    ImVec2 sz = f->CalcTextSizeA(size, FLT_MAX, 0, t); dl->AddText(f, size, ImVec2(x - sz.x * align, y), c, t); }
+// the on-screen keyboard (a name or an invite code with a controller): keys on dark plates, the chosen one gold
+static void ScreenKeys(ImDrawList* dl, float kx, float ky, float kw, float kh, float u, int kr, int kc, int caps, float fs, float gapK) {
+    extern const char* const kOskRows[4];
+    for (int r = 0; r < 4; r++) for (int c = 0; c < 10; c++) {
+        ImVec2 k0(kx + c * kw, ky + r * kh), k1(k0.x + kw - gapK, k0.y + kh - gapK); bool at = r == kr && c == kc;
+        dl->AddRectFilled(k0, k1, at ? C32(kGold) : C32(kRaised), 6 * u);
+        char ch1[2] = { kOskRows[r][c], 0 }; if (!caps && ch1[0] >= 'A' && ch1[0] <= 'Z') ch1[0] += 32;
+        ImVec2 ts = s_head->CalcTextSizeA(fs, FLT_MAX, 0, ch1);
+        dl->AddText(s_head, fs, ImVec2((k0.x + k1.x - ts.x) * .5f, (k0.y + k1.y - ts.y) * .5f), at ? C32(kInk) : C32(kText), ch1);
+    }
+    static const char* acts[] = { "abc", "SPACE", "DELETE", "DONE" }; static const int from[] = { 0, 2, 5, 7 }, to[] = { 2, 5, 7, 10 };
+    for (int i = 0; i < 4; i++) {
+        ImVec2 k0(kx + from[i] * kw, ky + 4 * kh), k1(kx + to[i] * kw - gapK, k0.y + kh - gapK); bool at = kr == 4 && kc >= from[i] && kc < to[i];
+        dl->AddRectFilled(k0, k1, at ? C32(kGold) : i == 3 ? C32(kGoldDark, 0.55f) : C32(kRaised), 6 * u);
+        const char* t = i == 0 && !caps ? "ABC" : acts[i]; ImVec2 ts = s_btn->CalcTextSizeA(fs * 0.85f, FLT_MAX, 0, t);
+        dl->AddText(s_btn, fs * 0.85f, ImVec2((k0.x + k1.x - ts.x) * .5f, (k0.y + k1.y - ts.y) * .5f), at ? C32(kInk) : C32(kText), t);
+    }
+}
+static void ScreenPointer(float w, float h) {   // the mouse: ImGui draws the pointer (the game may hide its own)
+    POINT pt; HWND gw = GameWindow(); if (gw && GetCursorPos(&pt) && ScreenToClient(gw, &pt)) {
+        RECT cr; GetClientRect(gw, &cr); float mx = cr.right > 0 ? pt.x * w / (float)cr.right : (float)pt.x, my = cr.bottom > 0 ? pt.y * h / (float)cr.bottom : (float)pt.y;
+        ImGui::GetIO().AddMousePosEvent(mx, my); }
 }
 
 // Split screen, a new game: who has made their character (each player's own part of the screen, at the top).
@@ -748,15 +813,15 @@ static void ReadyBoard(unsigned w, unsigned h) {
     const char* sub = all ? "Everyone is ready: press A to start" : (mask & (1 << me)) ? "Waiting for the other players to finish their character" : "Make your character: the game starts when every player is ready";
     ImVec2 t1 = s_head->CalcTextSizeA(30 * u, FLT_MAX, 0, line), t2 = s_body->CalcTextSizeA(24 * u, FLT_MAX, 0, sub);
     float bw = (t1.x > t2.x ? t1.x : t2.x) + 48 * u, x = (w - bw) * .5f, y = 18 * u;
-    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + 92 * u), IM_COL32(20, 10, 30, 225), 10 * u);
-    dl->AddRectFilled(ImVec2(x, y + 89 * u), ImVec2(x + bw, y + 92 * u), all ? IM_COL32(90, 220, 130, 255) : IM_COL32(255, 46, 135, 255));
+    dl->AddRectFilled(ImVec2(x, y), ImVec2(x + bw, y + 92 * u), C32(kBg), 10 * u);
+    dl->AddRectFilled(ImVec2(x, y + 88 * u), ImVec2(x + bw, y + 92 * u), all ? C32(kGood) : C32(kGold));
     float lx = (w - t1.x) * .5f;
     for (int p = 1; p <= total; p++) {      // each player's part of the line in its own colour
         char part[48]; snprintf(part, sizeof part, "%sPLAYER %d  %s", p > 1 ? "      " : "", p, (mask & (1 << p)) ? "READY" : "NOT READY");
-        dl->AddText(s_head, 30 * u, ImVec2(lx, y + 12 * u), (mask & (1 << p)) ? IM_COL32(90, 220, 130, 255) : IM_COL32(255, 110, 90, 255), part);
+        dl->AddText(s_head, 30 * u, ImVec2(lx, y + 12 * u), (mask & (1 << p)) ? C32(kGood) : C32(kBad), part);
         lx += s_head->CalcTextSizeA(30 * u, FLT_MAX, 0, part).x;
     }
-    dl->AddText(s_body, 24 * u, ImVec2((w - t2.x) * .5f, y + 54 * u), IM_COL32(245, 242, 250, 255), sub);
+    dl->AddText(s_body, 24 * u, ImVec2((w - t2.x) * .5f, y + 54 * u), C32(kText), sub);
 }
 // Split screen's join screen (player 1's copy), as in Iron Brigade Reborn: each player presses A on their controller,
 // or ENTER for the keyboard and mouse, and takes the next seat.
@@ -764,50 +829,41 @@ static void JoinScreen(float w, float h) {
     extern int SplitSeats(int*, char (*)[80]); extern const char* SplitJoinNote(); extern const char* SplitNameOf(int);
     int kind[5] = {}; char dev[5][80] = {}; int n = SplitSeats(kind, dev);
     ImDrawList* dl = ImGui::GetForegroundDrawList(); float u = h / 1080.f; if (u < .5f) u = .5f;
-    dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(12, 6, 20, 238));
-    const ImU32 kT = IM_COL32(245, 242, 250, 255), kD = IM_COL32(170, 160, 190, 255), kP = IM_COL32(255, 46, 135, 255), kO = IM_COL32(255, 176, 0, 255);
-    auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) {
-        ImVec2 sz = f->CalcTextSizeA(size, FLT_MAX, 0, t); dl->AddText(f, size, ImVec2(x - sz.x * align, y), c, t); };
-    float cx = w * .5f, top = h * .08f;
-    text(s_big, 76 * u, cx, top, kP, "SPLIT SCREEN", .5f);
-    text(s_body, 30 * u, cx, top + 100 * u, kT, "Each player: press A on your controller, or ENTER on the keyboard for the keyboard and mouse.", .5f);
-    extern bool SplitSeatEditing(int, char*, int*, int*, int*); extern const char* SplitSeatName(int); extern const char* const kOskRows[4];
-    float cw = 380 * u, ch = 380 * u, gap = 30 * u, x0 = cx - (4 * cw + 3 * gap) * .5f, y0 = top + 160 * u;
+    const ImU32 kT = C32(kText), kD = C32(kDim), kO = C32(kGold);
+    auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) { ScreenText(dl, f, size, x, y, c, t, align); };
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(0, 0, 0, 200));
+    float cx = w * .5f, pw = 1760 * u; if (pw > w - 40 * u) pw = w - 40 * u;
+    float top = ScreenPanel(dl, ImVec2(cx - pw / 2, h * .04f), ImVec2(cx + pw / 2, h * .96f), "SPLIT SCREEN", u) + 24 * u;
+    text(s_body, 30 * u, cx, top, kT, "Each player: press A on your controller, or ENTER on the keyboard for the keyboard and mouse.", .5f);
+    extern bool SplitSeatEditing(int, char*, int*, int*, int*); extern const char* SplitSeatName(int);
+    float cw = 380 * u, ch = 380 * u, gap = 30 * u, x0 = cx - (4 * cw + 3 * gap) * .5f, y0 = top + 60 * u;
     for (int p = 1; p <= 4; p++) {
         ImVec2 a(x0 + (p - 1) * (cw + gap), y0), b(a.x + cw, a.y + ch); bool on = p <= n;
-        dl->AddRectFilled(a, b, on ? IM_COL32(70, 26, 60, 240) : IM_COL32(30, 22, 40, 220), 14 * u);
-        dl->AddRect(a, b, on ? kP : IM_COL32(90, 70, 110, 255), 14 * u, 0, 3 * u);
-        char hd[16]; snprintf(hd, sizeof hd, "PLAYER %d", p); text(s_head, 40 * u, a.x + cw * .5f, a.y + 22 * u, on ? kO : kD, hd, .5f);
+        dl->AddRectFilled(a, b, on ? C32(kPanel) : C32(kPanel, 0.6f), 14 * u);
+        dl->AddRect(a, b, on ? kO : C32(kRaised), 14 * u, 0, (on ? 3 : 2) * u);
+        char hd[16]; snprintf(hd, sizeof hd, "PLAYER %d", p);
+        { ImVec2 ts = s_btn->CalcTextSizeA(40 * u, FLT_MAX, 0, hd); if (on) BrushText(dl, s_btn, 40 * u, ImVec2(a.x + (cw - ts.x) * .5f, a.y + 18 * u), hd, nullptr);
+          else dl->AddText(s_btn, 40 * u, ImVec2(a.x + (cw - ts.x) * .5f, a.y + 18 * u), kD, hd); }
         char nm[32]; int kr = 0, kc = 0, caps = 1;
         if (on && SplitSeatEditing(p, nm, &kr, &kc, &caps)) {          // naming this player
             char shown[40]; snprintf(shown, sizeof shown, "%s%s", nm, (GetTickCount() / 500) & 1 ? "_" : " ");
             text(s_body, 22 * u, a.x + cw * .5f, a.y + 66 * u, kD, "Your name:", .5f);
-            dl->AddRectFilled(ImVec2(a.x + 20 * u, a.y + 94 * u), ImVec2(b.x - 20 * u, a.y + 134 * u), IM_COL32(15, 8, 25, 255), 6 * u);
+            dl->AddRectFilled(ImVec2(a.x + 20 * u, a.y + 94 * u), ImVec2(b.x - 20 * u, a.y + 134 * u), C32(kRaised), 6 * u);
+            dl->AddRect(ImVec2(a.x + 20 * u, a.y + 94 * u), ImVec2(b.x - 20 * u, a.y + 134 * u), kO, 6 * u, 0, 2 * u);
             text(s_body, 28 * u, a.x + cw * .5f, a.y + 99 * u, kT, shown, .5f);
             if (kind[p] == 2) {
-                float kw = (cw - 40 * u) / 10, kh = 34 * u, ky = a.y + 146 * u;
-                for (int r = 0; r < 4; r++) for (int c = 0; c < 10; c++) {
-                    ImVec2 k0(a.x + 20 * u + c * kw, ky + r * kh), k1(k0.x + kw - 3 * u, k0.y + kh - 3 * u); bool at = r == kr && c == kc;
-                    dl->AddRectFilled(k0, k1, at ? kP : IM_COL32(45, 30, 60, 255), 4 * u);
-                    char ch1[2] = { kOskRows[r][c], 0 }; if (!caps && ch1[0] >= 'A' && ch1[0] <= 'Z') ch1[0] += 32;
-                    text(s_head, 22 * u, (k0.x + k1.x) * .5f, k0.y + 5 * u, kT, ch1, .5f);
-                }
-                static const char* acts[] = { "abc", "SPACE", "DELETE", "DONE" }; static const int from[] = { 0, 2, 5, 7 }, to[] = { 2, 5, 7, 10 };
-                for (int i = 0; i < 4; i++) {
-                    ImVec2 k0(a.x + 20 * u + from[i] * kw, ky + 4 * kh), k1(a.x + 20 * u + to[i] * kw - 3 * u, k0.y + kh - 3 * u); bool at = kr == 4 && kc >= from[i] && kc < to[i];
-                    dl->AddRectFilled(k0, k1, at ? kP : i == 3 ? IM_COL32(40, 110, 70, 255) : IM_COL32(45, 30, 60, 255), 4 * u);
-                    text(s_head, 18 * u, (k0.x + k1.x) * .5f, k0.y + 7 * u, kT, i == 0 && !caps ? "ABC" : acts[i], .5f);
-                }
+                float kw = (cw - 40 * u) / 10, kh = 34 * u;
+                ScreenKeys(dl, a.x + 20 * u, a.y + 146 * u, kw, kh, u, kr, kc, caps, 22 * u, 3 * u);
                 text(s_body, 20 * u, a.x + cw * .5f, a.y + ch - 34 * u, kD, "A type   X delete   Y done", .5f);
             } else text(s_body, 22 * u, a.x + cw * .5f, a.y + 160 * u, kD, "Type your name, ENTER when done", .5f);
-            text(s_head, 24 * u, a.x + cw * .5f, a.y + ch + 10 * u, IM_COL32(255, 110, 90, 255), "NOT READY", .5f);
+            text(s_head, 24 * u, a.x + cw * .5f, a.y + ch + 10 * u, C32(kBad), "NOT READY", .5f);
         } else if (on) {
             text(s_body, 30 * u, a.x + cw * .5f, a.y + 90 * u, kT, SplitSeatName(p), .5f);
-            text(s_head, 30 * u, a.x + cw * .5f, a.y + 140 * u, kT, kind[p] == 1 ? "Keyboard and mouse" : "Controller", .5f);
+            text(s_head, 30 * u, a.x + cw * .5f, a.y + 140 * u, kO, kind[p] == 1 ? "Keyboard and mouse" : "Controller", .5f);
             if (kind[p] == 2) { char d2[48]; snprintf(d2, sizeof d2, "%.40s", dev[p]); text(s_body, 24 * u, a.x + cw * .5f, a.y + 180 * u, kD, d2, .5f); }
             text(s_body, 22 * u, a.x + cw * .5f, a.y + ch - 80 * u, kD, kind[p] == 1 ? "TAB: change name" : "Y: change name", .5f);
             text(s_body, 22 * u, a.x + cw * .5f, a.y + ch - 50 * u, kD, kind[p] == 1 ? "ESC to leave" : "B to leave", .5f);
-            text(s_head, 24 * u, a.x + cw * .5f, a.y + ch + 10 * u, IM_COL32(90, 220, 130, 255), "READY", .5f);
+            text(s_head, 24 * u, a.x + cw * .5f, a.y + ch + 10 * u, C32(kGood), "READY", .5f);
         } else if (p == n + 1) {
             text(s_head, 32 * u, a.x + cw * .5f, a.y + 115 * u, kT, "Press A", .5f);
             text(s_body, 26 * u, a.x + cw * .5f, a.y + 160 * u, kD, "or ENTER for the keyboard", .5f);
@@ -821,8 +877,7 @@ static void JoinScreen(float w, float h) {
         for (int i = 0; i < 2; i++) {
             bool sel = ch2 == i, off = i == 0 && saves == 0;
             ImVec2 a(ox + i * (ow + 20 * u), oy), b(a.x + ow, oy + 60 * u);
-            dl->AddRectFilled(a, b, sel ? kP : IM_COL32(40, 24, 56, 235), 8 * u);
-            text(s_head, 30 * u, (a.x + b.x) * .5f, oy + 14 * u, off ? IM_COL32(110, 100, 125, 255) : kT, opts[i], .5f);
+            ScreenButton(dl, a, b, opts[i], sel, u, 0x5c1e0u + i, 32 * u, true, off);
         }
         text(s_body, 22 * u, cx + ow + 50 * u, oy + 18 * u, kD, n >= 1 && kind[1] == 1 ? "LEFT / RIGHT" : "D-pad left / right", 0);
         yl += 90 * u;
@@ -830,8 +885,8 @@ static void JoinScreen(float w, float h) {
     text(s_body, 28 * u, cx, yl, kT, n >= 4 ? "Four players: the screen in quarters" : n == 3 ? "Three players: two on top, one across the bottom" : "Two players: one above the other", .5f);
     text(s_body, 24 * u, cx, yl + 44 * u, kD, "Player 1 plays on your own save. Players 2 to 4 each get their own copy of the game and their own saves (a copy of yours the first time).", .5f);
     text(s_body, 24 * u, cx, yl + 78 * u, kD, "Y on your controller (TAB on the keyboard) changes your name. Cutscenes play full screen on player 1's game.", .5f);
-    if (*SplitJoinNote()) text(s_head, 28 * u, cx, yl + 126 * u, IM_COL32(255, 110, 90, 255), SplitJoinNote(), .5f);
-    text(s_head, 30 * u, cx, h * .86f, kO, n >= 2 ? "START or SPACE: play        A or ENTER: join        B or ESC: leave" : "A or ENTER: join        B or ESC: back", .5f);
+    if (*SplitJoinNote()) text(s_head, 28 * u, cx, yl + 126 * u, C32(kBad), SplitJoinNote(), .5f);
+    text(s_head, 28 * u, cx, h * .96f - 56 * u, kD, n >= 2 ? "START or SPACE: play        A or ENTER: join        B or ESC: leave" : "A or ENTER: join        B or ESC: back", .5f);
 }
 
 // The host of a free roam game with more than 4 players stepped into a story mission: pick the 3 who come along.
@@ -839,27 +894,26 @@ static void StoryPicker(float w, float h) {
     extern int StoryPickRows(char (*)[40], bool*, int*, char*);
     char names[8][40] = {}; bool on[8] = {}; int cur = 0; char note[96] = ""; int n = StoryPickRows(names, on, &cur, note);
     ImDrawList* dl = ImGui::GetForegroundDrawList(); float u = h / 1080.f; if (u < .5f) u = .5f;
-    dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(12, 6, 20, 238));
-    const ImU32 kT = IM_COL32(245, 242, 250, 255), kD = IM_COL32(170, 160, 190, 255), kP = IM_COL32(255, 46, 135, 255), kO = IM_COL32(255, 176, 0, 255), kG = IM_COL32(90, 220, 130, 255);
-    auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) {
-        ImVec2 sz = f->CalcTextSizeA(size, FLT_MAX, 0, t); dl->AddText(f, size, ImVec2(x - sz.x * align, y), c, t); };
-    float cx = w * .5f, top = h * .14f; int k = 0; for (int i = 0; i < n; i++) k += on[i];
-    text(s_big, 64 * u, cx, top, kP, "STORY MISSION", .5f);
-    text(s_body, 30 * u, cx, top + 90 * u, kT, "A story mission takes 4 players: you and 3 who come along.", .5f);
-    text(s_body, 26 * u, cx, top + 132 * u, kD, "The others go back to the title screen (their own games are untouched) and can join again when it is over.", .5f);
-    float y = top + 200 * u;
+    const ImU32 kT = C32(kText), kD = C32(kDim), kG = C32(kGood);
+    auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) { ScreenText(dl, f, size, x, y, c, t, align); };
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(0, 0, 0, 200));
+    float cx = w * .5f, pw = 1240 * u; if (pw > w - 40 * u) pw = w - 40 * u; int k = 0; for (int i = 0; i < n; i++) k += on[i];
+    float top = ScreenPanel(dl, ImVec2(cx - pw / 2, h * .08f), ImVec2(cx + pw / 2, h * .93f), "STORY MISSION", u) + 26 * u;
+    text(s_body, 30 * u, cx, top, kT, "A story mission takes 4 players: you and 3 who come along.", .5f);
+    text(s_body, 26 * u, cx, top + 42 * u, kD, "The others go back to the title screen (their own games are untouched) and can join again when it is over.", .5f);
+    float y = top + 110 * u;
     for (int i = 0; i < n; i++) {
         float rx = cx - 300 * u, ry = y + i * 58 * u;
-        if (i == cur) dl->AddRectFilled(ImVec2(rx - 16 * u, ry - 6 * u), ImVec2(cx + 300 * u, ry + 48 * u), IM_COL32(255, 46, 135, 60), 6 * u);
+        if (i == cur) DrawBrush(dl, ImVec2(rx - 16 * u, ry - 4 * u), ImVec2(cx + 320 * u, ry + 46 * u), ImVec4(0.878f, 0.627f, 0.000f, 0.35f), 0x57a4u + i);
         dl->AddRect(ImVec2(rx, ry + 6 * u), ImVec2(rx + 30 * u, ry + 36 * u), on[i] ? kG : kD, 4 * u, 0, 3 * u);
         if (on[i]) dl->AddRectFilled(ImVec2(rx + 7 * u, ry + 13 * u), ImVec2(rx + 23 * u, ry + 29 * u), kG, 2 * u);
         text(s_head, 34 * u, rx + 50 * u, ry + 2 * u, kT, names[i], 0);
         text(s_body, 24 * u, cx + 290 * u, ry + 10 * u, on[i] ? kG : kD, on[i] ? "comes along" : "goes to the title screen", 1);
     }
     char line[64]; snprintf(line, sizeof line, "%d of 3 picked", k);
-    text(s_head, 30 * u, cx, y + n * 58 * u + 20 * u, k > 3 ? IM_COL32(255, 110, 90, 255) : kT, line, .5f);
-    if (*note) text(s_head, 28 * u, cx, y + n * 58 * u + 64 * u, IM_COL32(255, 110, 90, 255), note, .5f);
-    text(s_head, 30 * u, cx, h * .86f, kO, "D-pad or arrows: move     A or SPACE: tick     START or ENTER: start     B or ESC: cancel", .5f);
+    text(s_head, 30 * u, cx, y + n * 58 * u + 20 * u, k > 3 ? C32(kBad) : C32(kGold), line, .5f);
+    if (*note) text(s_head, 28 * u, cx, y + n * 58 * u + 64 * u, C32(kBad), note, .5f);
+    text(s_head, 28 * u, cx, h * .93f - 56 * u, kD, "D-pad or arrows: move     A or SPACE: tick     START or ENTER: start     B or ESC: cancel", .5f);
 }
 
 // A newer release on GitHub (update.cpp): YES / NO / NEVER SHOW AGAIN, then the download's progress.
@@ -868,33 +922,29 @@ void UpdatePromptView(UpdateView*); void UpdatePromptButtons(const float (*)[4],
 static void UpdateBox(float w, float h) {
     UpdateView v; UpdatePromptView(&v);
     ImDrawList* dl = ImGui::GetForegroundDrawList(); float u = h / 1080.f; if (u < .5f) u = .5f;
-    const ImU32 kT = IM_COL32(245, 242, 250, 255), kD = IM_COL32(170, 160, 190, 255), kP = IM_COL32(255, 46, 135, 255), kO = IM_COL32(255, 176, 0, 255);
-    auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) {
-        ImVec2 sz = f->CalcTextSizeA(size, FLT_MAX, 0, t); dl->AddText(f, size, ImVec2(x - sz.x * align, y), c, t); };
-    float cx = w * .5f, bw = 1000 * u, bh = 470 * u, x0 = cx - bw / 2, y0 = h * .5f - bh / 2;
+    const ImU32 kT = C32(kText), kD = C32(kDim);
+    auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) { ScreenText(dl, f, size, x, y, c, t, align); };
+    float cx = w * .5f, bw = 1000 * u, bh = 520 * u, x0 = cx - bw / 2, y0 = h * .5f - bh / 2;
     dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(0, 0, 0, 200));
-    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), IM_COL32(14, 8, 24, 245), 10 * u);
-    dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), kP, 10 * u, 0, 3 * u);
-    text(s_head, 36 * u, cx, y0 + 34 * u, kT, v.title, .5f);
-    text(s_big, 72 * u, cx, y0 + 88 * u, kO, v.line, .5f);
-    if (v.note) { ImVec2 sz = s_body->CalcTextSizeA(26 * u, FLT_MAX, bw - 80 * u, v.note); dl->AddText(s_body, 26 * u, ImVec2(cx - sz.x / 2, y0 + 200 * u), kD, v.note, nullptr, bw - 80 * u); }
+    float top = ScreenPanel(dl, ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), v.title, u);
+    text(s_big, 64 * u, cx, top + 24 * u, C32(kGold), v.line, .5f);
+    if (v.note) { ImVec2 sz = s_body->CalcTextSizeA(26 * u, FLT_MAX, bw - 80 * u, v.note); dl->AddText(s_body, 26 * u, ImVec2(cx - sz.x / 2, top + 112 * u), kD, v.note, nullptr, bw - 80 * u); }
     if (v.progress >= 0) {
-        float px0 = x0 + 80 * u, px1 = x0 + bw - 80 * u, py = y0 + 290 * u;
-        dl->AddRectFilled(ImVec2(px0, py), ImVec2(px1, py + 26 * u), IM_COL32(60, 40, 80, 255), 6 * u);
-        dl->AddRectFilled(ImVec2(px0, py), ImVec2(px0 + (px1 - px0) * v.progress / 100.f, py + 26 * u), kP, 6 * u);
-        char pc[16]; snprintf(pc, sizeof pc, "%d%%", v.progress); text(s_head, 26 * u, cx, py + 36 * u, kT, pc, .5f);
+        float px0 = x0 + 80 * u, px1 = x0 + bw - 80 * u, py = top + 200 * u;
+        dl->AddRectFilled(ImVec2(px0, py), ImVec2(px1, py + 22 * u), C32(kRaised), 6 * u);
+        dl->AddRectFilled(ImVec2(px0, py), ImVec2(px0 + (px1 - px0) * v.progress / 100.f, py + 22 * u), C32(kGold), 6 * u);
+        char pc[16]; snprintf(pc, sizeof pc, "%d%%", v.progress); text(s_head, 26 * u, cx, py + 32 * u, kT, pc, .5f);
     }
-    float r[3][4] = {}; float gap = 30 * u, by = y0 + bh - 150 * u, tot = 0, bwid[3];
-    for (int i = 0; i < v.nbtn; i++) { bwid[i] = s_head->CalcTextSizeA(30 * u, FLT_MAX, 0, v.btn[i]).x + 70 * u; tot += bwid[i] + (i ? gap : 0); }
+    float r[3][4] = {}; float gap = 30 * u, by = y0 + bh - 140 * u, tot = 0, bwid[3];
+    for (int i = 0; i < v.nbtn; i++) { bwid[i] = s_btn->CalcTextSizeA(32 * u, FLT_MAX, 0, v.btn[i]).x + 90 * u; tot += bwid[i] + (i ? gap : 0); }
     float bx = cx - tot / 2;
     for (int i = 0; i < v.nbtn; i++) {
-        bool sel = i == v.sel; r[i][0] = bx; r[i][1] = by; r[i][2] = bx + bwid[i]; r[i][3] = by + 64 * u;
-        dl->AddRectFilled(ImVec2(r[i][0], r[i][1]), ImVec2(r[i][2], r[i][3]), sel ? kP : IM_COL32(50, 34, 70, 255), 8 * u);
-        text(s_head, 30 * u, (r[i][0] + r[i][2]) / 2, by + 15 * u, kT, v.btn[i], .5f);
+        r[i][0] = bx; r[i][1] = by; r[i][2] = bx + bwid[i]; r[i][3] = by + 62 * u;
+        ScreenButton(dl, ImVec2(r[i][0], r[i][1]), ImVec2(r[i][2], r[i][3]), v.btn[i], i == v.sel, u, 0x0b7a1u + i, 32 * u);
         bx += bwid[i] + gap;
     }
     UpdatePromptButtons(r, v.nbtn);
-    if (v.nbtn) text(s_body, 22 * u, cx, y0 + bh - 56 * u, kD, v.nbtn > 1 ? "D-pad / arrows: choose     A / Enter: OK     B / Esc: not now" : "A / Enter: OK", .5f);
+    if (v.nbtn) text(s_body, 22 * u, cx, y0 + bh - 52 * u, kD, v.nbtn > 1 ? "D-pad / arrows: choose     A / Enter: OK     B / Esc: not now" : "A / Enter: OK", .5f);
     // the mouse: hover picks, a click chooses (the game may hide its own pointer: ImGui draws one)
     POINT pt; HWND gw = GameWindow(); if (gw && GetCursorPos(&pt) && ScreenToClient(gw, &pt)) {
         RECT cr; GetClientRect(gw, &cr); float mx = cr.right > 0 ? pt.x * w / (float)cr.right : (float)pt.x, my = cr.bottom > 0 ? pt.y * h / (float)cr.bottom : (float)pt.y;
@@ -903,66 +953,112 @@ static void UpdateBox(float w, float h) {
 }
 
 
-// The Multiplayer screen (mp.cpp): full screen, in the split screen join screen's colours; rows to pick, or a name /
-// invite code to type (the on-screen keyboard only with a controller).
+// A teleport request (tp.cpp): a small panel at the right, in the menu's colours, that leaves the game playing. F6 (or
+// Back + Y) opens it for the keyboard, mouse or controller; Back + A and Back + B answer at once.
+void TpButtons(const float (*r)[4], int n);
+static void TpPanel(float w, float h) {
+    TpView v; TpGetView(&v); if (!v.ask && !v.out) return;
+    float u = h / 1080.f; if (u < .5f) u = .5f;
+    float pw = 520 * u, x0 = w - pw - 36 * u, y0 = h * .26f, pad = 22 * u;
+    bool kbm = !InputLastWasPadForOverlay();
+    char line[200], hint[160]; const char* title; const char* b0 = nullptr; const char* b1 = nullptr; int secs; float frac;
+    if (v.ask) {
+        title = "TELEPORT REQUEST"; snprintf(line, sizeof line, "%s wants to teleport to your location. Allow?", v.name);
+        b0 = "ACCEPT"; b1 = "DECLINE"; secs = v.secs; frac = v.secs / 15.f;
+        if (v.focus) snprintf(hint, sizeof hint, "%s", kbm ? "Arrows or click: choose    ENTER: OK    Y / N    ESC: close" : "D-pad: choose    A: OK    B: close");
+        else snprintf(hint, sizeof hint, "%s", kbm ? "F6: answer        Back+A: accept    Back+B: decline" : "Back+A: accept    Back+B: decline    Back+Y: more");
+    } else {
+        title = v.outState == 2 ? "TELEPORTING" : "TELEPORT REQUEST SENT";
+        if (v.outState == 2) snprintf(line, sizeof line, "%s said yes: on your way.", v.outName); else snprintf(line, sizeof line, "Waiting for %s to answer...", v.outName);
+        b0 = v.outState == 1 ? "CANCEL REQUEST" : nullptr; secs = v.outSecs; frac = v.outSecs / 15.f;
+        snprintf(hint, sizeof hint, "%s", v.outState != 1 ? "" : v.focus ? (kbm ? "ENTER or click: cancel    ESC: close" : "A: cancel    B: close") : (kbm ? "F6: cancel" : "Back+B: cancel"));
+    }
+    ImVec2 lt = s_body->CalcTextSizeA(26 * u, FLT_MAX, pw - pad * 2, line);
+    float headH = 54 * u, ph = headH + 18 * u + lt.y + 20 * u + (b0 ? 62 * u : 0) + 34 * u + (v.waiting ? 30 * u : 0) + 30 * u;
+    ImGui::SetNextWindowPos(ImVec2(x0, y0)); ImGui::SetNextWindowSize(ImVec2(pw, ph));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, kBg); ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12 * u);
+    ImGui::Begin("##tp", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + pw, y0 + headH), ImGui::GetColorU32(ImVec4(0.020f, 0.020f, 0.020f, 1)), 12 * u, ImDrawFlags_RoundCornersTop);
+    dl->AddRectFilled(ImVec2(x0, y0 + headH - 4 * u), ImVec2(x0 + pw, y0 + headH), ImGui::GetColorU32(kGold));
+    { float fs = 34 * u; ImVec2 ts = s_btn->CalcTextSizeA(fs, FLT_MAX, 0, title); BrushText(dl, s_btn, fs, ImVec2(x0 + pad, y0 + (headH - 4 * u - ts.y) * .5f), title, nullptr); }
+    if (v.focus) dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + pw, y0 + ph), ImGui::GetColorU32(kGold), 12 * u, 0, 3 * u);
+    float y = y0 + headH + 18 * u;
+    dl->AddText(s_body, 26 * u, ImVec2(x0 + pad, y), ImGui::GetColorU32(kText), line, nullptr, pw - pad * 2); y += lt.y + 20 * u;
+    float r[2][4] = {}; int nb = 0;
+    if (b0) {
+        float bw = b1 ? (pw - pad * 2 - 16 * u) / 2 : pw - pad * 2, bh = 50 * u;
+        const char* lab[2] = { b0, b1 };
+        for (int i = 0; i < (b1 ? 2 : 1); i++) {
+            ImVec2 a(x0 + pad + i * (bw + 16 * u), y), b(a.x + bw, y + bh); r[i][0] = a.x; r[i][1] = a.y; r[i][2] = b.x; r[i][3] = b.y; nb++;
+            bool sel = v.focus && v.choice == i;
+            if (sel) DrawBrush(dl, a, b, kGold, 0x7e1e90u + i);
+            else dl->AddRectFilled(a, b, ImGui::GetColorU32(kRaised), 8 * u);
+            float fs = 30 * u; ImVec2 ts = s_btn->CalcTextSizeA(fs, FLT_MAX, 0, lab[i]);
+            BrushText(dl, s_btn, fs, ImVec2(a.x + (bw - ts.x) * .5f, a.y + (bh - ts.y) * .5f), lab[i], nullptr);
+        }
+        y += bh + 12 * u;
+    }
+    TpButtons(r, nb);
+    if (secs > 0 && v.outState != 2) {      // the time left: a gold bar that runs down
+        float bx0 = x0 + pad, bx1 = x0 + pw - pad - 56 * u, by = y + 8 * u; if (frac > 1) frac = 1;
+        dl->AddRectFilled(ImVec2(bx0, by), ImVec2(bx1, by + 8 * u), ImGui::GetColorU32(kRaised), 4 * u);
+        dl->AddRectFilled(ImVec2(bx0, by), ImVec2(bx0 + (bx1 - bx0) * frac, by + 8 * u), ImGui::GetColorU32(kGold), 4 * u);
+        char st[16]; snprintf(st, sizeof st, "%d s", secs); dl->AddText(s_head, 24 * u, ImVec2(bx1 + 12 * u, y - 2 * u), ImGui::GetColorU32(kDim), st);
+    }
+    y += 30 * u;
+    if (v.waiting) { char wt[64]; snprintf(wt, sizeof wt, "%d more request%s waiting", v.waiting, v.waiting == 1 ? "" : "s"); dl->AddText(s_body, 22 * u, ImVec2(x0 + pad, y), ImGui::GetColorU32(kGold), wt); y += 30 * u; }
+    if (*hint) dl->AddText(s_body, 21 * u, ImVec2(x0 + pad, y), ImGui::GetColorU32(kDim), hint);
+    ImGui::End(); ImGui::PopStyleVar(); ImGui::PopStyleColor();
+    if (v.focus && kbm) {   // the mouse: ImGui draws the pointer (the game hides its own while playing)
+        POINT pt; HWND gw = GameWindow(); if (gw && GetCursorPos(&pt) && ScreenToClient(gw, &pt)) {
+            RECT cr; GetClientRect(gw, &cr); float mx = cr.right > 0 ? pt.x * w / (float)cr.right : (float)pt.x, my = cr.bottom > 0 ? pt.y * h / (float)cr.bottom : (float)pt.y;
+            ImGui::GetIO().AddMousePosEvent(mx, my); }
+    }
+}
+
+// The Multiplayer screen (mp.cpp): a panel like the menu's (F10); rows to pick, or a name / invite code to type (the
+// on-screen keyboard only with a controller).
 static void MpScreen(float w, float h) {
     MpViewData v; MpView(&v);
     ImDrawList* dl = ImGui::GetForegroundDrawList(); float u = h / 1080.f; if (u < .5f) u = .5f;
-    dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(12, 6, 20, 248));
-    const ImU32 kT = IM_COL32(245, 242, 250, 255), kD = IM_COL32(170, 160, 190, 255), kP = IM_COL32(255, 46, 135, 255), kO = IM_COL32(255, 176, 0, 255);
-    auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) {
-        ImVec2 sz = f->CalcTextSizeA(size, FLT_MAX, 0, t); dl->AddText(f, size, ImVec2(x - sz.x * align, y), c, t); };
-    float cx = w * .5f, top = h * .12f, bw = 1100 * u;
-    if (bw > w - 80 * u) bw = w - 80 * u;
-    text(s_big, 76 * u, cx, top, kP, v.title ? v.title : "MULTIPLAYER", .5f);
-    { ImVec2 sz = s_body->CalcTextSizeA(30 * u, FLT_MAX, bw, v.sub); dl->AddText(s_body, 30 * u, ImVec2(cx - sz.x / 2, top + 100 * u), kT, v.sub, nullptr, bw); }
-    float y = top + 190 * u;
+    const ImU32 kT = C32(kText), kD = C32(kDim);
+    auto text = [&](ImFont* f, float size, float x, float y, ImU32 c, const char* t, float align) { ScreenText(dl, f, size, x, y, c, t, align); };
+    dl->AddRectFilled(ImVec2(0, 0), ImVec2(w, h), IM_COL32(0, 0, 0, 210));
+    float cx = w * .5f, bw = 1100 * u, pw = 1240 * u;
+    if (pw > w - 40 * u) pw = w - 40 * u; if (bw > pw - 80 * u) bw = pw - 80 * u;
+    float top = ScreenPanel(dl, ImVec2(cx - pw / 2, h * .05f), ImVec2(cx + pw / 2, h * .95f), v.title ? v.title : "MULTIPLAYER", u) + 24 * u;
+    ImVec2 ssz = s_body->CalcTextSizeA(30 * u, FLT_MAX, bw, v.sub); dl->AddText(s_body, 30 * u, ImVec2(cx - ssz.x / 2, top), kT, v.sub, nullptr, bw);
+    float y = top + (ssz.y > 40 * u ? ssz.y : 40 * u) + 36 * u;
     float rects[10][4] = {}; int nr = 0;
     if (v.entry) {
         char shown[48]; snprintf(shown, sizeof shown, "%s%s", v.text, (GetTickCount() / 500) & 1 ? "_" : " ");
         text(s_head, 28 * u, cx, y, kD, v.entryLabel, .5f);
-        float ew = 700 * u; dl->AddRectFilled(ImVec2(cx - ew / 2, y + 44 * u), ImVec2(cx + ew / 2, y + 108 * u), IM_COL32(30, 18, 45, 255), 8 * u);
-        dl->AddRect(ImVec2(cx - ew / 2, y + 44 * u), ImVec2(cx + ew / 2, y + 108 * u), kP, 8 * u, 0, 2 * u);
+        float ew = 700 * u; dl->AddRectFilled(ImVec2(cx - ew / 2, y + 44 * u), ImVec2(cx + ew / 2, y + 108 * u), C32(kRaised), 8 * u);
+        dl->AddRect(ImVec2(cx - ew / 2, y + 44 * u), ImVec2(cx + ew / 2, y + 108 * u), C32(kGold), 8 * u, 0, 2 * u);
         text(s_body, 40 * u, cx, y + 52 * u, kT, shown, .5f);
-        if (v.osk) {
-            float kw = 78 * u, kh = 64 * u, kx = cx - 5 * kw, ky = y + 140 * u;
-            extern const char* const kOskRows[4];
-            for (int r = 0; r < 4; r++) for (int c = 0; c < 10; c++) {
-                ImVec2 k0(kx + c * kw, ky + r * kh), k1(k0.x + kw - 6 * u, k0.y + kh - 6 * u); bool at = r == v.kr && c == v.kc;
-                dl->AddRectFilled(k0, k1, at ? kP : IM_COL32(45, 30, 60, 255), 6 * u);
-                char ch1[2] = { kOskRows[r][c], 0 }; if (!v.caps && ch1[0] >= 'A' && ch1[0] <= 'Z') ch1[0] += 32;
-                text(s_head, 34 * u, (k0.x + k1.x) * .5f, k0.y + 13 * u, kT, ch1, .5f);
-            }
-            static const char* acts[] = { "abc", "SPACE", "DELETE", "DONE" }; static const int from[] = { 0, 2, 5, 7 }, to[] = { 2, 5, 7, 10 };
-            for (int i = 0; i < 4; i++) {
-                ImVec2 k0(kx + from[i] * kw, ky + 4 * kh), k1(kx + to[i] * kw - 6 * u, k0.y + kh - 6 * u); bool at = v.kr == 4 && v.kc >= from[i] && v.kc < to[i];
-                dl->AddRectFilled(k0, k1, at ? kP : i == 3 ? IM_COL32(40, 110, 70, 255) : IM_COL32(45, 30, 60, 255), 6 * u);
-                text(s_head, 28 * u, (k0.x + k1.x) * .5f, k0.y + 16 * u, kT, i == 0 && !v.caps ? "ABC" : acts[i], .5f);
-            }
-        }
+        if (v.osk) { float kw = 78 * u, kh = 64 * u; ScreenKeys(dl, cx - 5 * kw, y + 140 * u, kw, kh, u, v.kr, v.kc, v.caps, 34 * u, 6 * u); }
     } else {
-        float rh = 66 * u, x0 = cx - bw / 2, x1 = cx + bw / 2;
+        float rh = 62 * u, x0 = cx - bw / 2, x1 = cx + bw / 2;
         for (int i = 0; i < v.n; i++) {
             const MpRowView& r = v.rows[i]; float ry = y + i * (rh + 8 * u);
             rects[nr][0] = x0; rects[nr][1] = ry; rects[nr][2] = x1; rects[nr][3] = ry + rh; nr++;
-            dl->AddRectFilled(ImVec2(x0, ry), ImVec2(x1, ry + rh), r.sel ? kP : IM_COL32(40, 24, 56, 235), 8 * u);
-            ImU32 c = r.on ? kT : IM_COL32(120, 110, 135, 255);
-            text(s_head, 32 * u, x0 + 28 * u, ry + 15 * u, c, r.label, 0);
+            if (r.sel) DrawBrush(dl, ImVec2(x0, ry), ImVec2(x1, ry + rh), kGold, 0x3b9e0u + i * 7);
+            else dl->AddRectFilled(ImVec2(x0, ry), ImVec2(x1, ry + rh), C32(kPanel), 8 * u);
+            float fs = 32 * u; ImVec2 ts = s_btn->CalcTextSizeA(fs, FLT_MAX, 0, r.label); ImVec2 lp(x0 + 28 * u, ry + (rh - ts.y) * .5f);
+            if (r.on) BrushText(dl, s_btn, fs, lp, r.label, nullptr); else dl->AddText(s_btn, fs, lp, C32(kDim, 0.6f), r.label);
             if (r.value[0] || r.arrows) {
                 char val[96]; snprintf(val, sizeof val, r.arrows && r.on ? "<   %s   >" : "%s", r.value);
-                text(s_body, 28 * u, x1 - 28 * u, ry + 18 * u, r.sel ? kT : kO, val, 1);
+                ImVec2 vs = s_head->CalcTextSizeA(28 * u, FLT_MAX, 0, val); ImVec2 vp(x1 - 28 * u - vs.x - (r.sel ? BrushTail(x1 - x0, rh) * 0.6f : 0), ry + (rh - vs.y) * .5f);
+                if (r.sel) BrushText(dl, s_head, 28 * u, vp, val, nullptr); else dl->AddText(s_head, 28 * u, vp, C32(kGold), val);
             }
         }
         if (v.more) text(s_head, 30 * u, cx, y + v.n * (rh + 8 * u), kD, "...", .5f);
     }
     MpRowRects(rects, nr);
-    if (v.status[0]) { ImVec2 sz = s_body->CalcTextSizeA(26 * u, FLT_MAX, bw, v.status); dl->AddText(s_body, 26 * u, ImVec2(cx - sz.x / 2, h * .80f), kD, v.status, nullptr, bw); }
-    if (v.hint) text(s_head, 30 * u, cx, h * .88f, kO, v.hint, .5f);
-    if (!v.pad) {   // the mouse: ImGui draws the pointer (the game may hide its own)
-        POINT pt; HWND gw = GameWindow(); if (gw && GetCursorPos(&pt) && ScreenToClient(gw, &pt)) {
-            RECT cr; GetClientRect(gw, &cr); float mx = cr.right > 0 ? pt.x * w / (float)cr.right : (float)pt.x, my = cr.bottom > 0 ? pt.y * h / (float)cr.bottom : (float)pt.y;
-            ImGui::GetIO().AddMousePosEvent(mx, my); }
-    }
+    if (v.status[0]) { ImVec2 sz = s_body->CalcTextSizeA(26 * u, FLT_MAX, bw, v.status); dl->AddText(s_body, 26 * u, ImVec2(cx - sz.x / 2, h * .95f - 132 * u - (sz.y > 34 * u ? sz.y - 34 * u : 0)), kD, v.status, nullptr, bw); }
+    if (v.hint) text(s_body, 26 * u, cx, h * .95f - 58 * u, kD, v.hint, .5f);
+    if (!v.pad) ScreenPointer(w, h);
 }
 
 void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
@@ -979,20 +1075,22 @@ void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     extern bool SplitReadyBoard(int*, int*, int*); int rt, rm, rme; bool board = SplitReadyBoard(&rt, &rm, &rme);
     extern bool UpdatePromptOpen(); bool upd = UpdatePromptOpen() && !open && !join && !pick;
     bool mp = MpOpen() && !open && !join && !pick && !upd;
-    if (!open && !cfg.showFps && !toast && !join && !board && !pick && !upd && !mp) return;
+    extern bool TpPanelShown(); extern bool TpFocused(); bool tp = TpPanelShown() && !open && !join && !pick && !upd && !mp;
+    if (!open && !cfg.showFps && !toast && !join && !board && !pick && !upd && !mp && !tp) return;
     ImGuiIO& io = ImGui::GetIO(); io.DisplaySize = ImVec2((float)w, (float)h);
     static LARGE_INTEGER f, last; if (!f.QuadPart) QueryPerformanceFrequency(&f); LARGE_INTEGER now; QueryPerformanceCounter(&now);
     io.DeltaTime = last.QuadPart ? (float)((now.QuadPart - last.QuadPart) / (double)f.QuadPart) : 1 / 60.f; if (io.DeltaTime <= 0 || io.DeltaTime > 1) io.DeltaTime = 1 / 60.f; last = now;
     s_scale = h / 1080.0f; if (s_scale < 0.75f) s_scale = 0.75f; io.FontGlobalScale = s_scale * 0.62f;
     if (open) FeedInput(w, h); else { io.AddMousePosEvent(-FLT_MAX, -FLT_MAX); }
     extern bool MpUsingPad();
-    io.MouseDrawCursor = open || upd || (mp && !MpUsingPad());
+    io.MouseDrawCursor = open || upd || (mp && !MpUsingPad()) || (tp && TpFocused() && !InputLastWasPadForOverlay());
     ImGui_ImplDX11_NewFrame(); ImGui::NewFrame();
     if (open) Menu(w, h);
     if (join) JoinScreen((float)w, (float)h);
     if (pick) StoryPicker((float)w, (float)h);
     if (upd) UpdateBox((float)w, (float)h);
     if (mp) { MpScreen((float)w, (float)h); }
+    if (tp) TpPanel((float)w, (float)h);
     if (board && !open) ReadyBoard(w, h);
     s_menuShown = open;
     if (cfg.showFps) FpsCounter(w);

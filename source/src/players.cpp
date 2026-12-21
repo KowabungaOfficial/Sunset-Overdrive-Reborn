@@ -230,6 +230,10 @@ static void Hook_StartMission(void* ms, void* def, bool flag) {
     }
     o_StartMission(ms, def, flag);
     if (gameMode == 1 && !byNetwork) s_chaosStartAt = GetTickCount64();
+    if (gameMode != 1 && !byNetwork && LinkRole() == 1 && name && strncmp(name, "RS_", 3) && strncmp(name, "COLL_", 5) && !strstr(name, "CHALLENGE")) {
+        size_t l = strlen(name);      // a story mission or side quest in the host's world: teleport requests go to the host only (tp.cpp)
+        if ((l > 8 && !strcmp(name + l - 8, "_MISSION")) || (l > 6 && !strcmp(name + l - 6, "_QUEST"))) { extern void TpMissionStarted(const char*); TpMissionStarted(name); }
+    }
     if (gameMode != 1 && !byNetwork) { extern void FastForwardStarted(void*, const char*); FastForwardStarted(ms, name); }     // ff.cpp
 }
 static bool Matches(uint32_t rva, const char* hex) {

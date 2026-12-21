@@ -23,7 +23,7 @@ with the game's own multiplayer icon) and the game's own multiplayer page behind
 multiplayer actions as its list).
 
 Usage: menupatch.py pause_options.gfx lobby_options.gfx out.h [uimanageras3.swf title.gfx POIs.gfx HUD.gfx
-       Vanity_2.swf Map.gfx PauseShell.gfx Multiplayer.gfx]
+       Vanity_2.swf Map.gfx PauseShell.gfx Multiplayer.gfx Radar.gfx]
 """
 import struct, sys, zlib, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -55,6 +55,7 @@ ROWS_VIDEO = [      # Advanced Video page
     ('hudcracks',  'HUD Screen Cracks',        ['Off', 'On']),
     ('showfps',    'Frame Rate Counter',       ['Off', 'On', 'With Frame Time']),
     ('vulkan',     'Graphics API (Restart)',   ['DirectX 11', 'Vulkan']),
+    ('stutter',    'SSD Stutter Fix (Restart)', ['Off', 'With DirectX 11', 'Always']),
     ('nomblur',    'Motion Blur Off Everywhere (Restart)', ['Off', 'On']),
     ('radialblur', 'Radial Blur',              ['Off', 'On']),
 ]
@@ -99,6 +100,7 @@ ROWS_DISPLAY = [
     ('taasharp',   'TAA Sharpness',            ['Off'] + [str(v) for v in range(10, 101, 10)], {'after': ('VIDEO_ANTI_ALIASING_INDEX', 'VIDEO_VSYNC_INDEX'), 'slider': True}),
     ('monitor',    'Monitor',                  None),
     ('renderscale', 'Render Scale',            ['50%', '67%', '75%', '85%', '100%', '125%', '150%', '200%']),
+    ('taasmaa',    'SMAA Fallback (TAA)',      ['Off', 'On']),
     ('windowmode', 'Window Mode',              ['Use Display Mode', 'Borderless Fullscreen', 'Window'], {'after': ('VIDEO_DISPLAY_MODE_INDEX', 'VIDEO_ANTI_ALIASING_INDEX')}),
 ]
 _NO = set(os.environ.get('MENUPATCH_NO', '').split(','))     # testing: leave parts out (slider, controller, dpad, replace, after, optskip)
@@ -1234,6 +1236,148 @@ class Patch:
         s.patch_body(mpp, [(ps[0] + ps[3], C.build())], 4)
         return s
 
+    # ---- the HUD's minimap (ui/export/HUD/Radar.gfx): the other players (2.14). The radar is the game's own: it moves
+    # and turns its map (map_terrain) under the player's arrow in the middle. Every frame the radar now asks the mod what
+    # to draw for the other players, telling it how the map lies (map_terrain's matrix: the map's own units to the
+    # radar's; and map_proxy_holder's inside it) and how big the circle is (mask_map's width). It draws what it gets in
+    # a layer of its own just under the player's arrow, so the marks tilt and scale with the radar, under its ring:
+    #   ctor: addEventListener('enterFrame', SorRadar)
+    #   SorRadar: m = map_terrain.transform.matrix; h = map_terrain.getChildByName('map_proxy_holder').transform.matrix
+    #     d = localize('SOR_RADAR|' + m.a .. m.ty + '|' + h.a .. h.ty + '|' + mask_map.width)   ("=": unchanged)
+    #     L = getChildByName('sorLayer') (made once: a MovieClip at the player's arrow's index)
+    #     for i in 0..7: c = L.getChildByName('p' + i) (made once: a MovieClip with text fields t, the number, and d)
+    #       f = record i (fields split by \x1f): kind, x, y, colour, number, radius, triangle A (6 numbers or ''),
+    #           triangle B (6 or ''), ring radius (or ''), label, label y
+    #       kind 0 or no record: c hidden. Else c at x, y: triangle A (the edge arrow) and the disc in the colour with a
+    #       dark outline, triangle B (above / below) in white, a white ring (tracked), the number on the disc, the label.
+    def build_radar(s):
+        a = s.a
+        s.pubns = next(i for i, ns in enumerate(a.nss) if ns and ns[0] == 0x16 and a.s(ns[1]) == '')
+        s.class_traits = {}
+        ci = s.find_class('Radar', 'HUDElement'); s.ci = ci
+        Q = s.qname
+        def q(op_, nm):
+            try: return s.harvest_any(op_, nm)
+            except SystemExit: return Q(nm)
+        G = lambda nm: q('getproperty', nm); S = lambda nm: q('setproperty', nm)
+        CP = lambda nm: q('callproperty', nm); CV = lambda nm: q('callpropvoid', nm)
+        EI = s.harvest_any('getlex', 'ExternalInterface'); CALL = s.harvest_any('callproperty', 'call')
+        MC = s.find_qn('MovieClip', 'flash.display')
+        TF = s.pkg_qname('flash.text', 'TextField'); TFM = s.pkg_qname('flash.text', 'TextFormat')
+        RT = next(ops[0] for m in s.P.bodies for at, c, ops, ln in instrs(a, s.code(m)) if c == 0x66 and a.mn(ops[0]) == '[runtime]')
+        terrain, mask, player = s.var_mn(ci, 'map_terrain'), s.var_mn(ci, 'mask_map'), s.var_mn(ci, 'player')
+        ctor = s.P.inst[ci]['iinit']; ins = instrs(a, s.code(ctor))
+        mi = s.new_method('SorRadar', 1, 16, s.P.bodies[s.method_of(ci, 'UpdateFOV')])
+        M, H, D, L, R, I, C, F, GR, T1 = 2, 3, 4, 5, 6, 7, 8, 9, 10, 11
+        A = Asm(); A.op('getlocal0'); A.op('pushscope')
+        def color(v): A.op('pushshort', v >> 8); A.op('pushbyte', 8); A.op('lshift'); A.op('pushshort', v & 0xff); A.op('bitor')
+        A.op('getlocal0'); A.op('getproperty', terrain); A.op('getproperty', G('transform')); A.op('getproperty', G('matrix')); A.op('setlocal', M)
+        A.op('getlocal0'); A.op('getproperty', terrain); A.op('pushstring', s.string('map_proxy_holder')); A.op('callproperty', CP('getChildByName'), 1); A.op('setlocal', H)
+        A.op('getlocal', H); A.op('iffalse', 'noh'); A.op('getlocal', H); A.op('getproperty', G('transform')); A.op('getproperty', G('matrix')); A.op('setlocal', H); A.label('noh')
+        A.op('getlex', EI); A.op('pushstring', s.string('localize')); A.op('pushstring', s.string('SOR_RADAR'))
+        for src in (M, H):
+            for k in ('a', 'b', 'c', 'd', 'tx', 'ty'):
+                A.op('pushstring', s.string('|')); A.op('add')
+                if src == H:      # (no holder: 0)
+                    A.op('getlocal', H); A.op('iftrue', 'h' + k); A.op('pushbyte', 0); A.op('jump', 'e' + k); A.label('h' + k)
+                    A.op('getlocal', H); A.op('getproperty', G(k)); A.label('e' + k)
+                else: A.op('getlocal', src); A.op('getproperty', G(k))
+                A.op('add')
+        A.op('pushstring', s.string('|')); A.op('add'); A.op('getlocal0'); A.op('getproperty', mask); A.op('getproperty', G('width')); A.op('add')
+        A.op('callproperty', CALL, 2); A.op('coerce_s'); A.op('setlocal', D)
+        A.op('getlocal', D); A.op('pushstring', s.string('=')); A.op('ifne', 'go'); A.op('returnvoid'); A.label('go')
+        # the layer, once
+        A.op('getlocal0'); A.op('pushstring', s.string('sorLayer')); A.op('callproperty', CP('getChildByName'), 1); A.op('setlocal', L)
+        A.op('getlocal', L); A.op('iftrue', 'haveL')
+        A.op('findpropstrict', MC); A.op('constructprop', MC, 0); A.op('setlocal', L)
+        A.op('getlocal', L); A.op('pushstring', s.string('sorLayer')); A.op('setproperty', S('name'))
+        A.op('getlocal', L); A.op('pushfalse'); A.op('setproperty', S('mouseEnabled'))
+        A.op('getlocal', L); A.op('pushfalse'); A.op('setproperty', S('mouseChildren'))
+        A.op('getlocal0'); A.op('getlocal', L); A.op('getlocal0'); A.op('getlocal0'); A.op('getproperty', player); A.op('callproperty', CP('getChildIndex'), 1)
+        A.op('callpropvoid', CV('addChildAt'), 2)
+        A.label('haveL')
+        A.op('getlocal', D); A.op('pushstring', s.string('\x1e')); A.op('callproperty', Q('split'), 1); A.op('setlocal', R)
+        A.op('pushbyte', 0); A.op('setlocal', I)
+        A.label('loop'); A.op('label')
+        A.op('getlocal', I); A.op('pushbyte', 8); A.op('ifge', 'done')
+        A.op('getlocal', L); A.op('pushstring', s.string('p')); A.op('getlocal', I); A.op('add'); A.op('callproperty', CP('getChildByName'), 1); A.op('setlocal', C)
+        A.op('getlocal', I); A.op('getlocal', R); A.op('getproperty', Q('length')); A.op('ifge', 'hide')
+        A.op('getlocal', R); A.op('getlocal', I); A.op('getproperty', RT); A.op('pushstring', s.string('\x1f')); A.op('callproperty', Q('split'), 1); A.op('setlocal', F)
+        A.op('getlocal', F); A.op('getproperty', Q('length')); A.op('pushbyte', 21); A.op('iflt', 'hide')
+        def fld(k): A.op('getlocal', F); A.op('pushbyte', k); A.op('getproperty', RT)
+        def num(k): fld(k); A.op('convert_d')
+        fld(0); A.op('pushstring', s.string('0')); A.op('ifeq', 'hide')
+        A.op('getlocal', C); A.op('iftrue', 'made')
+        A.op('findpropstrict', MC); A.op('constructprop', MC, 0); A.op('setlocal', C)
+        A.op('getlocal', C); A.op('pushstring', s.string('p')); A.op('getlocal', I); A.op('add'); A.op('setproperty', S('name'))
+        A.op('getlocal', C); A.op('pushfalse'); A.op('setproperty', S('mouseEnabled'))
+        A.op('getlocal', C); A.op('pushfalse'); A.op('setproperty', S('mouseChildren'))
+        A.op('getlocal', L); A.op('getlocal', C); A.op('callpropvoid', CV('addChild'), 1)
+        for nm, size, col in (('t', 11, 0x101010), ('d', 12, 0xffffff)):
+            A.op('findpropstrict', TF); A.op('constructprop', TF, 0); A.op('setlocal', T1)
+            A.op('getlocal', T1); A.op('pushstring', s.string(nm)); A.op('setproperty', S('name'))
+            A.op('getlocal', T1); A.op('findpropstrict', TFM); A.op('pushstring', s.string('$StandardFont')); A.op('pushbyte', size)
+            color(col); A.op('pushtrue'); A.op('constructprop', TFM, 4); A.op('setproperty', S('defaultTextFormat'))
+            A.op('getlocal', T1); A.op('pushtrue'); A.op('setproperty', S('embedFonts'))
+            A.op('getlocal', T1); A.op('pushfalse'); A.op('setproperty', S('selectable'))
+            A.op('getlocal', T1); A.op('pushfalse'); A.op('setproperty', S('mouseEnabled'))
+            A.op('getlocal', T1); A.op('pushstring', s.string('left')); A.op('setproperty', S('autoSize'))
+            if nm == 'd':
+                A.op('getlocal', T1); A.op('pushtrue'); A.op('setproperty', S('background'))
+                A.op('getlocal', T1); A.op('pushbyte', 0); A.op('setproperty', S('backgroundColor'))
+            A.op('getlocal', C); A.op('getlocal', T1); A.op('callpropvoid', CV('addChild'), 1)
+        A.label('made')
+        A.op('getlocal', C); num(1); A.op('setproperty', S('x'))
+        A.op('getlocal', C); num(2); A.op('setproperty', S('y'))
+        A.op('getlocal', C); A.op('pushtrue'); A.op('setproperty', S('visible'))
+        A.op('getlocal', C); A.op('getproperty', G('graphics')); A.op('setlocal', GR)
+        def g(nm, n): A.op('callpropvoid', CV(nm), n)
+        A.op('getlocal', GR); g('clear', 0)
+        A.op('getlocal', GR); A.op('pushbyte', 3); A.op('pushbyte', 2); A.op('divide'); A.op('pushbyte', 0); A.op('pushbyte', 85); A.op('pushbyte', 100); A.op('divide'); g('lineStyle', 3)
+        def tri(k, white, lab):
+            fld(k); A.op('pushstring', s.string('')); A.op('ifeq', lab)
+            A.op('getlocal', GR)
+            if white: color(0xffffff)
+            else: fld(3); A.op('convert_u')
+            g('beginFill', 1)
+            A.op('getlocal', GR); num(k); num(k + 1); g('moveTo', 2)
+            A.op('getlocal', GR); num(k + 2); num(k + 3); g('lineTo', 2)
+            A.op('getlocal', GR); num(k + 4); num(k + 5); g('lineTo', 2)
+            A.op('getlocal', GR); num(k); num(k + 1); g('lineTo', 2)
+            A.op('getlocal', GR); g('endFill', 0)
+            A.label(lab)
+        tri(6, False, 'noA')
+        A.op('getlocal', GR); fld(3); A.op('convert_u'); g('beginFill', 1)
+        A.op('getlocal', GR); A.op('pushbyte', 0); A.op('pushbyte', 0); num(5); g('drawCircle', 3)
+        A.op('getlocal', GR); g('endFill', 0)
+        tri(12, True, 'noB')
+        fld(18); A.op('pushstring', s.string('')); A.op('ifeq', 'noRing')
+        A.op('getlocal', GR); A.op('pushbyte', 2); color(0xffffff); A.op('pushbyte', 1); g('lineStyle', 3)
+        A.op('getlocal', GR); A.op('pushbyte', 0); A.op('pushbyte', 0); num(18); g('drawCircle', 3)
+        A.label('noRing')
+        A.op('getlocal', C); A.op('pushstring', s.string('t')); A.op('callproperty', CP('getChildByName'), 1); A.op('setlocal', T1)
+        A.op('getlocal', T1); fld(4); A.op('setproperty', S('text'))
+        A.op('getlocal', T1); A.op('getlocal', T1); A.op('getproperty', G('width')); A.op('pushbyte', 2); A.op('divide'); A.op('negate'); A.op('setproperty', S('x'))
+        A.op('getlocal', T1); A.op('getlocal', T1); A.op('getproperty', G('height')); A.op('pushbyte', 2); A.op('divide'); A.op('negate'); A.op('setproperty', S('y'))
+        A.op('getlocal', C); A.op('pushstring', s.string('d')); A.op('callproperty', CP('getChildByName'), 1); A.op('setlocal', T1)
+        A.op('getlocal', T1); fld(19); A.op('setproperty', S('text'))
+        A.op('getlocal', T1); fld(19); A.op('pushstring', s.string('')); A.op('equals'); A.op('not'); A.op('setproperty', S('visible'))
+        A.op('getlocal', T1); A.op('getlocal', T1); A.op('getproperty', G('width')); A.op('pushbyte', 2); A.op('divide'); A.op('negate'); A.op('setproperty', S('x'))
+        A.op('getlocal', T1); num(20); A.op('setproperty', S('y'))
+        A.op('jump', 'next')
+        A.label('hide')
+        A.op('getlocal', C); A.op('iffalse', 'next'); A.op('getlocal', C); A.op('pushfalse'); A.op('setproperty', S('visible'))
+        A.label('next')
+        A.op('inclocal_i', I); A.op('jump', 'loop')
+        A.label('done'); A.op('returnvoid')
+        s.set_body(mi, A.build(), 16)
+        # the constructor: SorRadar every frame
+        ret = [x for x in ins if x[1] == 0x47][-1]
+        B = Asm(); B.op('getlocal0'); B.op('pushstring', s.string('enterFrame')); B.op('getlocal0'); B.op('getproperty', Q('SorRadar'))
+        B.op('callpropvoid', CV('addEventListener'), 2)
+        s.patch_body(ctor, [(ret[0], B.build())], extra_stack=4)
+        return s
+
     def var_mn(s, ci, name):
         """The multiname of a var or const the class declares (its own namespace)."""
         for tr in s.a.inst[ci]['traits']:
@@ -1731,9 +1875,9 @@ def apply(data, edits):
     out += data[cur:]
     return bytes(out)
 
-def make(path, wheel_only=False, title=False, pois=False, hud=False, vanity=False, map_=False, shell=False, mppage=False):
+def make(path, wheel_only=False, title=False, pois=False, hud=False, vanity=False, map_=False, shell=False, mppage=False, radar=False):
     data = open(path, 'rb').read()
-    p = Patch(data).build_mppage() if mppage else Patch(data).build_pauseshell() if shell else Patch(data).build_map() if map_ else Patch(data).build_vanity() if vanity else Patch(data).build_hud() if hud else Patch(data).build_pois() if pois else Patch(data).build_title() if title else Patch(data).build(wheel_only)
+    p = Patch(data).build_radar() if radar else Patch(data).build_mppage() if mppage else Patch(data).build_pauseshell() if shell else Patch(data).build_map() if map_ else Patch(data).build_vanity() if vanity else Patch(data).build_hud() if hud else Patch(data).build_pois() if pois else Patch(data).build_title() if title else Patch(data).build(wheel_only)
     edits = p.finish()
     new = apply(data, edits)
     # check: the result parses and the new code disassembles cleanly
@@ -1759,6 +1903,7 @@ def main():
     map_ = sys.argv[9] if len(sys.argv) > 9 else None      # ui/export/pause/Map.gfx
     shell = sys.argv[10] if len(sys.argv) > 10 else None   # ui/export/PauseShell.gfx
     mppage = sys.argv[11] if len(sys.argv) > 11 else None  # ui/export/pause/Multiplayer.gfx
+    radar = sys.argv[12] if len(sys.argv) > 12 else None   # ui/export/HUD/Radar.gfx
     lines = ['// Generated by source/tools/menupatch.py from the game\'s own Options menu files. Do not edit.',
              '// Each entry: the file it fits (size, CRC-32) and the edits (offset, bytes removed, bytes inserted).',
              '#pragma once', '#include <stdint.h>', '',
@@ -1766,8 +1911,8 @@ def main():
              'struct MenuPatch { const char* name; uint32_t size, crc, newSize; int edits; const MenuEdit* list; };',
              'struct MenuRow { const char* group; const char* key; const char* title; int values; const char* const* labels; };', '']
     patches = []
-    for name, path in (('pause', pause), ('lobby', lobby)) + ((('root', root),) if root else ()) + ((('title', title),) if title else ()) + ((('pois', pois),) if pois else ()) + ((('hud', hud),) if hud else ()) + ((('vanity', vanity),) if vanity else ()) + ((('map', map_),) if map_ else ()) + ((('shell', shell),) if shell else ()) + ((('mppage', mppage),) if mppage else ()):
-        data, edits, new = make(path, name == 'root', name == 'title', name == 'pois', name == 'hud', name == 'vanity', name == 'map', name == 'shell', name == 'mppage')
+    for name, path in (('pause', pause), ('lobby', lobby)) + ((('root', root),) if root else ()) + ((('title', title),) if title else ()) + ((('pois', pois),) if pois else ()) + ((('hud', hud),) if hud else ()) + ((('vanity', vanity),) if vanity else ()) + ((('map', map_),) if map_ else ()) + ((('shell', shell),) if shell else ()) + ((('mppage', mppage),) if mppage else ()) + ((('radar', radar),) if radar else ()):
+        data, edits, new = make(path, name == 'root', name == 'title', name == 'pois', name == 'hud', name == 'vanity', name == 'map', name == 'shell', name == 'mppage', name == 'radar')
         for i, (o, l, n) in enumerate(edits):
             lines.append('static const uint8_t k_%s_%d[] = { %s };' % (name, i, cbytes(n) or '0'))
         lines.append('static const MenuEdit k_%s_edits[] = {' % name)
