@@ -13,8 +13,9 @@
 //     (2 ms) of each frame on it; past that they wait for the next frame (at most 4 ms), so a burst is spread over a few
 //     frames. Never the main thread or the thread that presents, nor during a loading screen (a long frame).
 //  3. Read-backs: the game reads small results back from the GPU every frame (Map READ of a staging buffer), which on
-//     DirectX 11 waits for the GPU to finish everything before it (35 to 150 ms hitches). The read now waits at most
-//     StutterReadbackWaitMs (12 ms) for the new result, else gets the last finished one (a frame older).
+//     DirectX 11 waits for the GPU to finish everything before it (35 to 150 ms hitches). The read now sends the GPU
+//     the work waiting for it, waits at most StutterReadbackWaitMs (12 ms) for the new result, else gets the last
+//     finished one (a frame older); if results keep coming late, the read-backs are left to the game (issue #51).
 //  4. Shader cache: the game's shaders are noted in SunsetOverdriveReborn_shadercache.bin; at start-up they are all made
 //     on a thread of their own, and when the game asks for one it already has, it gets that one (DirectX 11 drivers make
 //     the same shader again at full cost), so a new part of the city does not stop to make its shaders.
@@ -104,6 +105,29 @@ void StutterCreateEnd(void* t) { delete (BgTimer*)t; }
 struct Shadow { std::vector<BYTE> data; UINT size = 0; bool valid = false, mapped = false; };
 static SRWLOCK s_rbLock = SRWLOCK_INIT; static std::unordered_map<ID3D11Resource*, Shadow>* s_rb;
 static volatile LONG64 s_rbFresh = 0, s_rbOld = 0, s_rbBlock = 0;
+// The game reads back two small results a frame and paces itself by them (a result from a frame before makes it hold
+// back: 215 fps fell to 124 when one of the two came a frame late). So a result is waited for, and:
+//  - the work waiting to go to the GPU is sent first (Flush). A read that does not wait does not send it on every
+//    driver, and then the result could not come in time: every read ran out its wait and got an old result, and the
+//    game stayed at 40 to 50 fps with the GPU half idle (issue #51).
+//  - if results still come late in more than a quarter of the reads over 2 s, the read-backs are left as the game
+//    makes them (waiting, as without the fix) for the rest of the session.
+static bool s_rbAside = false; static double s_rbWinT0 = 0; static int s_rbWinMaps = 0, s_rbWinOld = 0; static LONG64 s_rbFlushFrame = -1;
+#ifdef SOR_DEV
+static volatile LONG64 s_rbWaitUs = 0, s_rbTimeouts = 0, s_rbCalls = 0, s_rbBlockUs = 0;
+volatile LONG g_devRbNoFlush = 0, g_devRbSim = 0, g_devRbNoGuard = 0;    // dev: no Flush; act as a driver whose results never come in time; no stepping aside
+#endif
+static void RbCount(bool old) {
+    double n = Now(); if (!s_rbWinT0) s_rbWinT0 = n;
+    s_rbWinMaps++; if (old) s_rbWinOld++;
+    if (n - s_rbWinT0 < 2.0) return;
+    bool late = s_rbWinMaps >= 60 && s_rbWinOld * 4 > s_rbWinMaps;
+#ifdef SOR_DEV
+    if (g_devRbNoGuard) late = false;
+#endif
+    if (late) { s_rbAside = true; Log("SSD stutter fix: the graphics card's results came late in %d of %d reads (2 s), so read-backs now wait as the game asks (as without the fix)", s_rbWinOld, s_rbWinMaps); }
+    s_rbWinT0 = n; s_rbWinMaps = s_rbWinOld = 0;
+}
 typedef HRESULT (STDMETHODCALLTYPE* Map_t)(ID3D11DeviceContext*, ID3D11Resource*, UINT, D3D11_MAP, UINT, D3D11_MAPPED_SUBRESOURCE*);
 typedef void (STDMETHODCALLTYPE* Unmap_t)(ID3D11DeviceContext*, ID3D11Resource*, UINT);
 typedef void (STDMETHODCALLTYPE* CopyRes_t)(ID3D11DeviceContext*, ID3D11Resource*, ID3D11Resource*);
@@ -117,19 +141,46 @@ static UINT SmallReadback(ID3D11Resource* r) {      // a small staging buffer th
     return d.Usage == D3D11_USAGE_STAGING && (d.CPUAccessFlags & D3D11_CPU_ACCESS_READ) && d.ByteWidth && d.ByteWidth <= 65536 ? d.ByteWidth : 0;
 }
 static HRESULT STDMETHODCALLTYPE Hook_Map(ID3D11DeviceContext* c, ID3D11Resource* r, UINT s, D3D11_MAP t, UINT f, D3D11_MAPPED_SUBRESOURCE* m) {
-    if (r && m && t == D3D11_MAP_READ && !(f & D3D11_MAP_FLAG_DO_NOT_WAIT) && !s)
+    if (s_on && !s_rbAside && r && m && t == D3D11_MAP_READ && !(f & D3D11_MAP_FLAG_DO_NOT_WAIT) && !s)
         if (UINT size = SmallReadback(r)) {
-            HRESULT hr = o_Map(c, r, s, t, f | D3D11_MAP_FLAG_DO_NOT_WAIT, m);
+            HRESULT hr;
+#ifdef SOR_DEV
+            double tw0 = Now(); InterlockedIncrement64(&s_rbCalls);
+            if (g_devRbSim) hr = DXGI_ERROR_WAS_STILL_DRAWING; else
+#endif
+            hr = o_Map(c, r, s, t, f | D3D11_MAP_FLAG_DO_NOT_WAIT, m);
+            if (hr == DXGI_ERROR_WAS_STILL_DRAWING && s_rbFlushFrame != s_frame) {     // send the GPU what is waiting (once a frame)
+#ifdef SOR_DEV
+                if (!g_devRbNoFlush)
+#endif
+                c->Flush(); s_rbFlushFrame = s_frame;
+            }
             if (hr == DXGI_ERROR_WAS_STILL_DRAWING && cfg.stutterReadbackMs > 0) {      // a short wait for the new result
                 double until = Now() + cfg.stutterReadbackMs / 1000.0;
-                while (hr == DXGI_ERROR_WAS_STILL_DRAWING && Now() < until) { SwitchToThread(); hr = o_Map(c, r, s, t, f | D3D11_MAP_FLAG_DO_NOT_WAIT, m); }
+                while (hr == DXGI_ERROR_WAS_STILL_DRAWING && Now() < until) { SwitchToThread();
+#ifdef SOR_DEV
+                    if (g_devRbSim) continue;
+#endif
+                    hr = o_Map(c, r, s, t, f | D3D11_MAP_FLAG_DO_NOT_WAIT, m); }
+#ifdef SOR_DEV
+                if (hr == DXGI_ERROR_WAS_STILL_DRAWING) InterlockedIncrement64(&s_rbTimeouts);
+#endif
             }
+#ifdef SOR_DEV
+            InterlockedAdd64(&s_rbWaitUs, (LONG64)((Now() - tw0) * 1e6));
+#endif
             AcquireSRWLockExclusive(&s_rbLock); Shadow& sh = (*s_rb)[r]; if (sh.size != size) { sh.size = size; sh.data.assign(size, 0); sh.valid = false; }
-            if (SUCCEEDED(hr)) { memcpy(sh.data.data(), m->pData, size); sh.valid = true; sh.mapped = false; ReleaseSRWLockExclusive(&s_rbLock); InterlockedIncrement64(&s_rbFresh); return hr; }
+            if (SUCCEEDED(hr)) { memcpy(sh.data.data(), m->pData, size); sh.valid = true; sh.mapped = false; ReleaseSRWLockExclusive(&s_rbLock); InterlockedIncrement64(&s_rbFresh); RbCount(false); return hr; }
             if (hr == DXGI_ERROR_WAS_STILL_DRAWING && sh.valid) {          // the GPU is still busy: the last finished result
-                m->pData = sh.data.data(); m->RowPitch = size; m->DepthPitch = size; sh.mapped = true; ReleaseSRWLockExclusive(&s_rbLock); InterlockedIncrement64(&s_rbOld); return S_OK; }
+                m->pData = sh.data.data(); m->RowPitch = size; m->DepthPitch = size; sh.mapped = true; ReleaseSRWLockExclusive(&s_rbLock); InterlockedIncrement64(&s_rbOld); RbCount(true); return S_OK; }
             ReleaseSRWLockExclusive(&s_rbLock); InterlockedIncrement64(&s_rbBlock);   // nothing yet: wait this once
+#ifdef SOR_DEV
+            double tb0 = Now();
+#endif
             hr = o_Map(c, r, s, t, f, m);
+#ifdef SOR_DEV
+            InterlockedAdd64(&s_rbBlockUs, (LONG64)((Now() - tb0) * 1e6));
+#endif
             if (SUCCEEDED(hr)) { AcquireSRWLockExclusive(&s_rbLock); Shadow& s2 = (*s_rb)[r]; memcpy(s2.data.data(), m->pData, size); s2.valid = true; s2.mapped = false; ReleaseSRWLockExclusive(&s_rbLock); }
             return hr;
         }
@@ -141,7 +192,7 @@ static void STDMETHODCALLTYPE Hook_Unmap(ID3D11DeviceContext* c, ID3D11Resource*
     o_Unmap(c, r, s);
 }
 static void Harvest(ID3D11DeviceContext* c, ID3D11Resource* dst) {      // before a read-back buffer is written again: keep its finished result
-    if (!dst) return;
+    if (!dst || s_rbAside) return;
     AcquireSRWLockShared(&s_rbLock); auto it = s_rb->find(dst); bool known = it != s_rb->end() && !it->second.mapped; ReleaseSRWLockShared(&s_rbLock);
     if (!known) return;
     D3D11_MAPPED_SUBRESOURCE m = {};
@@ -207,6 +258,18 @@ static DWORD WINAPI Precache(void*) {
     Log("SSD stutter fix: %d shaders made ahead in %.1f s (%d left out)", made, Now() - t0, bad);
     return 0;
 }
+#ifdef SOR_DEV
+// developer builds: "stutter on|off" switches the whole fix while the game runs; "stutterstat" logs the read-backs since the last one
+void DevStutter(const char* a) {
+    if (!strcmp(a, "on") || !strcmp(a, "off")) { s_on = !strcmp(a, "on"); Log("dev: SSD stutter fix %s", s_on ? "on" : "off"); return; }
+    if (!strcmp(a, "back")) { s_rbAside = false; s_rbWinT0 = 0; s_rbWinMaps = s_rbWinOld = 0; Log("dev: read-backs taken over again"); return; }
+    static double last = 0; static LONG64 lastF = 0; double n = Now(), dt = last ? n - last : 0; last = n; LONG64 fr = s_frame - lastF; lastF = s_frame;
+    LONG64 calls = InterlockedExchange64(&s_rbCalls, 0), wu = InterlockedExchange64(&s_rbWaitUs, 0), to = InterlockedExchange64(&s_rbTimeouts, 0), bu = InterlockedExchange64(&s_rbBlockUs, 0);
+    Log("dev: read-backs in %.1f s (%lld frames): %lld maps, %lld new, %lld a frame old, %lld blocked (%.1f ms); waiting %.1f ms in all (%.2f ms a frame), %lld waits ran out (flush %ld, wait %d ms)",
+        dt, fr, calls, InterlockedExchange64(&s_rbFresh, 0), InterlockedExchange64(&s_rbOld, 0), InterlockedExchange64(&s_rbBlock, 0), bu / 1000.0, wu / 1000.0, fr ? wu / 1000.0 / fr : 0.0, to, (long)!g_devRbNoFlush, cfg.stutterReadbackMs);
+    if (s_rbAside) Log("dev: read-backs are left to the game (stepped aside)");
+}
+#endif
 // Every 30 s: what the fix did (the log).
 static void Report() {
     static double last = 0; double n = Now(); if (n - last < 30) return; if (!last) { last = n; return; }

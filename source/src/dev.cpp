@@ -254,6 +254,11 @@ static void Run(char* line) {
     else if (IEquals(cmd, "kbpatch") && a1) { extern void KeybindPatch(int); KeybindPatch(atoi(a1)); }
     else if (IEquals(cmd, "kbset") && a1 && a2) { extern void KeybindSet(int, int); KeybindSet(atoi(a1), atoi(a2)); Sleep(300); }
     else if (IEquals(cmd, "ftime") && a1) { extern void FrameTimesStart(); extern void FrameTimesStop(const char*); if (IEquals(a1, "start")) FrameTimesStart(); else FrameTimesStop(a2 ? a2 : "dev"); }
+    else if (IEquals(cmd, "stutter") && a1) { extern void DevStutter(const char*); DevStutter(a1); }
+    else if (IEquals(cmd, "stutterstat")) { extern void DevStutter(const char*); DevStutter("stat"); }
+    else if (IEquals(cmd, "rbflush") && a1) { extern volatile LONG g_devRbNoFlush; InterlockedExchange(&g_devRbNoFlush, !atoi(a1)); }
+    else if (IEquals(cmd, "rbsim") && a1) { extern volatile LONG g_devRbSim; InterlockedExchange(&g_devRbSim, atoi(a1)); }
+    else if (IEquals(cmd, "rbguard") && a1) { extern volatile LONG g_devRbNoGuard; InterlockedExchange(&g_devRbNoGuard, !atoi(a1)); }
     else if (IEquals(cmd, "dtlog")) { extern void DevDtLog(int); DevDtLog(a1 ? atoi(a1) : 300); }
     else if (IEquals(cmd, "vgyro") && a1 && a2) { extern void DevVirtualGyro(float, float, int); DevVirtualGyro((float)atof(a1), (float)atof(a2), a3 ? atoi(a3) : 1000); }
     else if (IEquals(cmd, "gyrocal")) { extern void GyroCalibrate(); GyroCalibrate(); }
