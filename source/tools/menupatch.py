@@ -78,8 +78,8 @@ ROWS_GAMEPLAY = [
     ('netmode',    'Multiplayer: How Players Connect', ['Internet', 'P2P', 'Your Own Network Only']),
     ('mppublic',   'Multiplayer: Show My Game on the World List', ['Off', 'On']),
     ('gametype',   'Multiplayer: Host a', ['Story Co-op (up to 4)', 'Free Roam (up to 8)', 'Chaos Squad (up to 8)']),
-    ('mpchar',     'Multiplayer: Your Character', ['Story Character', 'Multiplayer Character']),
-    ('guestchar',  'Multiplayer Character: Starts As', ['New Character', 'Copy of Your Story Save']),
+    ('mpchar',     'Online Character', ['Story', 'Separate']),
+    ('guestchar',  'Separate Character: Starts As', ['New Character', 'Copy of Your Story Save']),
     ('splitown',   "Split Screen: Players' Own Saves", ['Off', 'On']),
 ]
 ROWS_CONTROLLER = [  # Controller page, after the game's rows

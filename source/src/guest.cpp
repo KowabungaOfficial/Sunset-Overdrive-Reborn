@@ -145,7 +145,7 @@ static bool RestartForNewCharacter(const wchar_t* dir, const char* hostId, const
     char d8[MAX_PATH * 3]; WideCharToMultiByte(CP_UTF8, 0, dir, -1, d8, sizeof d8, nullptr, nullptr);
     fprintf(o, "%s\n%s\n%s\n%s\n", d8, hostId ? hostId : "", hostName ? hostName : "", join); fclose(o);
     Log("Your character: a new multiplayer character: the game restarts to make it, then %s", hostType >= 0 ? "hosts" : "joins again");
-    OverlayNotify(hostType >= 0 ? "Making your multiplayer character: the game restarts, then hosts your game" : "Making your multiplayer character: the game restarts, then joins your friend's game");
+    OverlayNotify(hostType >= 0 ? "Making your separate online character: the game restarts, then hosts your game" : "Making your separate online character: the game restarts, then joins your friend's game");
     extern void RestartGameWith(const wchar_t*); RestartGameWith(L" -sor_guestjoin");
     return true;
 }

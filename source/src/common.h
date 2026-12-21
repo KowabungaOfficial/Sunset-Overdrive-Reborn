@@ -191,7 +191,7 @@ struct MpRowView { char label[64]; char value[72]; bool arrows, on, sel; };
 // more wait); out: this player's own (1 waiting for the answer, 2 accepted: moving); focus: the panel takes the input.
 struct TpView { bool ask; char name[40]; int secs, waiting; bool focus; int choice; bool out; char outName[40]; int outState, outSecs; };
 void TpGetView(TpView* v);
-struct MpViewData { const char* title; char sub[200]; char status[200]; MpRowView rows[10]; int n; bool more, pad; bool entry, osk; char entryLabel[48]; char text[40]; int kr, kc, caps; const char* hint; };
+struct MpViewData { const char* title; char sub[200]; char status[200]; MpRowView rows[10]; int n; bool more, pad, popup; bool entry, osk; char entryLabel[48]; char text[40]; int kr, kc, caps; const char* hint; };
 bool MpOpen(); void MpShow(bool fromPad); void MpView(MpViewData* v); void MpRowRects(const float (*r)[4], int n);
 const char* OnlineHowReached();                       // how players reach this game (hosting)
 void OnlineLeave();

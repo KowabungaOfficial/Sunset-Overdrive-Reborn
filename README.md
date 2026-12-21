@@ -203,7 +203,7 @@ Options (title screen and pause menu). Every row is also in the F10 menu, with i
 | Video | Resolution (every resolution your monitor offers, any shape; in the place of the game's Display Resolution), anti-aliasing (Off, FXAA, SMAA, SMAA T2x, TAA), TAA sharpness, monitor, render scale (50% to 200%), SMAA fallback (TAA), window mode |
 | Video (Advanced) | Frame rate limit (in the place of the game's Frame Rate Throttle), field of view, draw distance, level of detail, vignette, lens dirt, lens flare, color grading, enemy outlines, ultrawide full picture, HUD at the sides, HUD screen cracks, frame rate counter, graphics API (Vulkan or DirectX 11), SSD stutter fix, motion blur off everywhere, radial blur |
 | Controller | Gyro aiming (off, always on, while aiming), gyro sensitivity, gyro vertical sensitivity, gyro: turn with, gyro: invert left / right and up / down, gyro calibration |
-| Gameplay | Button prompts, input device, extra stick deadzone, screen shake, keep running and mute in the background, skip intro videos, keep the mouse in the window, all controllers, high priority, update notices, co-op: follow the host, your name, how players connect, show my game on the world list, the kind of game to host, your character online and how a multiplayer character starts, split screen players' own saves |
+| Gameplay | Button prompts, input device, extra stick deadzone, screen shake, keep running and mute in the background, skip intro videos, keep the mouse in the window, all controllers, high priority, update notices, co-op: follow the host, your name, how players connect, show my game on the world list, the kind of game to host, your online character (story or separate) and how a separate one starts, split screen players' own saves |
 
 On a controller, left and right on the D-pad change the row you are on straight away.
 
@@ -402,7 +402,7 @@ In a Chaos Squad match:
   MULTIPLAYER) ends it and continues your own game.
 - **Find a Chaos Squad Match** (the Multiplayer screen on the title screen, or the pause menu's MULTIPLAYER tab) puts
   you in a match with whoever else is looking, like the big multiplayer modes of other games. First pick the character
-  you bring (your story character or your multiplayer character; the choice is remembered), then the mod looks at the
+  you bring (Online Character: Story or Separate; the choice is remembered), then the mod looks at the
   world list and your network for a matchmade Chaos Squad game of the same version with room, and joins it (one that
   is still in its lobby first, the fullest first; a match already on takes players too). With none, you host one, and
   the others who look join you:
@@ -424,16 +424,17 @@ In a Chaos Squad match:
 
 **Your character online:** your character comes with you into every online game, whoever hosts: story co-op, free roam
 and Chaos Squad, as a guest or as the host. It keeps everything it earns there (weapons and their levels, amps, traits,
-outfits, money, levels and the rest, and your look), and it is saved on your own PC. **Multiplayer: Your Character**
+outfits, money, levels and the rest, and your look), and it is saved on your own PC. **Online Character**
 (Options, Gameplay; F10, Multiplayer; the Host a Game and Find a Chaos Squad Match screens; the pause menu's
-MULTIPLAYER tab) chooses which one:
+MULTIPLAYER tab) chooses which one. Changing it asks first (**Switch** or **Keep**, with Keep picked to start), so a
+press by mistake changes nothing; in Options and F10 the question comes when you close the menu.
 
-- **Story Character** (the default): the hero from your own saves. Joining a friend, your game loads your newest save
+- **Story** (the default): the hero from your own saves. Joining a friend, your game loads your newest save
   first, then joins (a few seconds longer than before). What it earns online carries over to single player, and what
   it earns in single player comes along online.
-- **Multiplayer Character:** one character for every online game, kept apart from your story in
+- **Separate:** one character for every online game, kept apart from your story in
   `SunsetOverdriveReborn\MultiplayerCharacter`; single player still plays your story saves. Hosting with it, your world
-  is its world. **Multiplayer Character: Starts As** decides how it begins: **New Character** (the game restarts once,
+  is its world. **Separate Character: Starts As** decides how it begins: **New Character** (the game restarts once,
   about half a minute, you make your hero in the game's character creator, and the game then joins or hosts by itself)
   or **Copy of Your Story Save** (your look, weapons, amps and the rest). With no story save yet, you play it anyway.
 - **Your story stays your own.** The game saves the world it is in, and in a friend's game that is your friend's
@@ -502,8 +503,8 @@ Game**, **New Game** and **Load Game** are single player, and **MULTIPLAYER** op
 In a game, the pause menu has a **MULTIPLAYER** tab after OPTIONS, with the game's own multiplayer icon and the game's
 own multiplayer page from the console version (the one that offered Chaos Squad). The mod fills its list: the
 other players (**Player 1: Name** and so on, the host being 1: **Request to Teleport** and **Track Player**), **Accept** / **Decline** a
-teleport request and **Cancel** your own while there is one, **Find a Chaos Squad Match**, **Your Character Online** (story or multiplayer
-character), **Play Chaos Squad** and **Play Online: Host This World** (from single player), **Switch
+teleport request and **Cancel** your own while there is one, **Find a Chaos Squad Match**, **Online Character** (Story or
+Separate), **Play Chaos Squad** and **Play Online: Host This World** (from single player), **Switch
 to Chaos Squad** and **Copy Invite Code** (while you host), and **Back to Single Player** (the pause menu closes, the
 mod takes you to the title screen and your own save goes on). Up and down choose, A (or a click) does it; six rows
 show at a time and they scroll with the choice. The pause menu's **map**
@@ -730,6 +731,13 @@ Changelog
 - Fixed: the outlines, shadows and glow of the menu text (main menu, pause menu, Options) had stair steps on big
   screens: the game drew text bigger than 48 pixels from small pictures blown up. Menu text up to 4K is now drawn at
   its own size (sharper edges, smooth outlines).
+- Changed: the setting **Multiplayer: Your Character** (Your Character Online in the MULTIPLAYER tab) is now
+  **Online Character**, with **Story** and **Separate** in place of Story Character and Multiplayer Character, which
+  read as if it were naming your character; Multiplayer Character: Starts As is **Separate Character: Starts As**. The
+  setting itself is the same (`Character` under `[Multiplayer]` in the INI).
+- Changed: changing **Online Character** asks first: Switch to Separate or Keep Story (and back the other way), with
+  Keep picked to start, so a press by mistake does not swap the character you bring online. In Options and F10 the
+  question comes when you close the menu.
 - Changed: the title screen's menu (Continue Game to Exit to Desktop) sits higher and a little to the right, clear
   of the bottom of the screen.
 - Changed: the pause menu's MULTIPLAYER tab sits higher, so 8 rows (8 players) end above the bottom of the screen.
