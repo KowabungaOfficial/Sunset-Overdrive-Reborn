@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "2.19"
+#define SOR_VERSION "2.20"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
@@ -226,10 +226,13 @@ static inline const char* IFind(const char* hay, const char* needle) {
     return nullptr;
 }
 
+// coop.cpp: whether memory can be read, from a half-second memory of whole memory regions (cheap; see there).
+bool ReadableSoon(const void* p, size_t n);
+
 // Developer builds: the performance tools (perf.cpp). PERF(id) times the rest of the function on this thread; ORIG(call)
 // leaves the game's own call (the original function inside a hook) out of the time. Release builds: nothing.
 enum { kPfPSSet, kPfPSSmp, kPfCSSet, kPfDispatch, kPfDraw, kPfPresentMod, kPfPresentCall, kPfMap, kPfRead, kPfOtherD3D,
-       kPfTick, kPfTickOnline, kPfTickCoop, kPfTickGuest, kPfTickMm, kPfTickTp, kPfTickZone, kPfTickCollect, kPfTickChaos, kPfTickDev, kPfJobs, kPfUi, kPfCount };
+       kPfTick, kPfTickOnline, kPfTickCoop, kPfTickGuest, kPfTickMm, kPfTickTp, kPfTickZone, kPfTickCollect, kPfTickChaos, kPfTickDev, kPfJobs, kPfUi, kPfVQ, kPfMark, kPfCount };
 #ifdef SOR_DEV
 #include <intrin.h>
 extern volatile LONG g_perfOn; void PerfAdd(int id, unsigned long long cycles);
@@ -239,6 +242,11 @@ struct PerfScope { int id; unsigned long long t0, acc; bool on;
     ~PerfScope() { if (on) PerfAdd(id, acc + (__rdtsc() - t0)); } };
 #define PERF(id) PerfScope _perf(id)
 #define ORIG(x) (_perf.Pause(), (x), _perf.Resume())
+// Every VirtualQuery the mod makes, counted and timed (issue #51: these system calls were the 2.14 slowdown).
+void PerfVQ(void* ret);
+__attribute__((noinline)) static SIZE_T SorVirtualQuery(LPCVOID a, PMEMORY_BASIC_INFORMATION m, SIZE_T n) {
+    PERF(kPfVQ); if (g_perfOn) PerfVQ(__builtin_return_address(0)); return ::VirtualQuery(a, m, n); }
+#define VirtualQuery SorVirtualQuery
 #else
 #define PERF(id) ((void)0)
 #define ORIG(x) (x)

@@ -162,7 +162,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.18 --> 2.19): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.19 --> 2.20): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -726,6 +726,15 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.20**
+- Fixed: 2.19's fix for issue #51 did not go far enough in multiplayer. Each hero's memory checks were remembered by
+  address in a small table that kept missing, so with 8 players the mod still spent up to 6 ms a frame on them (8 to 10 ms
+  in 2.14 to 2.18). What the checks find is now remembered by whole memory region, and this player's name tag, which the
+  game asks for once a frame for every other player's tag, uses the same memory. Hosting 8 players on the test PC (3
+  guest copies on the same PC and 4 bots), standing still: the mod's work in the game's tick went from 7.6 ms a frame in
+  2.18 and 2.1 ms in 2.19 to 0.06 ms (98, 128 and 133 FPS); on each guest, from about 9 ms to 0.15 ms.
+- Changed: everyone needs 2.20 to play together.
 
 **2.19**
 - Fixed: since 2.14 the frame rate could be far lower than in 2.13, with DirectX 11 and Vulkan alike and whatever the

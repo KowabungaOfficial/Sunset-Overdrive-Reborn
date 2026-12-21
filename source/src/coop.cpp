@@ -48,15 +48,31 @@ static bool Readable(const void* p, size_t n) {
     return (uint8_t*)p + n <= (uint8_t*)mi.BaseAddress + mi.RegionSize;
 }
 struct Hero { void* comp; uint8_t* actor; float* m; bool mine; };
-// Readable, remembered for half a second per address (per thread). Heroes() runs several times a frame (teleports,
-// following the host, the minimap, name tags), and each VirtualQuery is a system call that walks the game's memory
-// map: three of them per hero, every tick, cost about 1.5 ms a frame on a fast PC in 2.14 to 2.18, and far more on an
-// older CPU (issue #51: 2.13's frame rate halved). The components are dropped from s_comps when the game frees them.
-static bool ReadableSoon(const void* p, size_t n) {
-    struct E { const void* p; size_t n; ULONGLONG at; bool ok; }; static thread_local E c[64];
-    E& e = c[((uintptr_t)p >> 4) & 63]; ULONGLONG now = GetTickCount64();
-    if (e.p == p && e.n == n && now - e.at < 500) return e.ok;
-    bool ok = Readable(p, n); e.p = p; e.n = n; e.at = now; e.ok = ok; return ok;
+// Readable, from a short memory of whole memory regions. Heroes() runs several times a frame (teleports, following the
+// host, the minimap, name tags), and each VirtualQuery is a system call that also measures the region it finds, page by
+// page: in the game's big heaps that took 0.2 to 0.4 ms a call. Three per hero every tick cost about 1.5 ms a frame on a
+// fast PC in single player in 2.14 to 2.18 and 8 to 10 ms with 8 players, far more on an older CPU (issue #51: 2.13's
+// frame rate halved). A region found readable is remembered for half a second, so a check inside it costs nothing; an
+// address found unreadable is remembered too. The components are dropped from s_comps when the game frees them. Also
+// used for this player's name tag (chaos.cpp), which the game asks for once a frame for every other player's tag.
+#ifdef SOR_DEV
+volatile LONG g_devNoHeroCache = 0;      // opt herocache 0: every check made again, as in 2.14 to 2.18 (developer A/B)
+#endif
+bool ReadableSoon(const void* p, size_t n) {
+#ifdef SOR_DEV
+    if (g_devNoHeroCache) return Readable(p, n);
+#endif
+    struct R { uintptr_t lo, hi; ULONGLONG at; }; static thread_local R ok[16], bad[16]; static thread_local unsigned okNext, badNext;
+    uintptr_t a = (uintptr_t)p, b = a + n; ULONGLONG now = GetTickCount64();
+    if (!p || b < a) return false;
+    for (const R& r : ok) if (r.hi && a >= r.lo && b <= r.hi && now - r.at < 500) return true;
+    for (const R& r : bad) if (r.hi && a == r.lo && b == r.hi && now - r.at < 500) return false;
+    MEMORY_BASIC_INFORMATION mi;
+    if (VirtualQuery(p, &mi, sizeof mi) && mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+        uintptr_t lo = (uintptr_t)mi.BaseAddress, hi = lo + mi.RegionSize;
+        if (b <= hi) { R& r = ok[okNext++ & 15]; r.lo = lo; r.hi = hi; r.at = now; return true; }
+    }
+    R& r = bad[badNext++ & 15]; r.lo = a; r.hi = b; r.at = now; return false;
 }
 // Game thread only: the heroes in the world now.
 static int Heroes(Hero* out, int max) {

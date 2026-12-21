@@ -103,7 +103,7 @@ static const uint32_t kSetMissionMark = 0x523270, kPoiPlace = 0x17ecf30;
 typedef void (*SetMark_t)(void* poi, int slot, const char* text, int a4, uint8_t a5, int a6, int a7); static SetMark_t o_SetMark;
 struct PutUp { uint8_t* poi; int slot; ULONGLONG when; float at[3]; bool hasAt; int style; }; static PutUp s_putUp[8]; static int s_putNext = 0;
 static void Hook_SetMark(void* poi, int slot, const char* text, int a4, uint8_t a5, int a6, int a7) {
-    o_SetMark(poi, slot, text, a4, a5, a6, a7);
+    PERF(kPfMark); ORIG(o_SetMark(poi, slot, text, a4, a5, a6, a7));
     if (!poi || slot < 0 || slot > 1) return;
     float at[3] = {}; bool hasAt = false; uint8_t* owner = Readable(poi, 0x10) ? *(uint8_t**)((uint8_t*)poi + 8) : nullptr;
     if (owner && Readable(owner, 0x10)) {
