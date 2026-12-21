@@ -58,17 +58,34 @@ static BOOL WINAPI Hook_SetCursorPos(int x, int y) {
     if (FromGame(__builtin_return_address(0))) { s_setPos = { x, y }; s_setAt = GetTickCount(); if (InputTaken()) return TRUE; }
     return o_SetCursorPos(x, y);
 }
+#ifdef SOR_DEV
+static volatile LONG s_gcpN = 0, s_gcpMoved = 0; static POINT s_gcpLast;     // dev: what the game read
+#endif
 static BOOL WINAPI Hook_GetCursorPos(LPPOINT p) {
     BOOL r = o_GetCursorPos(p);
+#ifdef SOR_DEV
+    if (r && p && FromGame(__builtin_return_address(0))) { InterlockedIncrement(&s_gcpN); if (GetTickCount() - s_setAt < 500 && (p->x != s_setPos.x || p->y != s_setPos.y)) InterlockedIncrement(&s_gcpMoved); }
+#endif
     if (r && p && FromGame(__builtin_return_address(0))) {
         bool hide = InputTaken() || (PadBlocksKbm() && cfg.inputMode != 0);
         if (hide) {
             if (GetTickCount() - s_setAt < 500) *p = s_setPos;        // playing: "the mouse did not move"
             else { if (!s_frozenValid) { s_frozen = *p; s_frozenValid = true; } *p = s_frozen; }
         } else s_frozenValid = false;
+#ifdef SOR_DEV
+        s_gcpLast = *p;
+#endif
     }
     return r;
 }
+#ifdef SOR_DEV
+void DevMouseInfo() {
+    POINT p; o_GetCursorPos(&p); RECT c = {}; GetClipCursor(&c); CURSORINFO ci = { sizeof ci }; GetCursorInfo(&ci);
+    Log("dev: mouse: clipped to %ld,%ld - %ld,%ld, pointer %s", c.left, c.top, c.right, c.bottom, (ci.flags & CURSOR_SHOWING) ? "shown" : "hidden");
+    Log("dev: mouse: owner %ld (pad blocks the mouse %d, menu %d, mode %d), pointer %ld,%ld, the game put it at %ld,%ld %lu ms ago; the game read it %ld times, %ld of them moved, last %ld,%ld",
+        (long)g_owner, PadBlocksKbm(), InputTaken(), cfg.inputMode, p.x, p.y, s_setPos.x, s_setPos.y, GetTickCount() - s_setAt, (long)s_gcpN, (long)s_gcpMoved, s_gcpLast.x, s_gcpLast.y);
+}
+#endif
 static volatile LONG s_devKeys[256];
 void DevKeyState(int vk, bool down) { if (vk > 0 && vk < 256) InterlockedExchange(&s_devKeys[vk], down); }
 // A key press made by the mod (skipping the intro video): the game sees it the way it sees a real one, and it does not

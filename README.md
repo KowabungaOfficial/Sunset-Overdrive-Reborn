@@ -161,7 +161,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.13 --> 2.14): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.14 --> 2.15): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -500,11 +500,12 @@ Game**, **New Game** and **Load Game** are single player, and **MULTIPLAYER** op
 
 In a game, the pause menu has a **MULTIPLAYER** tab after OPTIONS, with the game's own multiplayer icon and the game's
 own multiplayer page from the console version (the one that offered Chaos Squad). The mod fills its list: the
-other players (**Player 2: Name** and so on: **Request to Teleport** and **Track Player**), **Accept** / **Decline** a
+other players (**Player 1: Name** and so on, the host being 1: **Request to Teleport** and **Track Player**), **Accept** / **Decline** a
 teleport request and **Cancel** your own while there is one, **Find a Chaos Squad Match**, **Your Character Online** (story or multiplayer
 character), **Play Chaos Squad** and **Play Online: Host This World** (from single player), **Switch
-to Chaos Squad** and **Copy Invite Code** (while you host), and **Back to Single Player** (leaves the game the game's own
-way and continues your own save). Up and down choose, A (or a click) does it. The pause menu's **map**
+to Chaos Squad** and **Copy Invite Code** (while you host), and **Back to Single Player** (the pause menu closes, the
+mod takes you to the title screen and your own save goes on). Up and down choose, A (or a click) does it; six rows
+show at a time and they scroll with the choice. The pause menu's **map**
 shows the other players where they are now, with their names, and moves them as they move.
 
 The mod menu (F10) keeps its Multiplayer page too, with every setting.
@@ -721,6 +722,25 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.15**
+- Fixed: **Back to Single Player** in the pause menu's MULTIPLAYER tab did nothing (the menu stayed open and the
+  player stayed in the game), and so did Play Chaos Squad, Play Online: Host This World and Find a Chaos Squad Match
+  from a world. The tab asked for the game's own EXIT TO MAIN MENU, which only works from the pause menu's Options;
+  the pause menu now closes and the mod takes you to the title screen, as the Multiplayer screen does.
+- Fixed: the MULTIPLAYER tab shows 6 rows; with 8 players (or the host's own rows) the rest were under the bottom of
+  the screen, the chosen one too. The rows now scroll with the choice, one row ahead of it; with the mouse they stay
+  put under the pointer.
+- Fixed: a guest's player numbers (minimap and MULTIPLAYER tab) put the guest first, so the host was Player 2 for them
+  and the minimap colours differed between players. Every player now uses the host's order (the host is 1).
+- Fixed: the names over other players' heroes could show one name twice or three times when the heroes stood
+  together (as they do when players join next to the host): each name tag took the nearest player, by the place
+  their game last told. Every name tag now gets a different player, the nearest first, and keeps its name while the
+  heroes cross or stand together.
+- Changed: the MULTIPLAYER tab and the Multiplayer screen no longer go round from the first row to the last (Up on
+  the first row went to Back to Single Player), and after Accept, Decline or Cancel the choice goes back to the
+  first row. On the teleport panel, left is Accept and right is Decline (Tab still goes round the two).
+- Changed: everyone needs 2.15 to play together.
 
 **2.14**
 - New: **teleport requests.** Any player can ask to teleport to any other, host or guest alike (up to 8 players in

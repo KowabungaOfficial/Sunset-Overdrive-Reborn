@@ -76,6 +76,7 @@ static CRITICAL_SECTION s_idLock; static char s_hostId[17], s_hostName[41];   //
 // client: the game's group, invite code and whether it is public (tWelcome), and who else was in it (kept after the
 // game ends: the player who hosts it next, guest.cpp)
 static char s_gameGroup[20], s_gameCode[12]; static bool s_gamePub = false;
+static bool s_placed = false;                      // a guest: its own entry is where the host's list has it
 struct Seen { uint32_t v; char name[40]; }; static std::vector<Seen> s_seen; static uint32_t s_seenHost = 0; static int s_seenType = 0;
 static struct IdLockInit { IdLockInit() { InitializeCriticalSection(&s_idLock); } } s_idLockInit;
 static volatile LONG s_max = 4;                  // host: players allowed (4 story co-op; 8 free roam or Chaos Squad)
@@ -268,7 +269,11 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         if (n < 45) return; Member m = {}; m.v = Get32(p); memcpy(m.name, p + 4, 39); int k = (uint8_t)p[44]; m.conn = 0;
         for (int i = 0; i < k && 45 + i * 2 + 2 <= (int)n; i++) m.listen.push_back(Get16(p + 45 + i * 2));
         if ((int)n >= 45 + k * 2 + 8) memcpy(&m.steam, p + 45 + k * 2, 8);
-        if (m.v == s_me) return;
+        if (m.v == s_me) {                             // the host lists everybody in its order, this player included: the
+            if (!s_placed) { s_placed = true;          // first time, our own entry moves to that place, so "Player n" and the
+                for (size_t i = 0; i < s_members.size(); i++) if (s_members[i].v == s_me) { Member me = s_members[i];   // minimap colours
+                    s_members.erase(s_members.begin() + i); s_members.push_back(me); break; } }                          // match on every PC
+            return; }
         Member* have = FindMember(m.v); if (have) { have->listen = m.listen; have->steam = m.steam; if (strcmp(have->name, m.name)) { Log("Link: %s is now shown as %s", have->name, m.name); memcpy(have->name, m.name, 40); } } else { s_members.push_back(m); char ip[24]; IpText(m.v, ip, sizeof ip); Log("Link: player %s (%s) is in the game", m.name, ip); }
         break; }
     case tLeave: if (n >= 4 && s_role >= 2) { uint32_t v = Get32(p); Member* m = FindMember(v); if (m) Log("Link: %s left", m->name);
@@ -517,7 +522,7 @@ bool LinkJoin(const char* host, uint16_t port, const char* secret) {
     s_conns.clear(); s_conns.push_back(Conn()); s_conns[0].s = s; s_conns[0].lastIn = GetTickCount64(); *s_refused = 0;
     // (what is known of the last game stays until another game lets us in: the tries to reconnect to it need it for
     // the hand-over when they fail, guest.cpp)
-    Member me = {}; me.v = s_me; MyName(me.name, sizeof me.name); me.conn = -1; me.listen = s_myListen; s_members.push_back(me);
+    Member me = {}; me.v = s_me; MyName(me.name, sizeof me.name); me.conn = -1; me.listen = s_myListen; s_members.push_back(me); s_placed = false;
     std::string h; Put32(h, kMagic); Put16(h, kProto); Put32(h, s_me); char ver[16] = {}; strncpy(ver, SOR_VERSION, 15); h.append(ver, 16);
     h.append(me.name, 40); char sec[16] = {}; if (secret) strncpy(sec, secret, 15); h.append(sec, 16);
     me.steam = PlayerSteamId(); s_members.back().steam = me.steam; h.append((const char*)&me.steam, 8);
@@ -631,6 +636,18 @@ bool LinkPosOf(const char* name, float* xyz) {
     bool ok = false; ULONGLONG now = GetTickCount64(); EnterCriticalSection(&s_cs);
     for (auto& m : s_members) if (m.v != s_me && m.posAt && now - m.posAt < 10000 && !strncmp(m.name, name, 40)) { memcpy(xyz, m.pos, 12); ok = true; break; }
     LeaveCriticalSection(&s_cs); return ok;
+}
+// The other players' heroes where their games last told (in the last 3 seconds), for the name tags (players.cpp).
+int LinkPlaces(char (*names)[40], float (*pos)[3], int max) {
+    int k = 0; ULONGLONG now = GetTickCount64(); EnterCriticalSection(&s_cs);
+    for (auto& m : s_members) {
+        if (m.v == s_me || !m.posAt || now - m.posAt > 3000 || k >= max) continue;
+#ifdef SOR_DEV
+        if ((m.v & 0xffffff00) == 0x7f5a0200) continue;            // test players (tpbots) have no hero
+#endif
+        memcpy(names[k], m.name, 40); names[k][39] = 0; memcpy(pos[k], m.pos, 12); k++;
+    }
+    LeaveCriticalSection(&s_cs); return k;
 }
 const char* LinkNameNear(const float* xyz, float maxDist) {
     static char out[40]; const char* r = nullptr; float best = maxDist * maxDist; ULONGLONG now = GetTickCount64();

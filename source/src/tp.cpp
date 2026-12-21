@@ -331,7 +331,7 @@ static void Choose() {
     TpView v; TpGetView(&v);
     if (v.ask) TpAnswer(s_choice == 0); else if (v.out) { TpCancel(); TpFocus(false); }
 }
-static void Move(int d) { TpView v; TpGetView(&v); if (v.ask) InterlockedExchange(&s_choice, (s_choice + d + 2) % 2); }
+static void Move(int d) { TpView v; TpGetView(&v); if (v.ask) InterlockedExchange(&s_choice, d < 0 ? 0 : 1); }   // left: ACCEPT, right: DECLINE (no wrap-around)
 // Keyboard (overlay.cpp's window hook): F6 (TeleportKey) opens or closes the panel; open: left / right / TAB choose,
 // ENTER or SPACE does it, Y accepts, N declines, ESC closes the panel (the request stays).
 bool TpKey(UINT vk) {
@@ -339,7 +339,8 @@ bool TpKey(UINT vk) {
     if ((int)vk == cfg.tpKey) { TpFocus(!s_focus); return true; }
     if (!s_focus) return false;
     TpView v; TpGetView(&v);
-    if (vk == VK_LEFT || vk == VK_UP) Move(-1); else if (vk == VK_RIGHT || vk == VK_DOWN || vk == VK_TAB) Move(1);
+    if (vk == VK_LEFT || vk == VK_UP) Move(-1); else if (vk == VK_RIGHT || vk == VK_DOWN) Move(1);
+    else if (vk == VK_TAB) Move(s_choice ? -1 : 1);          // (Tab goes round the two buttons)
     else if (vk == VK_RETURN || vk == VK_SPACE) Choose();
     else if (vk == 'Y' && v.ask) TpAnswer(true); else if (vk == 'N' && v.ask) TpAnswer(false);
     else if (vk == VK_ESCAPE) TpFocus(false);

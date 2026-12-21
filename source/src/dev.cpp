@@ -212,6 +212,7 @@ static void Run(char* line) {
         LPARAM l = MAKELPARAM((int)(atof(a1) * r.right), (int)(atof(a2) * r.bottom));
         PostMessageA(w, WM_MOUSEMOVE, 0, l); Sleep(150); PostMessageA(w, WM_LBUTTONDOWN, MK_LBUTTON, l); Sleep(80); PostMessageA(w, WM_LBUTTONUP, 0, l); Sleep(300); }
     else if (IEquals(cmd, "menu")) { OverlayToggle(); Sleep(300); }
+    else if (IEquals(cmd, "mouseinfo")) { extern void DevMouseInfo(); DevMouseInfo(); }
     else if (IEquals(cmd, "page") && a1) OverlaySetPage(atoi(a1));
     else if (IEquals(cmd, "stacks")) DumpStacks();
     else if ((IEquals(cmd, "unhook") || IEquals(cmd, "rehook")) && a1) {   // unhook <rva> [rva...]: switch the mod's hooks on game functions off (or on again)
