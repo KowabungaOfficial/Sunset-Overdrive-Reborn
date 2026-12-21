@@ -215,8 +215,10 @@ Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not a
 New in 2.16
   - The mouse pointer shows on the update question.
   - Sharper menu text: outlines, shadows and glow without stair steps on big screens.
+  - The title screen's menu sits higher and a little to the right.
   - The MULTIPLAYER tab sits higher: 8 players fit on the screen.
-  - Sharp collectible icons on the map, zoomed in too.
+  - Sharp collectible icons on the map, zoomed in too, and no longer cut off at the top and sides
+    (toilet paper, Fizzie balloons).
   - Sharper, steadier TAA: as sharp as a picture at 1.5 times the resolution when still, about a sixth
     of SMAA T2x's shimmer on edges, and TAA Sharpness no longer sharpens the HUD.
   - Everyone needs 2.16 to play together.

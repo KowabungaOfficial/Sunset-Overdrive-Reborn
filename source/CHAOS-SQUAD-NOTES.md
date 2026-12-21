@@ -843,6 +843,11 @@ The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, i
   the size to 4096 x 4096 and the slots to 192 pixels (the game's own values go to the log). It is put in when the
   game's code is decrypted (InstallFixes, when the Direct3D device is made), before Scaleform starts; at DLL load the
   code is still packed. Tested: the Options heading's shadow and glow are smooth at 4K.
+- **The title screen's menu** (menupatch.py build_title, `TITLE_DX`/`TITLE_DY`, `move_placed`): the rows shown are
+  `playAsList`'s (UpdatePlayAsData fills it; `list_i`, at the same place, is the console's and moves with it). Both
+  PlaceObject3 matrices in TitleMenu (sprite 115) move 78 right and 139 up in its own pixels (TitleMenu is at the
+  stage's scale: a test move of 100 moved the rows 200 pixels at 4K), written with the same field sizes so the tag keeps
+  its length. Tested at 4K against the layout asked for: every row within 2 pixels; logo and copyright unmoved.
 - **The MULTIPLAYER tab** (menupatch.py build_mppage, mp.cpp): the list sits 203 pixels (at 1080p) higher, so 8 rows
   (`kPgShown`) end above the bottom of the screen. The masks of the page's wipe-in go up with it from the first frame;
   a display object moved by script is no longer moved by its timeline, so the wipe-in is played by the page script
@@ -851,7 +856,13 @@ The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, i
   and hid the chosen row. Tested with 7 test players: 8 rows from y 344, the chosen one with its stroke and A.
 - **Map icons** (menupatch.py build_map): `MapMenu.CollectibleIconsFactoryBitmap` draws each kind of collectible icon
   once into a BitmapData at its own size and shows Bitmaps of it, and the map zoom scales them up (blurry and blocky).
-  The method now draws the icon 4 times bigger and shows it at 1/4 with smoothing. Tested zoomed in at 4K.
+  The method now draws the icon 4 times bigger and shows it at 1/4 with smoothing. The game sized the BitmapData by the
+  icon's width and height and put its registration point in the middle, so icons not centred on it were cut (toilet
+  paper: right side and bottom tip; Fizzie balloons: hat top and the left drink). The picture is now sized from
+  `getBounds` (plus 2 pixels all round) and shown inside a Sprite holder (mouse off) that puts the registration point
+  where the game had it, so every icon stays in place; the map sets the holder's x and y. The BitmapData starts clear
+  black instead of the game's clear 0x0FFFFF, which smoothing showed as a blue-green rim. Tested at 4K zoomed in:
+  the icons whole and in the same places, no tinted edge pixels (170 round one toilet roll before).
 - **TAA** (taa3.inc, a new resolve; d3d.cpp, gfx.cpp). Every change was measured in the game before it was kept:
   the dev `crop` and `pngseq` commands take a 1920 x 900 piece of a still 4K view (wires, rails, far buildings) four
   frames in a row in each mode, and a reference at RenderScale 150 (WindowMode=1; 200 lost the Vulkan device and

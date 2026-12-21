@@ -730,9 +730,14 @@ Changelog
 - Fixed: the outlines, shadows and glow of the menu text (main menu, pause menu, Options) had stair steps on big
   screens: the game drew text bigger than 48 pixels from small pictures blown up. Menu text up to 4K is now drawn at
   its own size (sharper edges, smooth outlines).
+- Changed: the title screen's menu (Continue Game to Exit to Desktop) sits higher and a little to the right, clear
+  of the bottom of the screen.
 - Changed: the pause menu's MULTIPLAYER tab sits higher, so 8 rows (8 players) end above the bottom of the screen.
 - Changed: the map's collectible icons (balloons, cameras, phones, shoes, signs and the rest) were blurry and blocky,
   most of all zoomed in; they are now drawn at 4 times their size and stay sharp like the map's other icons.
+- Fixed: some of the map's collectible icons were cut off at the top and sides (the toilet paper, the Fizzie balloon
+  head with its drinks): the game cut each picture to a box round the icon's middle. They are now whole, as in the
+  legend, and lost the thin blue-green rim round their edges.
 - Changed: **TAA** rebuilt, and each part measured against a picture rendered at 1.5 times the resolution:
   - Fixed: TAA was soft even standing still (since 2.12). The game's motion vectors include the camera's jitter, so the
     past frames were moved by up to half a pixel every frame. A still picture is now as sharp as the 1.5 times picture
