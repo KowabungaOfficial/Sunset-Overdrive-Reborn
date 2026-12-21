@@ -368,6 +368,7 @@ static bool Hook_HeroOff(void* hero) {
     return o_HeroOff(hero);
 }
 void InstallFixes() {
+    { extern void InstallUiQuality(); InstallUiQuality(); }      // (the game's code is decrypted by now; Scaleform's start comes after)
     if (Matches(0x33ee00, "6683b940010000007403b001c380b943010000000f95c0c3") && MH_CreateHook(Base() + 0x33ee00, (void*)Hook_HeroOff, (void**)&o_HeroOff) == MH_OK) MH_EnableHook(Base() + 0x33ee00);
     { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void PadsTakeGameRumble(); PadsTakeGameRumble(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallCollect(); InstallCollect(); extern void InstallChaos(); InstallChaos(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); extern void InstallGfx(); InstallGfx(); extern void InstallMapMarks(); InstallMapMarks(); }
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;

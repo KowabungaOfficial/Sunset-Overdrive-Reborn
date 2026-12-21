@@ -390,7 +390,7 @@ static void PageGraphics() {
     if (Toggle("Enemy outlines", &cfg.outlines, "The colored outline drawn around enemies and objectives.")) D3DSettingsChanged(); status(3);
     Section("Anti-aliasing");
     static const char* aas[] = { "Off", "FXAA", "SMAA", "SMAA T2x", "TAA" };
-    if (Choice("Anti-aliasing", &cfg.antiAliasing, aas, 5, "TAA (the default): the mod's own temporal anti-aliasing. The camera visits eight places inside each pixel and the mod keeps its own picture of the past frames, so every pixel holds eight samples: the smoothest edges, no shimmer on wires, railings and leaves, a little softer (TAA Sharpness brings the detail back). "
+    if (Choice("Anti-aliasing", &cfg.antiAliasing, aas, 5, "TAA (the default): the mod's own temporal anti-aliasing. The camera visits sixteen places inside each pixel and the mod keeps its own picture of the past frames, so every pixel holds up to sixteen samples: the smoothest edges, no shimmer on wires, railings and leaves, a little softer (TAA Sharpness brings the detail back). "
                 "SMAA T2x: the game's own temporal anti-aliasing: SMAA on every frame, blended with the frame before from a second camera place (two samples a pixel): sharper than TAA, less smooth. "
                 "SMAA: the mod's own, the reference SMAA at its highest quality (Ultra): smooths the stair steps on edges without blurring textures, some shimmer in motion. FXAA: the mod's own, at its highest quality, the lightest on the GPU. This replaces the game's own Anti-Aliasing option.")) D3DSettingsChanged();
     if (cfg.antiAliasing == 3) Toggle("Improved SMAA T2x", &cfg.betterTaa, "SMAA T2x with the mod's resolve: the frame before is checked against the current one (no ghost trails) and read sharper, and it stays on while the camera moves (the game's own switches itself off then, so edges went jagged and smooth again). Off: the game's own resolve.");
@@ -796,11 +796,6 @@ static void ScreenKeys(ImDrawList* dl, float kx, float ky, float kw, float kh, f
         dl->AddText(s_btn, fs * 0.85f, ImVec2((k0.x + k1.x - ts.x) * .5f, (k0.y + k1.y - ts.y) * .5f), at ? C32(kInk) : C32(kText), t);
     }
 }
-static void ScreenPointer(float w, float h) {   // the mouse: ImGui draws the pointer (the game may hide its own)
-    POINT pt; HWND gw = GameWindow(); if (gw && GetCursorPos(&pt) && ScreenToClient(gw, &pt)) {
-        RECT cr; GetClientRect(gw, &cr); float mx = cr.right > 0 ? pt.x * w / (float)cr.right : (float)pt.x, my = cr.bottom > 0 ? pt.y * h / (float)cr.bottom : (float)pt.y;
-        ImGui::GetIO().AddMousePosEvent(mx, my); }
-}
 
 // Split screen, a new game: who has made their character (each player's own part of the screen, at the top).
 static void ReadyBoard(unsigned w, unsigned h) {
@@ -945,11 +940,10 @@ static void UpdateBox(float w, float h) {
     }
     UpdatePromptButtons(r, v.nbtn);
     if (v.nbtn) text(s_body, 22 * u, cx, y0 + bh - 52 * u, kD, v.nbtn > 1 ? "D-pad / arrows: choose     A / Enter: OK     B / Esc: not now" : "A / Enter: OK", .5f);
-    // the mouse: hover picks, a click chooses (the game may hide its own pointer: ImGui draws one)
+    // the mouse: hover picks, a click chooses (ImGui draws the pointer: OverlayFrame)
     POINT pt; HWND gw = GameWindow(); if (gw && GetCursorPos(&pt) && ScreenToClient(gw, &pt)) {
         RECT cr; GetClientRect(gw, &cr); float mx = cr.right > 0 ? pt.x * w / (float)cr.right : (float)pt.x, my = cr.bottom > 0 ? pt.y * h / (float)cr.bottom : (float)pt.y;
-        static POINT lastPt = { -1, -1 }; if (pt.x != lastPt.x || pt.y != lastPt.y) { lastPt = pt; UpdatePromptMouse(mx, my, false); }
-        ImGui::GetIO().AddMousePosEvent(mx, my); }
+        static POINT lastPt = { -1, -1 }; if (pt.x != lastPt.x || pt.y != lastPt.y) { lastPt = pt; UpdatePromptMouse(mx, my, false); } }
 }
 
 
@@ -1010,11 +1004,6 @@ static void TpPanel(float w, float h) {
     if (v.waiting) { char wt[64]; snprintf(wt, sizeof wt, "%d more request%s waiting", v.waiting, v.waiting == 1 ? "" : "s"); dl->AddText(s_body, 22 * u, ImVec2(x0 + pad, y), ImGui::GetColorU32(kGold), wt); y += 30 * u; }
     if (*hint) dl->AddText(s_body, 21 * u, ImVec2(x0 + pad, y), ImGui::GetColorU32(kDim), hint);
     ImGui::End(); ImGui::PopStyleVar(); ImGui::PopStyleColor();
-    if (v.focus && kbm) {   // the mouse: ImGui draws the pointer (the game hides its own while playing)
-        POINT pt; HWND gw = GameWindow(); if (gw && GetCursorPos(&pt) && ScreenToClient(gw, &pt)) {
-            RECT cr; GetClientRect(gw, &cr); float mx = cr.right > 0 ? pt.x * w / (float)cr.right : (float)pt.x, my = cr.bottom > 0 ? pt.y * h / (float)cr.bottom : (float)pt.y;
-            ImGui::GetIO().AddMousePosEvent(mx, my); }
-    }
 }
 
 // The Multiplayer screen (mp.cpp): a panel like the menu's (F10); rows to pick, or a name / invite code to type (the
@@ -1058,7 +1047,6 @@ static void MpScreen(float w, float h) {
     MpRowRects(rects, nr);
     if (v.status[0]) { ImVec2 sz = s_body->CalcTextSizeA(26 * u, FLT_MAX, bw, v.status); dl->AddText(s_body, 26 * u, ImVec2(cx - sz.x / 2, h * .95f - 132 * u - (sz.y > 34 * u ? sz.y - 34 * u : 0)), kD, v.status, nullptr, bw); }
     if (v.hint) text(s_body, 26 * u, cx, h * .95f - 58 * u, kD, v.hint, .5f);
-    if (!v.pad) ScreenPointer(w, h);
 }
 
 void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
@@ -1081,9 +1069,18 @@ void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
     static LARGE_INTEGER f, last; if (!f.QuadPart) QueryPerformanceFrequency(&f); LARGE_INTEGER now; QueryPerformanceCounter(&now);
     io.DeltaTime = last.QuadPart ? (float)((now.QuadPart - last.QuadPart) / (double)f.QuadPart) : 1 / 60.f; if (io.DeltaTime <= 0 || io.DeltaTime > 1) io.DeltaTime = 1 / 60.f; last = now;
     s_scale = h / 1080.0f; if (s_scale < 0.75f) s_scale = 0.75f; io.FontGlobalScale = s_scale * 0.62f;
-    if (open) FeedInput(w, h); else { io.AddMousePosEvent(-FLT_MAX, -FLT_MAX); }
+    ImGui::GetStyle().MouseCursorScale = s_scale > 1.0f ? s_scale : 1.0f;      // the pointer ImGui draws, as big at 4K as at 1080p
     extern bool MpUsingPad();
     io.MouseDrawCursor = open || upd || (mp && !MpUsingPad()) || (tp && TpFocused() && !InputLastWasPadForOverlay());
+    // The pointer is given to ImGui before the frame starts (a position given after it counts only from the next frame,
+    // and the "no pointer" given here every frame came after it: the update question and the Multiplayer screen hid the
+    // pointer they meant to draw).
+    if (open) FeedInput(w, h);
+    else if (io.MouseDrawCursor) { POINT pt; HWND gw = GameWindow(); RECT cr;
+        if (gw && GetCursorPos(&pt) && ScreenToClient(gw, &pt) && GetClientRect(gw, &cr) && cr.right > 0 && cr.bottom > 0)
+            io.AddMousePosEvent(pt.x * (float)w / cr.right, pt.y * (float)h / cr.bottom);
+        else io.AddMousePosEvent(-FLT_MAX, -FLT_MAX); }
+    else io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
     ImGui_ImplDX11_NewFrame(); ImGui::NewFrame();
     if (open) Menu(w, h);
     if (join) JoinScreen((float)w, (float)h);

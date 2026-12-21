@@ -4,8 +4,8 @@
 // sampled at more than one place: 0x1886ec0 (view, &x, &y) gives the offset, scale (view +0x1210) times one of two
 // entries of a table at 0x377cb00 ((0.25, -0.25), (-0.25, 0.25), picked by the frame counter at 0x427ceb0 & 1) over
 // the view's size (+0x388, +0x38c), and nothing when it is off. Two places only: with the mod's TAA, which keeps its
-// own picture of the past frames (d3d.cpp), the camera visits eight places (Halton 2,3) instead, so the past frames
-// together hold eight samples of every pixel.
+// own picture of the past frames (d3d.cpp), the camera visits sixteen places (Halton 2,3) instead, so the past frames
+// together hold sixteen samples of every pixel.
 //
 // Shadow maps. The renderer's start (0x1891830) makes the shadow map pool (0x192c480: ShadowMapManager at 0x4338530, up
 // to 256 maps of one size, from the start settings +0x1c count and +0x20 size: 16 maps of 1536x1536 in one texture array,
@@ -26,10 +26,19 @@ static bool Matches(uint32_t rva, const char* hex) {
 
 // ------------------------------------------------------------ TAA jitter
 bool TaaAccumOn();       // d3d.cpp: the mod's TAA with its own past frames is in use
-static const float kHalton[8][2] = {        // Halton (2, 3), 1..8, minus 0.5: offsets in pixels
-    { 0.0f, -0.1666667f }, { -0.25f, 0.1666667f }, { 0.25f, -0.3888889f }, { -0.375f, -0.0555556f },
-    { 0.125f, 0.2777778f }, { -0.125f, -0.2777778f }, { 0.375f, 0.0555556f }, { -0.4375f, 0.3888889f } };
-static const float kSpread = 0.7f;         // the places spread over 70% of a pixel: smooth edges, not a soft picture
+// 2.16: sixteen places (Halton 2, 3, 1..16, minus 0.5) over the whole pixel. The game's jitter is in clip space per
+// half view size (its own SMAA T2x places, +-0.25, are +-0.125 pixels; read back from the projection the resolve gets,
+// b0's view-to-clip row 2), so a spread of 2 is one whole pixel: 2.15's eight places over "0.7" covered 35% of a pixel
+// and the first 2.16's sixteen over "1.0" half of it, which left thin wires, railings and roof edges stepped.
+// Measured against a 1.5x render scale picture with the 2.16 resolve: 8 and 32 places came out a little further from it
+// than 16, and 8 shimmered more.
+static float s_halton[32][2]; static int s_jitN = 16; static float s_spread = 2.0f;
+static float Radical(int i, int b) { float f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i /= b; } return r; }
+static struct HaltonInit { HaltonInit() { for (int i = 0; i < 32; i++) { s_halton[i][0] = Radical(i + 1, 2) - 0.5f; s_halton[i][1] = Radical(i + 1, 3) - 0.5f; } } } s_haltonInit;
+#ifdef SOR_DEV
+void DevTaaJitter(int n, float spread) { if (n == 2 || n == 4 || n == 8 || n == 16 || n == 32) s_jitN = n; if (spread > 0 && spread <= 8) s_spread = spread; Log("dev: TAA jitter %d places over %.2f of a pixel", s_jitN, s_spread); }
+#endif
+volatile float g_taaJitX = 0, g_taaJitY = 0;       // the last place given to the main view (Halton units)
 typedef void (*Jitter_t)(uint8_t* view, float* x, float* y);
 static Jitter_t o_Jitter;
 static void Hook_Jitter(uint8_t* view, float* x, float* y) {
@@ -46,10 +55,11 @@ static void Hook_Jitter(uint8_t* view, float* x, float* y) {
     if (!x || !y || (*x == 0.0f && *y == 0.0f) || !TaaAccumOn()) return;      // TAA off, or the game's own resolve
     float s = *(float*)(view + 0x1210), w = *(float*)(view + 0x388), h = *(float*)(view + 0x38c);
     if (!(s > 0.0f) || !(w > 0.0f) || !(h > 0.0f)) return;
-    int i = (int)(*(volatile uint32_t*)(B() + 0x427ceb0) & 7);
-    *x = s * kHalton[i][0] * kSpread / w; *y = s * kHalton[i][1] * kSpread / h;
+    int i = (int)(*(volatile uint32_t*)(B() + 0x427ceb0) & (s_jitN - 1));
+    *x = s * s_halton[i][0] * s_spread / w; *y = s * s_halton[i][1] * s_spread / h;
+    if (w >= 640.0f) { g_taaJitX = s_halton[i][0] * s_spread; g_taaJitY = s_halton[i][1] * s_spread; }    // the main view's, for the resolve's dev check
 #ifdef SOR_DEV
-    static int n = 0; if (n++ < 3) Log("dev: TAA jitter: scale %.3f, view %.0fx%.0f, sample %d (%.3f, %.3f px)", s, w, h, i, kHalton[i][0], kHalton[i][1]);
+    static int n = 0; if (n++ < 3) Log("dev: TAA jitter: scale %.3f, view %.0fx%.0f, sample %d (%.3f, %.3f px)", s, w, h, i, s_halton[i][0], s_halton[i][1]);
 #endif
 }
 
@@ -139,7 +149,7 @@ void InstallGfx() {
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
     // 0x1886ec0: cmp dword [0x42aeb64], 2 ... the jitter (begins with that compare)
     if (Matches(0x1886ec0, "833d9d7ca20202") && Matches(0x1886f13, "4c8d0de65bef01") &&
-        MH_CreateHook(B() + 0x1886ec0, (void*)Hook_Jitter, (void**)&o_Jitter) == MH_OK && MH_EnableHook(B() + 0x1886ec0) == MH_OK) Log("TAA: camera jitter ready (eight samples with the mod's TAA)");
+        MH_CreateHook(B() + 0x1886ec0, (void*)Hook_Jitter, (void**)&o_Jitter) == MH_OK && MH_EnableHook(B() + 0x1886ec0) == MH_OK) Log("TAA: camera jitter ready (sixteen samples with the mod's TAA)");
     else Log("TAA: camera jitter code not as expected, the game's two samples stay");
     // 0x18887e0: the TAA strength (push rbx; sub rsp, 30h ... mov dword [rbx+1214h], 1.0)
     if (Matches(0x18887e0, "40534883ec300f57c0488bd90f2fc876") && Matches(0x188883c, "c783141200000000803f") &&

@@ -829,3 +829,64 @@ The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, i
   nearest first, a pair given before counting 2 m nearer; a marker the game has stopped looking at keeps its name
   out of the pairing for a minute. Tested with four copies: distinct names on every copy at the join, after two
   heroes moved 4 m off, and after two teleported onto the host.
+
+## Mod 2.16: the update pointer, menu text, the MULTIPLAYER tab's place, map icons and TAA
+
+- **The pointer on the update question** (overlay.cpp): the mod's screens fed ImGui the pointer after `NewFrame`, and
+  the frame's own input (-FLT_MAX while the game owned the mouse) then hid it, so the drawn pointer never showed on
+  the update question. The pointer is now given before `NewFrame` whenever the mod draws its own pointer, and it is
+  drawn at the screen's scale (`MouseCursorScale`, 2 at 4K). Tested: shown over the box, hover moves the choice, a
+  click on NO closes it.
+- **Menu text** (uiq.cpp): Scaleform's glyph cache is set up at 0x1948098 from the UI config (1024 x 1024, one
+  texture, slots up to 48 pixels, `GlyphCacheParams` at 0x1948028), so text bigger than 48 pixels (most menu text at
+  4K) was drawn from small pictures blown up: the outlines and shadows had stair steps. A patch at that spot raises
+  the size to 4096 x 4096 and the slots to 192 pixels (the game's own values go to the log). It is put in when the
+  game's code is decrypted (InstallFixes, when the Direct3D device is made), before Scaleform starts; at DLL load the
+  code is still packed. Tested: the Options heading's shadow and glow are smooth at 4K.
+- **The MULTIPLAYER tab** (menupatch.py build_mppage, mp.cpp): the list sits 203 pixels (at 1080p) higher, so 8 rows
+  (`kPgShown`) end above the bottom of the screen. The masks of the page's wipe-in go up with it from the first frame;
+  a display object moved by script is no longer moved by its timeline, so the wipe-in is played by the page script
+  from `currentFrame` (stroke and text masks: x from -689.05 to 30.95 over frames 11 to 15; button mask: scale 0.045
+  to 1.37 over frames 15 to 20, below the page before). Moved without that, the masks stayed at their first frame
+  and hid the chosen row. Tested with 7 test players: 8 rows from y 344, the chosen one with its stroke and A.
+- **Map icons** (menupatch.py build_map): `MapMenu.CollectibleIconsFactoryBitmap` draws each kind of collectible icon
+  once into a BitmapData at its own size and shows Bitmaps of it, and the map zoom scales them up (blurry and blocky).
+  The method now draws the icon 4 times bigger and shows it at 1/4 with smoothing. Tested zoomed in at 4K.
+- **TAA** (taa3.inc, a new resolve; d3d.cpp, gfx.cpp). Every change was measured in the game before it was kept:
+  the dev `crop` and `pngseq` commands take a 1920 x 900 piece of a still 4K view (wires, rails, far buildings) four
+  frames in a row in each mode, and a reference at RenderScale 150 (WindowMode=1; 200 lost the Vulkan device and
+  crashed DX11) is shrunk to the same piece. The scores: windowed normalised correlation of the high-passed picture
+  with the reference (gain-invariant, so the clouds' changing light does not count), detail gain (its high-pass
+  energy against the reference's) and frame-to-frame change on edges. In motion: the right stick held at 0.6, 0.8 and
+  1, six frames, each pair lined up by optical flow (OpenCV DIS) and the leftover high-pass change counted against
+  the frame's own detail. Findings, in order:
+  - **The game's motion vectors include this frame's jitter.** A still pixel reads exactly `jc`, the jitter read
+    back from the projection in b0 (`c_V2C[2].xy`, times half the view size), not the jitter step from the frame
+    before. 2.12 to 2.15 used them as they were, so the past was moved by up to half a pixel every frame (the
+    softness: a Gaussian fit against TAA off gave sigma 0.7 for 2.15, 0.4 for SMAA T2x). With `jc` taken off they
+    match the camera reprojection to 0.001 px when still and in fast turns.
+  - **The jitter spread was half of what the code said.** The game's jitter is in clip space per half view size, so
+    a pixel is 2: 2.15's eight places "over 0.7" covered 35% of a pixel. 16 places over 2 (the whole pixel) now;
+    8 and 32 scored a little lower than 16, and 8 shimmered more.
+  - **The depth buffer read as one value everywhere.** The resolve bound the depth SRV while the depth buffer was
+    still bound as the DSV, and D3D11 forces such an SRV to null. Binding the render targets (no DSV) first fixed it
+    (depth now 1.6 m at the ground under the camera to the far plane). With depth: nearest-depth 3x3 dilation, and
+    disocclusion when none of the 2x2 the pixel came from held its depth (relative 0.25; a test on the change of the
+    motion vectors was tried first and threw the whole frame away on every frame-time hitch).
+  - **Kept, each measured:** current frame filtered around its unjittered centre, exp(-4 d^2) still and exp(-2 d^2)
+    from 4 px a frame at 1080p; history weight 98% still, 92% fast; Catmull-Rom clamped to the 2x2 (no rings); the
+    still extension of the clip box by each pixel's own past luma variation (flicker); mip bias -0.5 on world
+    samplers (-0.6 and -1 scored lower); RCAS (FSR 1) before the HUD at TaaSharpening 40.
+  - **Results at 4K** (correlation with the 1.5x picture, detail gain, change on edges): TAA 0.845, 1.00, 0.09;
+    SMAA T2x 0.834, 1.00, 0.57; 2.15 TAA 0.787, 0.92, 0.96; off 0.778, 1.17. Turning slowly, TAA's leftover change
+    is as low as 2.15's with about 10% more detail; at 30 FPS lower than 2.15's; SMAA T2x and off have about twice it.
+    At 1080p (RenderScale 50) the same order (change 0.045 against SMAA T2x's 0.26). HUD pixels identical with TAA
+    on and off. GPU time on the test PC (DX11): resolve 0.55 ms at 4K, 0.13 ms at 1080p; RCAS 0.1 / 0.02 ms; SMAA
+    Fallback adds 0.24 ms at 4K.
+  - **Limits of the engine:** no reactive or transparency mask (particles, glass and smoke have no motion of their own
+    in the vectors; colour clipping keeps their trails short); specular shimmer comes from the game's own shaders (no
+    normal-map or roughness filtering) and is only averaged; the game blurs the picture itself in fast camera moves
+    (its motion blur, there with anti-aliasing off too); text drawn into the 3D scene (billboards) gets TAA like any texture.
+  - Dev only (SOR_DEV): `taanew 0` (2.15's resolve), `taadef` (shader macros, `DEBUGVIEW` 1 rejection/history/clip,
+    2 motion, 8 corrected motion, 9 game vs camera motion, 10 which one lines the past up, 11 depth), `taajit`,
+    `mipbias`, `gputime`, `crop`, `pngseq`.

@@ -349,9 +349,9 @@ static void Activate(int i) {
 enum PageAct { kPgTeleport, kPgChaos, kPgHost, kPgSingle, kPgCode, kPgFind, kPgChar, kPgPlayer, kPgTpReq, kPgTpCancel, kPgTpAccept, kPgTpDecline, kPgTrack, kPgBack };
 struct PageRow { char label[72]; int act; char arg[40]; uint32_t v; };
 static PageRow s_pg[20]; static int s_pgN, s_pgSel, s_pgTop; static bool s_pgForce = true; static char s_pgLast[2048]; static ULONGLONG s_pgAt;
-// The page shows 6 rows from its own line down (the 7th would be under the bottom of the screen): with more (8 players,
-// or a host's own rows), the rows shown move with the choice, one row ahead of it while there are more.
-static const int kPgShown = 6; static bool s_pgMouse = false;     // (a row the mouse chose: the rows stay put under it)
+// The page shows 8 rows (its list starts higher than the game's own line, menupatch.py PG_UP): with more (a host's own
+// rows with 8 players), the rows shown move with the choice, one row ahead of it while there are more.
+static const int kPgShown = 8; static bool s_pgMouse = false;     // (a row the mouse chose: the rows stay put under it)
 static uint32_t s_pgPlayer = 0; static char s_pgPlayerName[40];     // a player picked in the list: their own rows
 static void PageBuild() {
     PageRow r[20]; int n = 0; uint32_t rv = 0;

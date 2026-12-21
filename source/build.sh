@@ -16,7 +16,7 @@ for f in imgui imgui_draw imgui_tables imgui_widgets; do [ -f "$OBJ/$f.o" ] || $
 cd src
 $ZIG c++ $T -shared -O2 -s -std=c++17 -fno-exceptions -fno-rtti $DEFS \
   -I"$IMGUI" -I"$IMGUI/backends" -I"$MINHOOK/include" -I"$SDL/include" -DSDL_MAIN_HANDLED -DIMGUI_DISABLE_DEMO_WINDOWS \
-  main.cpp hooks.cpp gamecode.cpp d3d.cpp overlay.cpp display.cpp input.cpp pad.cpp net.cpp movies.cpp dump.cpp dev.cpp fixes.cpp online.cpp saves.cpp inflate.cpp menu.cpp prompts.cpp world.cpp coop.cpp worldlist.cpp mpfix.cpp link.cpp p2p.cpp split.cpp players.cpp collect.cpp chaos.cpp io.cpp story.cpp gyro.cpp options.cpp update.cpp mp.cpp gfx.cpp mapmarks.cpp unload.cpp guest.cpp mm.cpp ff.cpp tp.cpp radar.cpp stutter.cpp \
+  main.cpp hooks.cpp gamecode.cpp d3d.cpp overlay.cpp display.cpp input.cpp pad.cpp net.cpp movies.cpp dump.cpp dev.cpp fixes.cpp online.cpp saves.cpp inflate.cpp menu.cpp prompts.cpp world.cpp coop.cpp worldlist.cpp mpfix.cpp link.cpp p2p.cpp split.cpp players.cpp collect.cpp chaos.cpp io.cpp story.cpp gyro.cpp options.cpp update.cpp mp.cpp gfx.cpp mapmarks.cpp unload.cpp guest.cpp mm.cpp ff.cpp tp.cpp radar.cpp stutter.cpp uiq.cpp \
   "$OBJ"/mh_*.o "$OBJ"/imgui*.o xinput9_1_0.def \
   "$SDLLIB" -ld3d11 -ldxgi -lwindowscodecs -lole32 -loleaut32 -luuid -lws2_32 -lwinmm -lshell32 -luser32 -lgdi32 \
   -lwinhttp -lsetupapi -limm32 -lversion -lcfgmgr32 -ladvapi32 -o "${OUT:-../out/xinput9_1_0.dll}"

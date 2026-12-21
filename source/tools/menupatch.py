@@ -678,11 +678,18 @@ class Patch:
         # mouse can point at a row (it becomes the chosen one) as in the game's own menus. The page's places (twips, from
         # its timeline): stroke 504.05, btnA 457.15, prompt 249.6 533.8; its masks (stroke, button, text: 661.15, 544.1,
         # 661.15) wipe in up to frame 20 and move along after that. The text sits a little further from its button picture.
+        # The whole list sits PG_UP higher than the page's own line (2.16): 8 rows fit above the bottom of the screen. The
+        # masks go up with it from the first frame (at the page's own place they hid the stroke, A and text during the
+        # wipe-in). A mask moved by script is no longer moved by the page's timeline, so the wipe-in is played here from
+        # the page's frame, as in its timeline: the stroke and text masks slide in from the left over frames 11 to 15
+        # (x -689.05 to 30.95), the button's grows over frames 15 to 20 (scale 0.045 to 1.37, x 215.55 to 206.55, y
+        # 559.1 to 544.1) and waits below the page before that (y 969.1).
+        PG_UP = 203
         A.label('layout')
         A.op('getlocal0'); A.op('getproperty', prompt); A.op('pushshort', 4992 + 280); A.op('pushbyte', 20); A.op('divide'); A.op('setproperty', S('x'))
         A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('x')); ptxt(A); A.op('getproperty', G('x'))
         A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleX')); A.op('multiply'); A.op('add'); A.op('setlocal', 8)
-        A.op('pushshort', 10676); A.op('pushbyte', 20); A.op('divide'); ptxt(A); A.op('getproperty', G('y'))
+        A.op('pushshort', 10676 - 20 * PG_UP); A.op('pushbyte', 20); A.op('divide'); ptxt(A); A.op('getproperty', G('y'))
         A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleY')); A.op('multiply'); A.op('add'); A.op('setlocal', 9)
         ptxt(A); A.op('getproperty', G('textHeight')); A.op('pushbyte', 50); A.op('add')
         A.op('getlocal0'); A.op('getproperty', prompt); A.op('getproperty', G('scaleY')); A.op('multiply'); A.op('setlocal', 10)
@@ -692,12 +699,33 @@ class Patch:
         A.op('getlocal', 12); A.op('iffalse', 'nod')
         A.op('getlocal', 12); A.op('getproperty', G('tabIndex')); A.op('negate'); A.op('getlocal', 10); A.op('multiply'); A.op('setlocal', 11)
         A.label('nod')
+        FR, GG = 13, 14      # the page's frame; frames into a wipe (0 to 5)
+        A.op('getlocal0'); A.op('getproperty', G('currentFrame')); A.op('convert_i'); A.op('setlocal', FR)
+        def wipe_steps(first):      # GG = clamp(frame - first, 0, 5)
+            A.op('getlocal', FR); A.op('pushbyte', first); A.op('subtract'); A.op('convert_i'); A.op('setlocal', GG)
+            k = 'w%d_%d' % (first, len(A.parts))
+            A.op('getlocal', GG); A.op('pushbyte', 0); A.op('ifge', k + 'a'); A.op('pushbyte', 0); A.op('setlocal', GG); A.label(k + 'a')
+            A.op('getlocal', GG); A.op('pushbyte', 5); A.op('ifle', k + 'b'); A.op('pushbyte', 5); A.op('setlocal', GG); A.label(k + 'b')
         for nm, tw, wiped in (('stroke', 10081, False), ('btnA', 9143, False), ('prompt', 10676, False),
                               ('stroke_mask', 13223, True), ('button_mask', 10882, True), ('text_mask', 13223, True)):
             lab = 'mv_' + nm
-            if wiped: A.op('getlocal0'); A.op('getproperty', G('currentFrame')); A.op('pushbyte', 21); A.op('iflt', lab)
+            tw -= 20 * PG_UP
             A.op('getlocal0'); A.op('pushstring', s.string(nm)); A.op('callproperty', q('callproperty', 'getChildByName'), 1); A.op('setlocal', 12)
             A.op('getlocal', 12); A.op('iffalse', lab)
+            if nm == 'button_mask':
+                A.op('getlocal', FR); A.op('pushbyte', 15); A.op('ifge', 'bm_in')
+                A.op('getlocal', 12); A.op('pushshort', 19382 // 2); A.op('pushbyte', 10); A.op('divide'); A.op('setproperty', S('y'))      # below the page until frame 15
+                A.op('jump', lab)
+                A.label('bm_in')
+                wipe_steps(15)
+                for P_ in ('scaleX', 'scaleY'):      # 0.0452 + 0.265 a frame (1.37 at 5)
+                    A.op('getlocal', 12); A.op('pushshort', 452); A.op('pushshort', 2650); A.op('getlocal', GG); A.op('multiply'); A.op('add'); A.op('pushshort', 10000); A.op('divide'); A.op('setproperty', S(P_))
+                A.op('getlocal', 12); A.op('pushshort', 4311); A.op('pushbyte', 36); A.op('getlocal', GG); A.op('multiply'); A.op('subtract'); A.op('pushbyte', 20); A.op('divide'); A.op('setproperty', S('x'))
+                A.op('getlocal', 12); A.op('pushshort', tw + 300); A.op('pushbyte', 60); A.op('getlocal', GG); A.op('multiply'); A.op('subtract'); A.op('pushbyte', 20); A.op('divide'); A.op('getlocal', 11); A.op('add'); A.op('setproperty', S('y'))
+                A.label(lab); continue
+            if wiped:       # the stroke and text masks: x from -689.05 to 30.95 over frames 11 to 15 (2880 twips a frame)
+                wipe_steps(10)
+                A.op('getlocal', 12); A.op('pushshort', 2880); A.op('getlocal', GG); A.op('multiply'); A.op('pushshort', 13781); A.op('subtract'); A.op('pushbyte', 20); A.op('divide'); A.op('setproperty', S('x'))
             A.op('getlocal', 12); A.op('pushshort', tw); A.op('pushbyte', 20); A.op('divide'); A.op('getlocal', 11); A.op('add'); A.op('setproperty', S('y'))
             A.label(lab)
         A.op('pushbyte', 0); A.op('setlocal', 4)
@@ -1234,6 +1262,45 @@ class Patch:
         C = Asm(); C.op('getlex', H['EI']); C.op('pushstring', s.string('localize')); C.op('pushstring', s.string('SOR_MAPDBG|')); C.op('getlocal', 3); C.op('add')
         C.op('callpropvoid', H['call'], 2)
         s.patch_body(mpp, [(ps[0] + ps[3], C.build())], 4)
+        # CollectibleIconsFactoryBitmap(type): the collectibles (balloons, cameras, phones, shoes, signs, flags...) are
+        # drawn once per kind into a BitmapData at the icon's own size and shown as Bitmaps, so on a big screen or a
+        # zoomed map they were blurry and blocky, unlike the vector icons beside them. Now drawn 4 times bigger and
+        # shown at 1/4 with smoothing (the same size and place):
+        #   if (m_CollTest[type] == null) { c = new Sprite(); i = CollectibleIconsFactory(type); i.scaleX = i.scaleY = 4;
+        #     d = new BitmapData(i.width, i.height, true, 0xFFFFF); c.addChild(i); i.x = i.width / 2; i.y = i.height / 2;
+        #     d.draw(c); m_CollTest[type] = d }
+        #   b = new Bitmap(m_CollTest[type], 'auto', true); b.scaleX = b.scaleY = 1 / 4; map.other_layer.addChild(b); return b
+        mcb = s.method_of(ci, 'CollectibleIconsFactoryBitmap'); fi = instrs(a, s.code(mcb))
+        hb = lambda op_, nm: s.harvest(mcb, op_, nm)
+        SPR, BMD, BMP = (next(ops[0] for at, c, ops, ln in fi if c == 0x5d and a.mn(ops[0]) == nm) for nm in ('Sprite', 'BitmapData', 'Bitmap'))
+        CT, W, HH = hb('getproperty', 'm_CollTest'), hb('getproperty', 'width'), hb('getproperty', 'height')
+        RTN = next(ops[0] for at, c, ops, ln in fi if c == 0x66 and a.mn(ops[0]) == '[runtime]')
+        RTS = next(ops[0] for at, c, ops, ln in fi if c == 0x61 and a.mn(ops[0]) == '[runtime]')
+        CTYPE = {nm: next(ops[0] for at, c, ops, ln in fi if c == 0x80 and a.mn(ops[0]) == nm) for nm in ('Sprite', 'BitmapData', 'Bitmap')}
+        SX, SY = s.harvest_any('setproperty', 'scaleX'), s.harvest_any('setproperty', 'scaleY')
+        K = 4
+        X = Asm()
+        X.op('getlocal0'); X.op('getproperty', CT); X.op('getlocal1'); X.op('getproperty', RTN); X.op('pushnull'); X.op('ifne', 'have')
+        X.op('findpropstrict', SPR); X.op('constructprop', SPR, 0); X.op('coerce', CTYPE['Sprite']); X.op('setlocal', 3)
+        X.op('getlocal0'); X.op('getlocal1'); X.op('callproperty', hb('callproperty', 'CollectibleIconsFactory'), 1); X.op('coerce', CTYPE['Sprite']); X.op('setlocal', 4)
+        X.op('getlocal', 4); X.op('pushbyte', K); X.op('setproperty', SX); X.op('getlocal', 4); X.op('pushbyte', K); X.op('setproperty', SY)
+        X.op('findpropstrict', BMD); X.op('getlocal', 4); X.op('getproperty', W); X.op('getlocal', 4); X.op('getproperty', HH)
+        X.op('pushtrue'); X.op('pushint', next(i for i, v in enumerate(a.ints) if v == 1048575)); X.op('constructprop', BMD, 4); X.op('coerce', CTYPE['BitmapData']); X.op('setlocal', 5)
+        X.op('getlocal', 3); X.op('getlocal', 4); X.op('callpropvoid', hb('callpropvoid', 'addChild'), 1)
+        X.op('getlocal', 4); X.op('getlocal', 4); X.op('getproperty', W); X.op('pushbyte', 2); X.op('divide'); X.op('setproperty', hb('setproperty', 'x'))
+        X.op('getlocal', 4); X.op('getlocal', 4); X.op('getproperty', HH); X.op('pushbyte', 2); X.op('divide'); X.op('setproperty', hb('setproperty', 'y'))
+        X.op('getlocal', 5); X.op('getlocal', 3); X.op('callpropvoid', hb('callpropvoid', 'draw'), 1)
+        X.op('getlocal0'); X.op('getproperty', CT); X.op('getlocal1'); X.op('getlocal', 5); X.op('setproperty', RTS)
+        X.label('have')
+        X.op('findpropstrict', BMP); X.op('getlocal0'); X.op('getproperty', CT); X.op('getlocal1'); X.op('getproperty', RTN)
+        X.op('pushstring', s.string('auto')); X.op('pushtrue'); X.op('constructprop', BMP, 3); X.op('coerce', CTYPE['Bitmap']); X.op('setlocal', 2)
+        for P_ in (SX, SY):
+            X.op('getlocal', 2); X.op('pushbyte', 1); X.op('pushbyte', K); X.op('divide'); X.op('setproperty', P_)
+        X.op('getlocal0'); X.op('getproperty', hb('getproperty', 'map')); X.op('getproperty', hb('getproperty', 'other_layer'))
+        X.op('getlocal', 2); X.op('callpropvoid', hb('callpropvoid', 'addChild'), 1)
+        X.op('getlocal', 2); X.op('returnvalue')
+        start = next(at for at, c, ops, ln in fi if c == 0x20)                                       # the first pushnull
+        s.patch_body(mcb, [(start, X.build())], 4)
         return s
 
     # ---- the HUD's minimap (ui/export/HUD/Radar.gfx): the other players (2.14). The radar is the game's own: it moves
