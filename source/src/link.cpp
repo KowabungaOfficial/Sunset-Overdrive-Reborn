@@ -238,6 +238,7 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         uint32_t v = Get32(p + 6); const char* why = nullptr;
         if (Get32(p) != kMagic || Get16(p + 4) != kProto) why = "a different version of Sunset Overdrive Reborn";
         else if (strcmp(ver, SOR_VERSION)) why = "a different version of Sunset Overdrive Reborn";
+        else if (*s_secret && !*secret) why = "this game is private: join with its invite code";     // (joined by address: no code given)
         else if (*s_secret && _stricmp(secret, s_secret)) why = "the invite code is wrong";
         else if (!IsVirtual(v) || FindMember(v)) why = "the player's address is already taken (restart the game)";
         else if (s_cap && (int)s_members.size() >= s_cap) why = "the host is on a story mission (4 players): join again when it is over";

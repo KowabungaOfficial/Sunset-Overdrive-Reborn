@@ -32,6 +32,7 @@ static uint8_t* AllocNear(uint8_t* target, size_t n) {
 
 void InstallUiQuality() {
     static bool tried = false; if (tried) return; tried = true;
+    if (!cfg.sharperText) { Log("Menu text: drawn as the game draws it ([Advanced] SharperMenuText=0)"); return; }
     uint8_t* site = Base() + kSite;
     if (!Matches(kSite, "8b460c89018b46108941048b461489410c8b4618894108")) { Log("Menu text: this Sunset.exe is different (the menus' text stays as the game draws it)"); return; }
     uint8_t* stub = AllocNear(Base(), 256); if (!stub) return;

@@ -293,8 +293,11 @@ void TpReset(const char* why) {
 // Every game tick (online.cpp): the host ends unanswered requests after 15 s and moves that never finished after 20 s;
 // this player forgets requests the host has not ended (a lost message).
 void TpTick() {
-    { float p[3]; bool h = CoopMyHeroPos(p); AcquireSRWLockExclusive(&s_posLock); s_myPosOk = h; if (h) memcpy(s_myPos, p, 12); ReleaseSRWLockExclusive(&s_posLock);
-      InterlockedExchange(&s_able, !InWorld() ? 1 : InCutscene() ? 2 : !h ? 3 : 0); }
+    // this player's hero: only in an online game (teleports and the minimap's players are online only; in 2.14 to 2.18
+    // it was looked up every tick in single player too, issue #51)
+    { bool online = LinkRole() != 0; float p[3]; bool h = online && CoopMyHeroPos(p);
+      AcquireSRWLockExclusive(&s_posLock); s_myPosOk = h; if (h) memcpy(s_myPos, p, 12); ReleaseSRWLockExclusive(&s_posLock);
+      InterlockedExchange(&s_able, !InWorld() ? 1 : InCutscene() ? 2 : online && !h ? 3 : 0); }
     struct Out { uint32_t who; std::string m; }; std::vector<Out> out;
     AcquireSRWLockExclusive(&s_lock); ULONGLONG now = GetTickCount64();
     if (LinkRole() == 1) {

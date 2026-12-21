@@ -48,14 +48,24 @@ static bool Readable(const void* p, size_t n) {
     return (uint8_t*)p + n <= (uint8_t*)mi.BaseAddress + mi.RegionSize;
 }
 struct Hero { void* comp; uint8_t* actor; float* m; bool mine; };
+// Readable, remembered for half a second per address (per thread). Heroes() runs several times a frame (teleports,
+// following the host, the minimap, name tags), and each VirtualQuery is a system call that walks the game's memory
+// map: three of them per hero, every tick, cost about 1.5 ms a frame on a fast PC in 2.14 to 2.18, and far more on an
+// older CPU (issue #51: 2.13's frame rate halved). The components are dropped from s_comps when the game frees them.
+static bool ReadableSoon(const void* p, size_t n) {
+    struct E { const void* p; size_t n; ULONGLONG at; bool ok; }; static thread_local E c[64];
+    E& e = c[((uintptr_t)p >> 4) & 63]; ULONGLONG now = GetTickCount64();
+    if (e.p == p && e.n == n && now - e.at < 500) return e.ok;
+    bool ok = Readable(p, n); e.p = p; e.n = n; e.at = now; e.ok = ok; return ok;
+}
 // Game thread only: the heroes in the world now.
 static int Heroes(Hero* out, int max) {
     int k = 0; AcquireSRWLockShared(&s_lock);
     for (int i = 0; i < s_n && k < max; i++) {
         uint8_t* c = (uint8_t*)s_comps[i];
-        if (!Readable(c, 0x48) || *(void**)c != Base() + kWarpVtbl) continue;
-        uint8_t* a = *(uint8_t**)(c + 8); if (!Readable(a, 0x100)) continue;
-        float* m = *(float**)a; if (!Readable(m, 64) || !isfinite(m[12]) || !isfinite(m[13]) || !isfinite(m[14])) continue;
+        if (!ReadableSoon(c, 0x48) || *(void**)c != Base() + kWarpVtbl) continue;
+        uint8_t* a = *(uint8_t**)(c + 8); if (!ReadableSoon(a, 0x100)) continue;
+        float* m = *(float**)a; if (!ReadableSoon(m, 64) || !isfinite(m[12]) || !isfinite(m[13]) || !isfinite(m[14])) continue;
         out[k].comp = c; out[k].actor = a; out[k].m = m; out[k].mine = ((bool (*)(void*))(Base() + kOwnedHere))(a); k++;
     }
     ReleaseSRWLockShared(&s_lock); return k;

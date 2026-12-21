@@ -162,7 +162,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.17 --> 2.18): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.18 --> 2.19): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -726,6 +726,21 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.19**
+- Fixed: since 2.14 the frame rate could be far lower than in 2.13, with DirectX 11 and Vulkan alike and whatever the
+  SSD stutter fix and SMAA fallback were set to (issue #51: about half on an i7-3770 with a GTX 1060). The teleport
+  requests added in 2.14 looked for this player's hero twice a frame, in single player too, checking the game's memory
+  with a slow Windows call each time: about 1.5 ms a frame on the game's busiest thread on a fast PC, much more on an
+  older one. The hero is now only looked for in an online game, and the check is remembered for half a second. On the
+  test PC at 1080p standing still: 344 FPS before, 382 after (2.13: 403).
+- Fixed: a guest on a bad connection (150 ms, 2% of packets lost, in testing) could crash when the game took their hero
+  away while the world streamed in around the host. The game's callback that crashed now leaves out a hero that is gone.
+- Fixed: joining a private game by its address said "the invite code is wrong"; it now says the game is private and to
+  join with its invite code.
+- New: `SharperMenuText=0` under `[Advanced]` in `SunsetOverdriveReborn.ini` turns 2.16's sharper menu text off (the
+  game's own glyph cache).
+- Changed: everyone needs 2.19 to play together.
 
 **2.18**
 - Fixed: the mod knew some of the game's shaders and samplers by where they sit in memory and never forgot them, so a

@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <math.h>
 
-#define SOR_VERSION "2.18"
+#define SOR_VERSION "2.19"
 #define DXVK_VERSION "3.2.1"
 
 struct Settings {
@@ -35,6 +35,7 @@ struct Settings {
     int   antiAliasing = 4;      // 0 off, 1 FXAA (the mod's), 2 SMAA (the mod's), 3 SMAA T2x (the game's), 4 TAA (the mod's) - options.cpp, d3d.cpp
     int   stutterFix = 1;        // SSD stutter fix (stutter.cpp): 0 off, 1 with DirectX 11, 2 always
     int   stutterMBps = 600, stutterBurstMB = 2, stutterLoaderMs = 2, stutterReadbackMs = 12, stutterShaders = 1;
+    int   sharperText = 1;         // sharper menu text (uiq.cpp): the game's glyph cache made bigger; 0 the game's own
     int   taaSmaa = 0;           // SMAA fallback: SMAA on each frame under the mod's TAA (edges stay smooth where TAA has no past frames to use; d3d.cpp)
     int   betterTaa = 1;         // Improved SMAA T2x: the mod's two-frame resolve (history clipped, Catmull-Rom, follows the camera; d3d.cpp)
     int   screenShake = 1;       // camera shake (explosions, landings, hits...): 0 none
@@ -227,7 +228,8 @@ static inline const char* IFind(const char* hay, const char* needle) {
 
 // Developer builds: the performance tools (perf.cpp). PERF(id) times the rest of the function on this thread; ORIG(call)
 // leaves the game's own call (the original function inside a hook) out of the time. Release builds: nothing.
-enum { kPfPSSet, kPfPSSmp, kPfCSSet, kPfDispatch, kPfDraw, kPfPresentMod, kPfPresentCall, kPfMap, kPfRead, kPfOtherD3D, kPfCount };
+enum { kPfPSSet, kPfPSSmp, kPfCSSet, kPfDispatch, kPfDraw, kPfPresentMod, kPfPresentCall, kPfMap, kPfRead, kPfOtherD3D,
+       kPfTick, kPfTickOnline, kPfTickCoop, kPfTickGuest, kPfTickMm, kPfTickTp, kPfTickZone, kPfTickCollect, kPfTickChaos, kPfTickDev, kPfJobs, kPfUi, kPfCount };
 #ifdef SOR_DEV
 #include <intrin.h>
 extern volatile LONG g_perfOn; void PerfAdd(int id, unsigned long long cycles);

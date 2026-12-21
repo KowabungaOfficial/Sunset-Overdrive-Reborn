@@ -21,7 +21,8 @@
 #include <cmath>
 
 static const char* kPerfNames[kPfCount] = { "PSSetShader", "PSSetSamplers", "CSSetShader", "Dispatch", "Draw calls", "Present (mod work)",
-    "Present (the call)", "Map read-backs", "File reads", "Other D3D (mod)" };
+    "Present (the call)", "Map read-backs", "File reads", "Other D3D (mod)",
+    "Game tick (all)", "  online", "  co-op", "  guest", "  matchmaking", "  teleports", "  zone watch", "  collectables", "  Chaos Squad", "  dev watch", "  jobs", "Menu/HUD calls" };
 struct PerfSlot { volatile LONG64 calls[kPfCount], cyc[kPfCount]; };
 static PerfSlot* s_slots[64]; static volatile LONG s_slotN = 0;
 static thread_local PerfSlot* t_slot = nullptr;
