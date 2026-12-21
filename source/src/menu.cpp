@@ -283,6 +283,7 @@ void DevMenuRow(const char* key, int choice) {
 typedef const char* (*Lookup_t)(void* table, const char* key);
 static Lookup_t o_Lookup;
 static const char* Answer(const char* key) {
+    PERF(kPfUi);
     static char ring[8][16]; static volatile LONG at = 0;
     int id, choice;
     if (sscanf(key, "SOR_GET_%d", &id) == 1 && id >= kMenuRowId0 && id < kMenuRowId0 + kMenuRows) {

@@ -214,10 +214,10 @@ void OnlineTick() {
     bool host = online && st == 9 && ((bool (*)(void*))At<void*>(kIsHost))(gs);
     if (s_hosting && !online && !s_hostPending && st != 1) {   // the session it hosted is gone: so is the link
         s_hosting = false; if (LinkRole() == 1) { HostingStops(); LinkStop(); P2pUnhost(); *s_code = 0; *s_how = 0; Status("Stopped hosting"); } }
-    extern void CoopTick(bool guest); CoopTick(online && st == 9 && !host && !s_hosting);
-    extern void GuestTick(bool); GuestTick(online && st == 9 && !host && !s_hosting);
-    extern void MmTick(); MmTick();
-    { extern void TpTick(); TpTick();
+    extern void CoopTick(bool guest); { PERF(kPfTickCoop); CoopTick(online && st == 9 && !host && !s_hosting); }
+    extern void GuestTick(bool); { PERF(kPfTickGuest); GuestTick(online && st == 9 && !host && !s_hosting); }
+    extern void MmTick(); { PERF(kPfTickMm); MmTick(); }
+    { extern void TpTick(); { PERF(kPfTickTp); TpTick(); }
 #ifdef SOR_DEV
       extern void TpAutoTick(); TpAutoTick();
 #endif

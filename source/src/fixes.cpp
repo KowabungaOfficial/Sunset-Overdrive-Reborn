@@ -198,13 +198,14 @@ static void LoadZoneWatch() {
 }
 static ULONGLONG LoadNoProgressMs() { LONG m = s_zoneMissing; ULONGLONG t = s_zoneSame; return m > 0 && t ? GetTickCount64() - t : 0; }
 static void RunJobs() {
-    InterlockedIncrement(&s_ticks); OnlineTick(); LoadZoneWatch();
-    { extern void CollectTick(); CollectTick(); extern void ChaosTick(); ChaosTick(); }
+    PERF(kPfTick);
+    InterlockedIncrement(&s_ticks); { PERF(kPfTickOnline); OnlineTick(); } { PERF(kPfTickZone); LoadZoneWatch(); }
+    { extern void CollectTick(); { PERF(kPfTickCollect); CollectTick(); } extern void ChaosTick(); { PERF(kPfTickChaos); ChaosTick(); } }
 #ifdef SOR_DEV
-    DevLoadWatch();
+    { PERF(kPfTickDev); DevLoadWatch(); }
 #endif
     if (s_jobN) { AcquireSRWLockExclusive(&s_jobLock); int n = s_jobN; void (*j[16])(void*); void* a[16]; memcpy(j, s_jobs, sizeof j); memcpy(a, s_jobArg, sizeof a); s_jobN = 0; ReleaseSRWLockExclusive(&s_jobLock);
-        for (int i = 0; i < n; i++) j[i](a[i]); }
+        { PERF(kPfJobs); for (int i = 0; i < n; i++) j[i](a[i]); } }
 }
 static volatile ULONGLONG s_lastGameplay = 0;
 bool InWorld() { return o_Update && GetTickCount64() - s_lastGameplay < 1500; }   // gameplay mode ran in the last 1.5 s
@@ -267,6 +268,31 @@ static void InstallAnimSetFix() {
     DWORD old; VirtualProtect(b + site, 7, PAGE_EXECUTE_READWRITE, &old); memcpy(b + site, jmp, 7); VirtualProtect(b + site, 7, old, &old);
     FlushInstructionCache(GetCurrentProcess(), b + site, 7);
     Log("Multiplayer crash fix (animations): active");
+}
+// Multiplayer crash fix (a player's hero gone): a small callback (0x5b3470) takes an object through two pointers, reads
+// its id (+0x68), finds it and sets a flag on it. A guest whose hero the game had just taken away while the world
+// streamed in around the host (a bad connection, 150 ms and 2% of packets lost, in testing) crashed there with the object
+// gone (null). With no object there is nothing to flag: the callback returns.
+volatile long g_noHeroFlag = 0;
+static void InstallHeroFlagFix() {
+    const uint32_t site = 0x5b347d, back = 0x5b3483, ret = 0x5b34a1;
+    if (!Matches(0x5b3474, "488b4108488d542430488b088b4168488d0d") || !Matches(0x5b34a1, "4883c428c3")) { Log("Multiplayer crash fix (hero gone): code not as expected, left alone"); return; }
+    uint8_t* b = Base(); uint8_t* st = NearAlloc(b + site, 64); if (!st) { Log("Multiplayer crash fix (hero gone): no memory near the game"); return; }
+    uint8_t* p = st;
+    memcpy(p, "\x48\x8b\x08", 3); p += 3;                        // mov rcx, [rax]        (replaced)
+    memcpy(p, "\x48\x85\xc9", 3); p += 3;                        // test rcx, rcx
+    *p++ = 0x74; uint8_t* jz = p++;                              // jz gone
+    memcpy(p, "\x8b\x41\x68", 3); p += 3;                        // mov eax, [rcx+0x68]   (replaced)
+    *p++ = 0xe9; Rel32(p, b + back); p += 4;                     // jmp back
+    *jz = (uint8_t)(p - (jz + 1));
+    *p++ = 0x48; *p++ = 0xb8; void* cnt = (void*)&g_noHeroFlag; memcpy(p, &cnt, 8); p += 8;   // gone: mov rax, &g_noHeroFlag
+    *p++ = 0xf0; *p++ = 0xff; *p++ = 0x00;                       //   lock inc dword [rax]
+    *p++ = 0xe9; Rel32(p, b + ret); p += 4;                      //   jmp to the callback's own return (add rsp, 0x28; ret)
+    FlushInstructionCache(GetCurrentProcess(), st, p - st);
+    uint8_t jmp[6] = { 0xe9, 0, 0, 0, 0, 0x90 }; int32_t d = (int32_t)(st - (b + site + 5)); memcpy(jmp + 1, &d, 4);
+    DWORD old; VirtualProtect(b + site, 6, PAGE_EXECUTE_READWRITE, &old); memcpy(b + site, jmp, 6); VirtualProtect(b + site, 6, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), b + site, 6);
+    Log("Multiplayer crash fix (hero gone): active");
 }
 // ------------------------------------------------------------ a load that never ends: a report in the log
 // Some players see the loading screen stay for good. To show where the game waits, the log gets one report when a world
@@ -392,7 +418,7 @@ void InstallFixes() {
     if (Matches(kNetUpdate, "4883ec288b0566366f0385c00f8ea801000083f8080f8e38") &&
         MH_CreateHook(Base() + kNetUpdate, (void*)Hook_NetUpdate, (void**)&o_NetUpdate) == MH_OK && MH_EnableHook(Base() + kNetUpdate) == MH_OK) Log("Game thread: network update hooked");
     else o_NetUpdate = nullptr;
-    InstallAnimSetFix();
+    InstallAnimSetFix(); InstallHeroFlagFix();
     extern void InstallOnline(); InstallOnline();
     extern void InstallContinueFix(); InstallContinueFix();
     extern void InstallFastForward(); InstallFastForward();
