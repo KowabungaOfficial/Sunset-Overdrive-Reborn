@@ -22,7 +22,7 @@
 
 static const char* kPerfNames[kPfCount] = { "PSSetShader", "PSSetSamplers", "CSSetShader", "Dispatch", "Draw calls", "Present (mod work)",
     "Present (the call)", "Map read-backs", "File reads", "Other D3D (mod)",
-    "Game tick (all)", "  online", "  co-op", "  guest", "  matchmaking", "  teleports", "  zone watch", "  collectables", "  Chaos Squad", "  dev watch", "  jobs", "Menu/HUD calls" };
+    "Game tick (all)", "  online", "  co-op", "  guest", "  matchmaking", "  teleports", "  zone watch", "  collectables", "  Chaos Squad", "  dev watch", "  jobs", "Menu/HUD calls", "VirtualQuery (mod, all threads)", "Map marker hook" };
 struct PerfSlot { volatile LONG64 calls[kPfCount], cyc[kPfCount]; };
 static PerfSlot* s_slots[64]; static volatile LONG s_slotN = 0;
 static thread_local PerfSlot* t_slot = nullptr;
@@ -115,9 +115,26 @@ static void Sum(LONG64* calls, LONG64* cyc) {
     memset(calls, 0, sizeof(LONG64) * kPfCount); memset(cyc, 0, sizeof(LONG64) * kPfCount);
     for (LONG i = 0; i < s_slotN && i < 64; i++) if (PerfSlot* s = s_slots[i]) for (int k = 0; k < kPfCount; k++) { calls[k] += s->calls[k]; cyc[k] += s->cyc[k]; }
 }
+// Where the mod's VirtualQuery calls come from (return addresses in this DLL), for "perf stop".
+static SRWLOCK s_vqLock = SRWLOCK_INIT; static struct { void* ret; LONG64 n; } s_vq[64]; static int s_vqN;
+void PerfVQ(void* ret) {
+    AcquireSRWLockExclusive(&s_vqLock);
+    int i = 0; for (; i < s_vqN && s_vq[i].ret != ret; i++) {}
+    if (i < s_vqN) s_vq[i].n++; else if (s_vqN < 64) { s_vq[s_vqN].ret = ret; s_vq[s_vqN].n = 1; s_vqN++; }
+    ReleaseSRWLockExclusive(&s_vqLock);
+}
+extern "C" IMAGE_DOS_HEADER __ImageBase;
+static void VqCallers(const char* label, size_t frames) {
+    AcquireSRWLockExclusive(&s_vqLock); char line[900]; size_t L = 0; bool used[64] = {};
+    for (int k = 0; k < 8; k++) { int b = -1; for (int i = 0; i < s_vqN; i++) if (!used[i] && (b < 0 || s_vq[i].n > s_vq[b].n)) b = i; if (b < 0) break; used[b] = true;
+        L += snprintf(line + L, sizeof line - L, "%s+0x%llx %.2f", L ? ", " : "", (unsigned long long)((uint8_t*)s_vq[b].ret - (uint8_t*)&__ImageBase), (double)s_vq[b].n / frames); }
+    s_vqN = 0; ReleaseSRWLockExclusive(&s_vqLock);
+    Log("Perf (%s): VirtualQuery callers per frame (mod offsets): %s", label, L ? line : "(none)");
+}
 void PerfStart() {
     TscPerMs(); s_ft.clear(); s_gpu.clear(); s_presentMs.clear(); s_ft.reserve(65536); s_gpu.reserve(65536); s_presentMs.reserve(65536);
     Sum(s_c0, s_k0); Threads(s_thr0); s_wall0 = GetTickCount64();
+    AcquireSRWLockExclusive(&s_vqLock); s_vqN = 0; ReleaseSRWLockExclusive(&s_vqLock);
     InterlockedExchange(&g_perfOn, 1);
 }
 static double Pct(std::vector<float>& v, double p) { if (v.empty()) return 0; size_t i = (size_t)(p * (v.size() - 1)); return v[i]; }
@@ -152,6 +169,7 @@ void PerfStop(const char* label) {
     Log("Perf (%s): threads (%% of one core): %s; all %zu threads %.0f%% (%.1f of %lu cores)", label, line, d.size(), tot, tot / 100.0, si.dwNumberOfProcessors);
     extern volatile LONG g_devPresentSync, g_devPresentFlags;
     Log("Perf (%s): the game presents with sync interval %ld, flags %lx; frame rate cap %d", label, g_devPresentSync, g_devPresentFlags, cfg.fpsCap);
+    VqCallers(label, n);
     PerfMemoryLine(label);
 }
 #endif

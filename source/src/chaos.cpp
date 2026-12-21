@@ -313,7 +313,7 @@ static uint8_t* MyProfile() {
     alignas(16) uint32_t id[16] = {};
     uint32_t* p = ((uint32_t* (*)(void*, void*))(B() + kLocalPlayer))(B() + kPlayerList, id);
     uint8_t* player = p ? Lookup(*p) : nullptr;
-    return player && Readable(player + 0x10, 4) ? Lookup(*(uint32_t*)(player + 0x10)) : nullptr;
+    return player && ReadableSoon(player + 0x10, 4) ? Lookup(*(uint32_t*)(player + 0x10)) : nullptr;
 }
 const char* LinkMyName(); const char* LinkOnlyOtherName(); const char* PlayerDisplayName();
 static const char* Hook_GamerTag(void* sys, uint8_t* profile) {

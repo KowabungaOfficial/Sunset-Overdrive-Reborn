@@ -257,7 +257,8 @@ static void Run(char* line) {
     else if (IEquals(cmd, "selftest")) { extern void DevSelfTest(); DevSelfTest(); }
     else if (IEquals(cmd, "opt") && a1 && a2) {     // opt cache|earlyflush 0|1: the 2.18 speed-ups off or on (developer A/B)
         extern volatile LONG g_devNoCache, g_devNoEarlyFlush; int on = atoi(a2);
-        if (IEquals(a1, "cache")) InterlockedExchange(&g_devNoCache, !on); else if (IEquals(a1, "earlyflush")) InterlockedExchange(&g_devNoEarlyFlush, !on);
+        if (IEquals(a1, "cache")) InterlockedExchange(&g_devNoCache, !on);
+        else if (IEquals(a1, "herocache")) { extern volatile LONG g_devNoHeroCache; InterlockedExchange(&g_devNoHeroCache, !on); } else if (IEquals(a1, "earlyflush")) InterlockedExchange(&g_devNoEarlyFlush, !on);
         Log("dev: speed-up %s %s", a1, on ? "on" : "off"); }
     else if (IEquals(cmd, "perf") && a1) { extern void PerfStart(); extern void PerfStop(const char*); extern void PerfMemoryLine(const char*);
         if (IEquals(a1, "start")) PerfStart(); else if (IEquals(a1, "stop")) PerfStop(a2 ? a2 : "run"); else if (IEquals(a1, "mem")) PerfMemoryLine(a2 ? a2 : "now"); }
