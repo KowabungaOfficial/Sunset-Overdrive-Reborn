@@ -32,6 +32,8 @@ import abcdump
 # ------------------------------------------------------------------ the rows
 # (key, title, [value labels]). The key names the setting in menu.cpp.
 # Row ids are 100 + position in ROWS, the same in both files.
+TITLE_DX, TITLE_DY = 78.0, -139.0  # the main menu rows moved right and up, in TitleMenu's own pixels (2 screen pixels each at 4K)
+
 def pct(a, b, s): return ['Off'] + ['%d%%' % v for v in range(a, b + 1, s)]
 def HUNDREDTHS(vals): return ['%d.%02d' % (v // 100, v % 100) for v in vals]
 FOV = ['Game Default (69)'] + [str(v) for v in range(60, 121, 5)]
@@ -411,6 +413,11 @@ class Patch:
             items += B.build()
         s.class_traits[ci] = traits
         s.title_tb = tb
+        # the main menu's rows sit higher and further right (the layout asked for in 2.16), moved in TitleMenu
+        dx = float(os.environ.get('MENUPATCH_TITLE_DX', TITLE_DX)); dy = float(os.environ.get('MENUPATCH_TITLE_DY', TITLE_DY))
+        # (the rows shown are playAsList's: UpdatePlayAsData fills it; list_i, the console's list, goes with it)
+        s.file_extra = move_placed(s.data, 'playAsList', dx, dy) + move_placed(s.data, 'list_i', dx, dy) if (dx or dy) else []
+        assert dx == dy == 0 or len(s.file_extra) == 2, 'playAsList and list_i not found once each'
         # where the "has saves" and "no saves" branches meet (the jump's target), before OPTIONS
         ins = instrs(a, s.code(m))
         jumps = [(at, ln, ops) for at, c, ops, ln in ins if c == 0x10]
@@ -1263,44 +1270,67 @@ class Patch:
         C.op('callpropvoid', H['call'], 2)
         s.patch_body(mpp, [(ps[0] + ps[3], C.build())], 4)
         # CollectibleIconsFactoryBitmap(type): the collectibles (balloons, cameras, phones, shoes, signs, flags...) are
-        # drawn once per kind into a BitmapData at the icon's own size and shown as Bitmaps, so on a big screen or a
-        # zoomed map they were blurry and blocky, unlike the vector icons beside them. Now drawn 4 times bigger and
-        # shown at 1/4 with smoothing (the same size and place):
-        #   if (m_CollTest[type] == null) { c = new Sprite(); i = CollectibleIconsFactory(type); i.scaleX = i.scaleY = 4;
-        #     d = new BitmapData(i.width, i.height, true, 0xFFFFF); c.addChild(i); i.x = i.width / 2; i.y = i.height / 2;
-        #     d.draw(c); m_CollTest[type] = d }
-        #   b = new Bitmap(m_CollTest[type], 'auto', true); b.scaleX = b.scaleY = 1 / 4; map.other_layer.addChild(b); return b
+        # drawn once per kind into a BitmapData and shown as Bitmaps, so on a big screen or a zoomed map they were blurry
+        # and blocky, unlike the vector icons beside them. The game sized the picture by the icon's width and height and
+        # put the icon's registration point in its middle, so icons not centred on it (the toilet roll, the Fizzie head
+        # with its drinks) lost their top and sides. Now drawn 4 times bigger into a picture made from the icon's real
+        # bounds (plus 2 pixels all round), shown at 1/4 with smoothing, inside a holder that keeps the registration point
+        # where the game had it (so every icon stays in its place). The picture starts clear black, not the game's clear
+        # cyan (0x0FFFFF), which smoothing let through as a blue-green rim round every icon:
+        #   if (m_CollTest[type] == null) { c = new Sprite(); i = CollectibleIconsFactory(type); c.addChild(i);
+        #     i.scaleX = i.scaleY = 4; r = i.getBounds(c); d = new BitmapData(r.width + 18, r.height + 18, true, 0);
+        #     i.x = 8 - r.x; i.y = 8 - r.y; d.draw(c);
+        #     m_CollTest[type] = [d, (r.width / 2 + r.x - 8) / 4, (r.height / 2 + r.y - 8) / 4] }
+        #   e = m_CollTest[type]; b = new Bitmap(e[0], 'auto', true); b.scaleX = b.scaleY = 1 / 4; b.x = e[1]; b.y = e[2];
+        #   h = new Sprite(); h.mouseEnabled = h.mouseChildren = false; h.addChild(b); map.other_layer.addChild(h); return h
         mcb = s.method_of(ci, 'CollectibleIconsFactoryBitmap'); fi = instrs(a, s.code(mcb))
         hb = lambda op_, nm: s.harvest(mcb, op_, nm)
         SPR, BMD, BMP = (next(ops[0] for at, c, ops, ln in fi if c == 0x5d and a.mn(ops[0]) == nm) for nm in ('Sprite', 'BitmapData', 'Bitmap'))
         CT, W, HH = hb('getproperty', 'm_CollTest'), hb('getproperty', 'width'), hb('getproperty', 'height')
+        PX, PY = hb('setproperty', 'x'), hb('setproperty', 'y')
         RTN = next(ops[0] for at, c, ops, ln in fi if c == 0x66 and a.mn(ops[0]) == '[runtime]')
         RTS = next(ops[0] for at, c, ops, ln in fi if c == 0x61 and a.mn(ops[0]) == '[runtime]')
         CTYPE = {nm: next(ops[0] for at, c, ops, ln in fi if c == 0x80 and a.mn(ops[0]) == nm) for nm in ('Sprite', 'BitmapData', 'Bitmap')}
         SX, SY = s.harvest_any('setproperty', 'scaleX'), s.harvest_any('setproperty', 'scaleY')
-        K = 4
+        ADD = hb('callpropvoid', 'addChild')
+        K, P = 4, 8
         X = Asm()
         X.op('getlocal0'); X.op('getproperty', CT); X.op('getlocal1'); X.op('getproperty', RTN); X.op('pushnull'); X.op('ifne', 'have')
         X.op('findpropstrict', SPR); X.op('constructprop', SPR, 0); X.op('coerce', CTYPE['Sprite']); X.op('setlocal', 3)
         X.op('getlocal0'); X.op('getlocal1'); X.op('callproperty', hb('callproperty', 'CollectibleIconsFactory'), 1); X.op('coerce', CTYPE['Sprite']); X.op('setlocal', 4)
+        X.op('getlocal', 3); X.op('getlocal', 4); X.op('callpropvoid', ADD, 1)
         X.op('getlocal', 4); X.op('pushbyte', K); X.op('setproperty', SX); X.op('getlocal', 4); X.op('pushbyte', K); X.op('setproperty', SY)
-        X.op('findpropstrict', BMD); X.op('getlocal', 4); X.op('getproperty', W); X.op('getlocal', 4); X.op('getproperty', HH)
-        X.op('pushtrue'); X.op('pushint', next(i for i, v in enumerate(a.ints) if v == 1048575)); X.op('constructprop', BMD, 4); X.op('coerce', CTYPE['BitmapData']); X.op('setlocal', 5)
-        X.op('getlocal', 3); X.op('getlocal', 4); X.op('callpropvoid', hb('callpropvoid', 'addChild'), 1)
-        X.op('getlocal', 4); X.op('getlocal', 4); X.op('getproperty', W); X.op('pushbyte', 2); X.op('divide'); X.op('setproperty', hb('setproperty', 'x'))
-        X.op('getlocal', 4); X.op('getlocal', 4); X.op('getproperty', HH); X.op('pushbyte', 2); X.op('divide'); X.op('setproperty', hb('setproperty', 'y'))
+        X.op('getlocal', 4); X.op('getlocal', 3); X.op('callproperty', Q('getBounds'), 1); X.op('setlocal', 6)
+        X.op('findpropstrict', BMD)
+        X.op('getlocal', 6); X.op('getproperty', W); X.op('pushbyte', 2 * P + 2); X.op('add')
+        X.op('getlocal', 6); X.op('getproperty', HH); X.op('pushbyte', 2 * P + 2); X.op('add')
+        X.op('pushtrue'); X.op('pushbyte', 0); X.op('constructprop', BMD, 4); X.op('coerce', CTYPE['BitmapData']); X.op('setlocal', 5)
+        for prop in (PX, PY):
+            X.op('getlocal', 4); X.op('pushbyte', P); X.op('getlocal', 6); X.op('getproperty', prop); X.op('subtract'); X.op('setproperty', prop)
         X.op('getlocal', 5); X.op('getlocal', 3); X.op('callpropvoid', hb('callpropvoid', 'draw'), 1)
-        X.op('getlocal0'); X.op('getproperty', CT); X.op('getlocal1'); X.op('getlocal', 5); X.op('setproperty', RTS)
+        X.op('getlocal0'); X.op('getproperty', CT); X.op('getlocal1')
+        X.op('getlocal', 5)
+        for size, pos in ((W, PX), (HH, PY)):
+            X.op('getlocal', 6); X.op('getproperty', size); X.op('pushbyte', 2); X.op('divide')
+            X.op('getlocal', 6); X.op('getproperty', pos); X.op('add'); X.op('pushbyte', P); X.op('subtract'); X.op('pushbyte', K); X.op('divide')
+        X.op('newarray', 3); X.op('setproperty', RTS)
         X.label('have')
-        X.op('findpropstrict', BMP); X.op('getlocal0'); X.op('getproperty', CT); X.op('getlocal1'); X.op('getproperty', RTN)
+        X.op('getlocal0'); X.op('getproperty', CT); X.op('getlocal1'); X.op('getproperty', RTN); X.op('setlocal', 7)
+        X.op('findpropstrict', BMP); X.op('getlocal', 7); X.op('pushbyte', 0); X.op('getproperty', RTN)
         X.op('pushstring', s.string('auto')); X.op('pushtrue'); X.op('constructprop', BMP, 3); X.op('coerce', CTYPE['Bitmap']); X.op('setlocal', 2)
         for P_ in (SX, SY):
             X.op('getlocal', 2); X.op('pushbyte', 1); X.op('pushbyte', K); X.op('divide'); X.op('setproperty', P_)
+        for k, prop in ((1, PX), (2, PY)):
+            X.op('getlocal', 2); X.op('getlocal', 7); X.op('pushbyte', k); X.op('getproperty', RTN); X.op('setproperty', prop)
+        X.op('findpropstrict', SPR); X.op('constructprop', SPR, 0); X.op('setlocal', 8)
+        for nm in ('mouseEnabled', 'mouseChildren'):
+            X.op('getlocal', 8); X.op('pushfalse'); X.op('setproperty', Q(nm))
+        X.op('getlocal', 8); X.op('getlocal', 2); X.op('callpropvoid', ADD, 1)
         X.op('getlocal0'); X.op('getproperty', hb('getproperty', 'map')); X.op('getproperty', hb('getproperty', 'other_layer'))
-        X.op('getlocal', 2); X.op('callpropvoid', hb('callpropvoid', 'addChild'), 1)
-        X.op('getlocal', 2); X.op('returnvalue')
+        X.op('getlocal', 8); X.op('callpropvoid', ADD, 1)
+        X.op('getlocal', 8); X.op('returnvalue')
         start = next(at for at, c, ops, ln in fi if c == 0x20)                                       # the first pushnull
-        s.patch_body(mcb, [(start, X.build())], 4)
+        s.patch_body(mcb, [(start, X.build())], 7, 3)
         return s
 
     # ---- the HUD's minimap (ui/export/HUD/Radar.gfx): the other players (2.14). The radar is the game's own: it moves
@@ -1921,9 +1951,64 @@ class Patch:
         F = [(s.abc0 + o, l, n) for o, l, n in E]
         F.append((s.tag_len_off, 4, struct.pack('<I', s.tag_len + delta)))
         F.append((4, 4, struct.pack('<I', len(s.data) + delta)))
+        F += getattr(s, 'file_extra', [])
         F.sort(key=lambda e: e[0])
         s.file_edits = F
         return F
+
+def move_placed(data, name, dx, dy):
+    """File edits moving every PlaceObject2/3 of the instance <name> by (dx, dy) pixels (in its parent's space). The
+    matrix keeps its field sizes (the new translation must fit them), so the tag keeps its length."""
+    class Bits:
+        def __init__(b, d, p): b.d = d; b.p = p * 8
+        def u(b, n):
+            v = 0
+            for _ in range(n): v = (v << 1) | ((b.d[b.p >> 3] >> (7 - (b.p & 7))) & 1); b.p += 1
+            return v
+        def sg(b, n):
+            v = b.u(n)
+            return v - (1 << n) if n and v & (1 << (n - 1)) else v
+    edits = []
+    def walk(p, end):
+        while p < end:
+            code, = struct.unpack_from('<H', data, p); p += 2
+            t, n = code >> 6, code & 0x3f
+            if n == 0x3f: n, = struct.unpack_from('<I', data, p); p += 4
+            if t == 39: walk(p + 4, p + n)
+            elif t in (26, 70):
+                fl = data[p]; q = p + (2 if t == 70 else 1)
+                fl2 = data[p + 1] if t == 70 else 0
+                q += 2
+                if t == 70 and fl2 & 8: q = data.index(b'\0', q) + 1
+                if fl & 2: q += 2
+                if fl & 4:
+                    mo = q; b = Bits(data, q)
+                    if b.u(1): k = b.u(5); b.u(k); b.u(k)
+                    if b.u(1): k = b.u(5); b.u(k); b.u(k)
+                    tp = b.p; k = b.u(5); tx = b.sg(k); ty = b.sg(k); b.p = (b.p + 7) & ~7; q = b.p // 8
+                    if fl & 8:
+                        c = Bits(data, q); ha = c.u(1); hm = c.u(1); k2 = c.u(4)
+                        for _ in range((4 if hm else 0) + (4 if ha else 0)): c.u(k2)
+                        q = ((c.p + 7) & ~7) // 8
+                    if fl & 16: q += 2
+                    if fl & 32:
+                        e = data.index(b'\0', q)
+                        if data[q:e].decode('latin1') == name:
+                            nx, ny = tx + round(dx * 20), ty + round(dy * 20)
+                            assert -(1 << (k - 1)) <= nx < (1 << (k - 1)) and -(1 << (k - 1)) <= ny < (1 << (k - 1)), 'translation too big'
+                            out = bytearray(data[mo:q]); bit = tp - mo * 8 + 5
+                            for v in (nx, ny):
+                                v &= (1 << k) - 1
+                                for i in range(k):
+                                    bi = bit + i; m = 0x80 >> (bi & 7)
+                                    out[bi >> 3] = (out[bi >> 3] | m) if (v >> (k - 1 - i)) & 1 else (out[bi >> 3] & ~m)
+                                bit += k
+                            edits.append((mo, q - mo, bytes(out)))
+            p += n
+    sig = data[:3]
+    assert sig in (b'FWS', b'GFX'), 'compressed movie'
+    k = data[8] >> 3; walk(8 + (5 + 4 * k + 7) // 8 + 4, len(data))
+    return edits
 
 def merge_points(points):
     """Insertions at the same offset become one (in the order given), with their jump fixes moved along."""
