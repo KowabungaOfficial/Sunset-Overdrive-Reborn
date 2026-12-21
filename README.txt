@@ -96,7 +96,8 @@ Playing together (experimental)
   started already: soon after your world loads), choose Skip It (the game completes it: your story
   goes on, its unlocks and items are yours; its cash and Overcharge are not paid again) or Play It
   (as usual; asked again next time). Not for Chaos Squad missions, riots, collectables or
-  repeatable missions.
+  repeatable missions. Single player only: never while you host (even alone), play online or play
+  split screen; a question still open when you go online is put away and asked again later.
   Reconnecting: a lost connection to the host's game (not the host quitting, not you leaving) is
   joined again from the title screen by itself, up to 4 tries; if the host's game is gone, it goes on
   with a new host (below).
@@ -211,7 +212,7 @@ New in 2.13
   - Chaos Squad matches always start with a mission up (missions left started in a save from an
     earlier version or match are set back first).
   - Mission Fast-Forward: skip a mission you already finished in a friend's game (no second payment of
-    its cash and Overcharge), or play it again.
+    its cash and Overcharge), or play it again. Single player only.
   - Reconnecting: a lost connection to the host is joined again by itself.
   - Host migration: when the host leaves, another player hosts the game on (same kind of game and
     invite code) and the rest join it by themselves. No one is sent back to their own game.

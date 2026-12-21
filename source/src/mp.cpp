@@ -263,6 +263,7 @@ bool MissionTitle(const char* mission, char* out, size_t size) {
     snprintf(out, size, "%s", base); for (char* c = out; *c; c++) if (*c == '_') *c = ' ';
     return false;
 }
+void MpCloseFastForward() { AcquireSRWLockExclusive(&s_lock); if (s_scr == kFF) Close(); ReleaseSRWLockExclusive(&s_lock); }   // ff.cpp: the player went online
 void MpFastForward(const char* mission) {
     MissionTitle(mission, s_ffTitle, sizeof s_ffTitle);
     AcquireSRWLockExclusive(&s_lock); extern bool InputLastWasPad(); s_pad = InputLastWasPad(); Go(kFF); ReleaseSRWLockExclusive(&s_lock);

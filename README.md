@@ -421,7 +421,9 @@ MULTIPLAYER tab) chooses which one:
   it completes any mission: your story goes on, its unlocks and items are yours; its cash and Overcharge are not paid
   again, you got them in your friend's game) or **Play It** (you play it as usual, rewards and all, and you are asked
   again next time). Missions you finish in your own story are crossed off. Your friend's story is never changed, and
-  neither is yours until you choose. Not for Chaos Squad missions, riots, collectables or repeatable missions.
+  neither is yours until you choose. Not for Chaos Squad missions, riots, collectables or repeatable missions. It is
+  for single player only: never while you host (even alone), play in a friend's game or a Chaos Squad match, or
+  play split screen; a question still open when you go online is put away and asked again in your own game.
 - **Reconnecting:** if the connection to the host is lost while you play in their game (not when the host quits or
   sends you back, not when you leave), your character is saved and the game joins the same game again from the title
   screen by itself: up to 4 tries, 10 seconds apart. If the host's game is gone for good, the game goes on with a new
@@ -675,7 +677,7 @@ Changelog
   or a match's missions never come into your story.
 - New: **Mission Fast-Forward.** A story mission or side quest finished in a friend's game can be skipped when it
   starts in your own story (the game completes it: unlocks and items, no second payment of its cash and Overcharge),
-  or played again. See Your character online.
+  or played again. Single player only: never shown while you host or play online. See Your character online.
 - New: **reconnecting.** A lost connection to the host's game is joined again by itself (up to 4 tries); if the host's
   game is gone, it goes on with a new host.
 - New: **host migration.** When the host quits, goes back to single player or loses their game, one of the other

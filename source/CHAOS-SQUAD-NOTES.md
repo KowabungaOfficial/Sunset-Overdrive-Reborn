@@ -726,3 +726,8 @@ The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, i
   other copies' scripts can join it), `ifnone <command>` (only in no online game), `ifup` / `ifnotup <mission>
   <command>` (only while that mission is up, state 1, or not), `backup` (the start's backup again), and `mm start` as
   above.
+- Mission Fast-Forward is for single player only. It asked in a test copy's own world, the copy then joined a Chaos
+  Squad match, and the SKIP IT / PLAY IT screen stayed up over the match. ff.cpp's `Online()` (the link in any role,
+  a friend's game, a Chaos Squad match or matchmaking, a join under way, migrating or reconnecting, a session's saves)
+  now keeps it from asking, and `FastForwardTick` puts an open question away when the player goes online (it is asked
+  again in their own game). Tested: asked 11 s into the copy's own story, put away the moment it hosted.
