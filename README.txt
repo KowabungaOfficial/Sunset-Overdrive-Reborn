@@ -217,6 +217,8 @@ New in 2.16
   - The mouse pointer shows on the update question.
   - Sharper menu text: outlines, shadows and glow without stair steps on big screens.
   - "Multiplayer: Your Character" is now "Online Character": Story or Separate.
+  - DirectX 11 no longer stays at 40 to 50 fps on some graphics cards (issue #51: the SSD stutter
+    fix's read-backs); Vulkan was not affected.
   - Changing Online Character asks first (Switch or Keep, Keep picked to start), so a press by
     mistake changes nothing.
   - The title screen's menu sits higher and a little to the right.

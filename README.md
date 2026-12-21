@@ -243,8 +243,10 @@ together; MIT licence):
 - **Loader budget:** the threads that make textures and buffers in the background get 2 ms of each frame for it; past
   that they wait for the next frame (at most 4 ms), so a burst is spread over a few frames. Never during a loading
   screen.
-- **Read-backs:** a small read-back from the GPU waits at most 12 ms for the new result, else it gets the last finished
-  one (a frame older) instead of stopping the frame.
+- **Read-backs:** a small read-back from the GPU sends the GPU the work waiting for it, then waits at most 12 ms for the
+  new result, else it gets the last finished one (a frame older) instead of stopping the frame. The game paces itself
+  by these results, so if they keep coming late (more than a quarter of them over 2 seconds), the fix leaves the
+  read-backs to the game for the rest of the session, as without it, and says so in the log.
 - **Shader cache:** the game's shaders are noted in `SunsetOverdriveReborn_shadercache.bin` and all made at start-up on a
   thread of their own; when the game asks for one it already has, it gets that one (DirectX 11 drivers make the same
   shader again at full cost).
@@ -735,6 +737,11 @@ Changelog
   **Online Character**, with **Story** and **Separate** in place of Story Character and Multiplayer Character, which
   read as if it were naming your character; Multiplayer Character: Starts As is **Separate Character: Starts As**. The
   setting itself is the same (`Character` under `[Multiplayer]` in the INI).
+- Fixed: DirectX 11 could stay at 40 to 50 fps with the graphics card half idle (issue #51). The SSD stutter fix waited
+  for the GPU's small read-backs without sending it the work they were waiting on; on some drivers that work did not go
+  until the wait ran out, every frame, and the late results made the game hold back as well. It now sends the work
+  first, and if results still keep coming late it leaves the read-backs to the game (as without the fix). Vulkan was
+  not affected.
 - Changed: changing **Online Character** asks first: Switch to Separate or Keep Story (and back the other way), with
   Keep picked to start, so a press by mistake does not swap the character you bring online. In Options and F10 the
   question comes when you close the menu.
