@@ -38,6 +38,10 @@ struct ShaderInfo {
 };
 static SRWLOCK s_lock = SRWLOCK_INIT;
 static std::unordered_map<void*, ShaderInfo*> s_ps;
+static volatile LONG s_psGen = 1;          // changes whenever s_ps does (the per-thread caches in Lookup)
+#ifdef SOR_DEV
+volatile LONG g_devNoCache = 0;
+#endif
 static ShaderInfo* s_toneVariant[16];             // first tone-map shader seen for each combination of the four parts
 static int s_toneVariants = 0;
 static FILE* s_cat; static int s_catLines = 0;
@@ -470,7 +474,8 @@ static HRESULT STDMETHODCALLTYPE Hook_CreatePS(ID3D11Device* d, const void* code
         if (si->hash == 0x55158fa6748e6293ull || si->hash == 0x0cfb5b4e6d27675aull || si->hash == 0xe58974e2c55477aeull) DevDumpShader(code, n, si->hash);
 #endif
         AcquireSRWLockExclusive(&s_lock);
-        si->self = *out; s_ps[*out] = si;
+        si->self = *out; s_ps[*out] = si; InterlockedIncrement(&s_psGen);
+        if (*out == s_taaPS && si->hash != kTaaResolveHash) s_taaPS = nullptr;     // a new shader where the game's resolve was
         if (si->kind == kToneMap) { s_tones.push_back(si); if (!s_toneVariant[si->fx & 15]) { s_toneVariant[si->fx & 15] = si; s_toneVariants++; } s_found[0]++; LinkVariants(); }
         if (si->dirtSlot >= 0) s_found[1]++; if (si->flareSlot >= 0 || si->kind == kSunFlare) s_found[2]++; if (si->kind == kOutline) s_found[3]++; if (si->fx & kFxGrain) s_found[4]++;
         ReleaseSRWLockExclusive(&s_lock);
@@ -566,11 +571,18 @@ static void DevTrace(ID3D11DeviceContext* c, bool cs, UINT a, UINT b, UINT d) {
     Log("%s", line);
 }
 #endif
+static void CsMade(void* cs) {      // a new compute shader at this address: what the mod knew about the address goes
+    if (s_smaaEdgeCS == cs) s_smaaEdgeCS = nullptr; if (s_smaaBlendCS == cs) s_smaaBlendCS = nullptr; if (s_appendSizeCS == cs) s_appendSizeCS = nullptr;
+    AcquireSRWLockExclusive(&s_lock); s_dofCS.erase(cs); ReleaseSRWLockExclusive(&s_lock);
+}
 static HRESULT STDMETHODCALLTYPE Hook_CreateCS(ID3D11Device* d, const void* code, SIZE_T n, ID3D11ClassLinkage* l, ID3D11ComputeShader** out) {
     if (StutterShaderReuse(3, code, n, l, (void**)out)) return S_OK;
     HRESULT h = o_CreateCS(d, code, n, l, out);
     if (SUCCEEDED(h)) StutterShaderMade(3, code, n, l);
     if (SUCCEEDED(h) && out && *out && code) { ShaderInfo* si = Classify(code, n, "CS");
+        // a new shader can get the address of one the game let go: whatever the mod knew about that address goes
+        // (2.17: the depth of field clean-up or the skipped SMAA passes could follow a different shader there)
+        CsMade(*out);
         if (si->hash == kSmaaEdgeCS) s_smaaEdgeCS = *out; else if (si->hash == kSmaaBlendCS) s_smaaBlendCS = *out; else if (si->hash == kAppendSizeCS) s_appendSizeCS = *out;
 #ifdef SOR_DEV
         for (int i = 0; i < 6; i++) if (si->hash == kSsaoHash[i]) { AcquireSRWLockExclusive(&s_lock); s_ssaoCS[*out] = i; ReleaseSRWLockExclusive(&s_lock); }
@@ -584,13 +596,13 @@ typedef void (STDMETHODCALLTYPE *CSSetShader_t)(ID3D11DeviceContext*, ID3D11Comp
 typedef void (STDMETHODCALLTYPE *Dispatch_t)(ID3D11DeviceContext*, UINT, UINT, UINT);
 static CSSetShader_t o_CSSetShader; static Dispatch_t o_Dispatch;
 static void STDMETHODCALLTYPE Hook_CSSetShader(ID3D11DeviceContext* c, ID3D11ComputeShader* cs, ID3D11ClassInstance* const* ci, UINT n) {
-    int slot = -1;
+    PERF(kPfCSSet); int slot = -1;
     if (cs && !s_dofCS.empty()) { AcquireSRWLockShared(&s_lock); auto it = s_dofCS.find(cs); if (it != s_dofCS.end()) slot = it->second; ReleaseSRWLockShared(&s_lock); }
     s_curCS = cs; s_curDofSlot = slot;
 #ifdef SOR_DEV
     t_ssao = -1; if (cs && !s_ssaoCS.empty()) { AcquireSRWLockShared(&s_lock); auto it = s_ssaoCS.find(cs); if (it != s_ssaoCS.end()) t_ssao = it->second; ReleaseSRWLockShared(&s_lock); }
 #endif
-    o_CSSetShader(c, cs, ci, n);
+    ORIG(o_CSSetShader(c, cs, ci, n));
 }
 static ID3D11ComputeShader* s_cleanCS; static ID3D11ComputeShader* s_poisonCS; static bool s_cleanBroken = false;
 static ID3D11Texture2D* s_dofCopy; static D3D11_TEXTURE2D_DESC s_dofCopyDesc;
@@ -725,8 +737,8 @@ static void STDMETHODCALLTYPE Hook_DispatchIndirect(ID3D11DeviceContext* c, ID3D
 #endif
 }
 static void STDMETHODCALLTYPE Hook_Dispatch(ID3D11DeviceContext* c, UINT x, UINT y, UINT z) {
-    if (SkipSmaaCS(s_curCS)) return;
-    o_Dispatch(c, x, y, z);
+    PERF(kPfDispatch); if (SkipSmaaCS(s_curCS)) return;
+    ORIG(o_Dispatch(c, x, y, z));
 #ifdef SOR_DEV
     if (t_ssao >= 0 && s_frameNo > 900) { static volatile LONG n = 0; if (InterlockedIncrement(&n) <= 24) Log("dev: SSAO %s: %u x %u x %u groups", kSsaoName[t_ssao], x, y, z); }
     if (g_devSmaaTrace && s_curCS) { uint64_t hh = 0; AcquireSRWLockShared(&s_lock); auto it = s_csHash.find((void*)s_curCS); if (it != s_csHash.end()) hh = it->second; ReleaseSRWLockShared(&s_lock);
@@ -744,19 +756,29 @@ static HRESULT STDMETHODCALLTYPE Hook_CreateDeferred(ID3D11Device* d, UINT f, ID
     if (SUCCEEDED(h) && out && *out) HookDeferredSamplers(*out);
     return h;
 }
+// Every PSSetShader asks which shader it is. A small cache per thread answers without the lock and the map; it is
+// thrown away (s_psGen) whenever the map changes. (2.17: 38 ns a call before, measured with the developer profiler.)
+struct PsCacheE { void* k; ShaderInfo* v; LONG gen; };
+static thread_local PsCacheE t_psCache[256];
 static ShaderInfo* Lookup(void* ps) {
     if (!ps) return nullptr; ShaderInfo* r = nullptr;
+    PsCacheE& e = t_psCache[((uintptr_t)ps >> 6) & 255]; LONG g = s_psGen;
+#ifdef SOR_DEV
+    if (!g_devNoCache)
+#endif
+    if (e.k == ps && e.gen == g) return e.v;
     AcquireSRWLockShared(&s_lock); auto it = s_ps.find(ps); if (it != s_ps.end()) r = it->second; ReleaseSRWLockShared(&s_lock);
+    e.k = ps; e.v = r; e.gen = g;
     return r;
 }
 static void STDMETHODCALLTYPE Hook_PSSetShader(ID3D11DeviceContext* c, ID3D11PixelShader* ps, ID3D11ClassInstance* const* ci, UINT n) {
-    t_taa = false;
+    PERF(kPfPSSet); t_taa = false;
     if (ps && ps == s_taaPS) { bool mod = ModResolve();
         if (s_taaFrame < s_frameNo - 100) Log("Temporal anti-aliasing on: %s", NativeTaa() ? (mod ? "TAA (the mod's)" : "SMAA T2x (the mod's TAA did not compile)") : mod ? "SMAA T2x with the mod's resolve" : "SMAA T2x (the game's resolve)");
         s_taaFrame = s_frameNo; if (mod) { ps = s_taaBetter; t_taa = true; }
         extern volatile LONG g_smaaFrame; static volatile LONG said = 0;
         if (NativeTaa() && cfg.taaSmaa && g_smaaFrame == s_frameNo && !InterlockedExchange(&said, 1)) Log("TAA: SMAA fallback: SMAA ran on this frame before the TAA resolve"); }
-    if (!s_effectsOn) { t_curPS = nullptr; o_PSSetShader(c, ps, ci, n); return; }
+    if (!s_effectsOn) { t_curPS = nullptr; ORIG(o_PSSetShader(c, ps, ci, n)); return; }
     ShaderInfo* si = Lookup(ps); t_curPS = si;
     if (si && si->kind == kToneMap) {
         bool v = !cfg.vignette && (si->fx & kFxVignette), g = !cfg.colorGrading && (si->fx & kFxColor);
@@ -764,7 +786,7 @@ static void STDMETHODCALLTYPE Hook_PSSetShader(ID3D11DeviceContext* c, ID3D11Pix
         if (!swap && v && g) swap = si->noVignette ? si->noVignette : si->noColor;   // closest we have
         if (swap) { ps = swap; s_hits[0]++; }
     }
-    o_PSSetShader(c, ps, ci, n);
+    ORIG(o_PSSetShader(c, ps, ci, n));
 }
 #ifdef SOR_DEV
 // Developer tool: every texture the UI draws with in one frame (draws after the tone map), written to dev_ui_textures.bin
@@ -874,10 +896,10 @@ static void AfterDraw(ID3D11DeviceContext* c, Blank& b) { for (int i = 0; i < b.
         && !g_devGameSmaa
 #endif
         ) Smaa(c); } }
-static void STDMETHODCALLTYPE Hook_Draw(ID3D11DeviceContext* c, UINT a, UINT s) { DEVTRACE(a, s, 0); if (t_taa) { TaaState ts; TaaBefore(c, ts); o_Draw(c, a, s); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { o_Draw(c, a, s); return; } if (BeforeDraw(c, b)) { o_Draw(c, a, s); AfterDraw(c, b); } }
-static void STDMETHODCALLTYPE Hook_DrawIndexed(ID3D11DeviceContext* c, UINT a, UINT s, INT v) { DEVTRACE(a, s, (UINT)v); if (t_taa) { TaaState ts; TaaBefore(c, ts); o_DrawIndexed(c, a, s, v); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { o_DrawIndexed(c, a, s, v); return; } if (BeforeDraw(c, b)) { o_DrawIndexed(c, a, s, v); AfterDraw(c, b); } }
-static void STDMETHODCALLTYPE Hook_DrawInst(ID3D11DeviceContext* c, UINT a, UINT i, UINT s, UINT si) { DEVTRACE(a, i, s); if (t_taa) { TaaState ts; TaaBefore(c, ts); o_DrawInst(c, a, i, s, si); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { o_DrawInst(c, a, i, s, si); return; } if (BeforeDraw(c, b)) { o_DrawInst(c, a, i, s, si); AfterDraw(c, b); } }
-static void STDMETHODCALLTYPE Hook_DrawIdxInst(ID3D11DeviceContext* c, UINT a, UINT i, UINT s, INT v, UINT si) { DEVTRACE(a, i, s); if (t_taa) { TaaState ts; TaaBefore(c, ts); o_DrawIdxInst(c, a, i, s, v, si); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { o_DrawIdxInst(c, a, i, s, v, si); return; } if (BeforeDraw(c, b)) { o_DrawIdxInst(c, a, i, s, v, si); AfterDraw(c, b); } }
+static void STDMETHODCALLTYPE Hook_Draw(ID3D11DeviceContext* c, UINT a, UINT s) { PERF(kPfDraw); DEVTRACE(a, s, 0); if (t_taa) { TaaState ts; TaaBefore(c, ts); ORIG(o_Draw(c, a, s)); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { ORIG(o_Draw(c, a, s)); return; } if (BeforeDraw(c, b)) { ORIG(o_Draw(c, a, s)); AfterDraw(c, b); } }
+static void STDMETHODCALLTYPE Hook_DrawIndexed(ID3D11DeviceContext* c, UINT a, UINT s, INT v) { PERF(kPfDraw); DEVTRACE(a, s, (UINT)v); if (t_taa) { TaaState ts; TaaBefore(c, ts); ORIG(o_DrawIndexed(c, a, s, v)); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { ORIG(o_DrawIndexed(c, a, s, v)); return; } if (BeforeDraw(c, b)) { ORIG(o_DrawIndexed(c, a, s, v)); AfterDraw(c, b); } }
+static void STDMETHODCALLTYPE Hook_DrawInst(ID3D11DeviceContext* c, UINT a, UINT i, UINT s, UINT si) { PERF(kPfDraw); DEVTRACE(a, i, s); if (t_taa) { TaaState ts; TaaBefore(c, ts); ORIG(o_DrawInst(c, a, i, s, si)); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { ORIG(o_DrawInst(c, a, i, s, si)); return; } if (BeforeDraw(c, b)) { ORIG(o_DrawInst(c, a, i, s, si)); AfterDraw(c, b); } }
+static void STDMETHODCALLTYPE Hook_DrawIdxInst(ID3D11DeviceContext* c, UINT a, UINT i, UINT s, INT v, UINT si) { PERF(kPfDraw); DEVTRACE(a, i, s); if (t_taa) { TaaState ts; TaaBefore(c, ts); ORIG(o_DrawIdxInst(c, a, i, s, v, si)); TaaAfter(c, ts); return; } CaptureDraw(c); Blank b; if (!t_curPS) { ORIG(o_DrawIdxInst(c, a, i, s, v, si)); return; } if (BeforeDraw(c, b)) { ORIG(o_DrawIdxInst(c, a, i, s, v, si)); AfterDraw(c, b); } }
 
 int EffectStats(EffectStat* out, int max) {
     int n = 0; for (int i = 0; i < 5 && n < max; i++) { out[n].name = kFxNames[i]; out[n].shaders = s_found[i]; out[n].hits = s_hits[i]; n++; }
@@ -966,15 +988,40 @@ static SRWLOCK s_smpLock = SRWLOCK_INIT; static std::unordered_map<ID3D11Sampler
 static std::unordered_map<ID3D11SamplerState*, ID3D11SamplerState*> s_smpTwin; static float s_smpTwinBias = 0;
 volatile float g_mipBias = -0.5f;            // with the mod's TAA (dev "mipbias")
 static volatile LONG s_smpSwaps = 0;
+static volatile LONG s_smpGen = 1;          // the per-thread twin caches below are thrown away when this changes
+static void SamplerMade(ID3D11SamplerState* p, const D3D11_SAMPLER_DESC* desc);
 static HRESULT STDMETHODCALLTYPE Hook_CreateSampler(ID3D11Device* d, const D3D11_SAMPLER_DESC* desc, ID3D11SamplerState** out) {
     HRESULT h = o_CreateSampler(d, desc, out);
-    if (SUCCEEDED(h) && out && *out && desc && desc->AddressU == D3D11_TEXTURE_ADDRESS_WRAP && desc->MaxLOD > 0.0f &&
-        (desc->Filter == D3D11_FILTER_ANISOTROPIC || desc->Filter == D3D11_FILTER_MIN_MAG_MIP_LINEAR || desc->Filter == D3D11_FILTER_MIN_LINEAR_MAG_POINT_MIP_LINEAR)) {
-        AcquireSRWLockExclusive(&s_smpLock); s_smpWorld[*out] = *desc; ReleaseSRWLockExclusive(&s_smpLock); }
+    if (SUCCEEDED(h) && out && *out && desc) SamplerMade(*out, desc);
     return h;
 }
+static void SamplerMade(ID3D11SamplerState* p, const D3D11_SAMPLER_DESC* desc) {
+    ID3D11SamplerState** out = &p;
+    {
+        bool world = desc->AddressU == D3D11_TEXTURE_ADDRESS_WRAP && desc->MaxLOD > 0.0f &&
+            (desc->Filter == D3D11_FILTER_ANISOTROPIC || desc->Filter == D3D11_FILTER_MIN_MAG_MIP_LINEAR || desc->Filter == D3D11_FILTER_MIN_LINEAR_MAG_POINT_MIP_LINEAR);
+        // Direct3D gives the same object for the same settings, but a new sampler can also get the address of one the
+        // game let go: then the twin made for the old settings goes (2.17: it was kept, with the old filter and wrap).
+        AcquireSRWLockExclusive(&s_smpLock);
+        auto w = s_smpWorld.find(*out); bool same = world && w != s_smpWorld.end() && !memcmp(&w->second, desc, sizeof *desc);
+        if (!same) { if (w != s_smpWorld.end()) s_smpWorld.erase(w); auto t = s_smpTwin.find(*out); if (t != s_smpTwin.end()) { t->second->Release(); s_smpTwin.erase(t); }
+            if (world) s_smpWorld[*out] = *desc; InterlockedIncrement(&s_smpGen); }
+        ReleaseSRWLockExclusive(&s_smpLock);
+    }
+}
 static bool MipBiasOn() { return g_mipBias < -0.01f && TaaAccumOn(); }
-static ID3D11SamplerState* BiasedTwin(ID3D11SamplerState* s) {
+struct SmpCacheE { ID3D11SamplerState* k; ID3D11SamplerState* v; LONG gen; float bias; };
+static thread_local SmpCacheE t_smpCache[256];
+static ID3D11SamplerState* BiasedTwinSlow(ID3D11SamplerState* s);
+static ID3D11SamplerState* BiasedTwin(ID3D11SamplerState* s) {      // with a per-thread cache in front (no lock, no map)
+    SmpCacheE& e = t_smpCache[((uintptr_t)s >> 6) & 255]; LONG g = s_smpGen; float b = g_mipBias;
+#ifdef SOR_DEV
+    extern volatile LONG g_devNoCache; if (!g_devNoCache)
+#endif
+    if (e.k == s && e.gen == g && e.bias == b) return e.v;
+    ID3D11SamplerState* r = BiasedTwinSlow(s); e.k = s; e.v = r; e.gen = g; e.bias = b; return r;
+}
+static ID3D11SamplerState* BiasedTwinSlow(ID3D11SamplerState* s) {
     ID3D11SamplerState* r = s;
     AcquireSRWLockShared(&s_smpLock);
     auto w = s_smpWorld.find(s); bool world = w != s_smpWorld.end(); D3D11_SAMPLER_DESC d = world ? w->second : D3D11_SAMPLER_DESC{};
@@ -982,7 +1029,7 @@ static ID3D11SamplerState* BiasedTwin(ID3D11SamplerState* s) {
     ReleaseSRWLockShared(&s_smpLock);
     if (!world || r != s) return r;
     AcquireSRWLockExclusive(&s_smpLock);
-    if (s_smpTwinBias != g_mipBias) { for (auto& x : s_smpTwin) x.second->Release(); s_smpTwin.clear(); s_smpTwinBias = g_mipBias; }
+    if (s_smpTwinBias != g_mipBias) { for (auto& x : s_smpTwin) x.second->Release(); s_smpTwin.clear(); s_smpTwinBias = g_mipBias; InterlockedIncrement(&s_smpGen); }
     auto t2 = s_smpTwin.find(s);
     if (t2 != s_smpTwin.end()) r = t2->second;
     else { d.MipLODBias = d.MipLODBias + s_smpTwinBias; if (d.MipLODBias < -16) d.MipLODBias = -16; ID3D11SamplerState* n = nullptr;
@@ -991,15 +1038,19 @@ static ID3D11SamplerState* BiasedTwin(ID3D11SamplerState* s) {
     return r;
 }
 static void SwapSamplers(UINT n, ID3D11SamplerState* const* in, ID3D11SamplerState** out) {
-    for (UINT i = 0; i < n; i++) { out[i] = in[i] ? BiasedTwin(in[i]) : nullptr; if (out[i] != in[i]) InterlockedIncrement(&s_smpSwaps); }
+    for (UINT i = 0; i < n; i++) { out[i] = in[i] ? BiasedTwin(in[i]) : nullptr;
+#ifdef SOR_DEV
+        if (out[i] != in[i]) InterlockedIncrement(&s_smpSwaps);      // (a locked count for every sampler: developer builds only)
+#endif
+    }
 }
-static void STDMETHODCALLTYPE Hook_PSSetSamplers(ID3D11DeviceContext* c, UINT a, UINT n, ID3D11SamplerState* const* p) {
-    if (p && n && n <= 16 && MipBiasOn()) { ID3D11SamplerState* q[16]; SwapSamplers(n, p, q); o_PSSetSamplers(c, a, n, q); return; }
-    o_PSSetSamplers(c, a, n, p);
+static void STDMETHODCALLTYPE Hook_PSSetSamplers(ID3D11DeviceContext* c, UINT a, UINT n, ID3D11SamplerState* const* p) { PERF(kPfPSSmp);
+    if (p && n && n <= 16 && MipBiasOn()) { ID3D11SamplerState* q[16]; SwapSamplers(n, p, q); ORIG(o_PSSetSamplers(c, a, n, q)); return; }
+    ORIG(o_PSSetSamplers(c, a, n, p));
 }
-static void STDMETHODCALLTYPE Hook_PSSetSamplersD(ID3D11DeviceContext* c, UINT a, UINT n, ID3D11SamplerState* const* p) {
-    if (p && n && n <= 16 && MipBiasOn()) { ID3D11SamplerState* q[16]; SwapSamplers(n, p, q); o_PSSetSamplersD(c, a, n, q); return; }
-    o_PSSetSamplersD(c, a, n, p);
+static void STDMETHODCALLTYPE Hook_PSSetSamplersD(ID3D11DeviceContext* c, UINT a, UINT n, ID3D11SamplerState* const* p) { PERF(kPfPSSmp);
+    if (p && n && n <= 16 && MipBiasOn()) { ID3D11SamplerState* q[16]; SwapSamplers(n, p, q); ORIG(o_PSSetSamplersD(c, a, n, q)); return; }
+    ORIG(o_PSSetSamplersD(c, a, n, p));
 }
 static void HookDeferredSamplers(ID3D11DeviceContext* dc) {
     static bool hooked = false; if (hooked) return; hooked = true;
@@ -1093,11 +1144,20 @@ void FrameTimesStop(const char* label) {
     for (int i = 0; i < n && k < (int)sizeof line - 24; i++) if (s_ft[i] > med * 2.5f && s_ft[i] > 8.0f) k += snprintf(line + k, sizeof line - k, " %.0f@%d", s_ft[i], i);
     if (k) Log("Frame times (%s): hitches (ms@frame):%s", label, line);
 }
+#ifdef SOR_DEV
+volatile LONG g_devPresentSync = -1, g_devPresentFlags = 0;
+static float s_presentCallMs = 0;
+void PerfBeforePresent(); void PerfAfterPresent(); void PerfFrame(float, float); void PerfDevice(ID3D11Device*, ID3D11DeviceContext*);
+#endif
 static void Measure() {
     static LARGE_INTEGER freq, last; if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
     LARGE_INTEGER now; QueryPerformanceCounter(&now);
     if (last.QuadPart) { float ms = (float)((now.QuadPart - last.QuadPart) * 1000.0 / freq.QuadPart); if (ms > g_frameMaxMs) g_frameMaxMs = ms; g_frameMs = g_frameMs ? g_frameMs * 0.9f + ms * 0.1f : ms; g_fps = g_frameMs > 0 ? 1000.0f / g_frameMs : 0;
-        if (s_ftOn) { LONG i = s_ftN; if (i < 65536) { s_ft[i] = ms; s_ftN = i + 1; } } }
+        if (s_ftOn) { LONG i = s_ftN; if (i < 65536) { s_ft[i] = ms; s_ftN = i + 1; } }
+#ifdef SOR_DEV
+        PerfFrame(ms, s_presentCallMs);
+#endif
+        }
     last = now;
 }
 
@@ -1494,12 +1554,17 @@ static void ReleaseTargets() {
 static volatile ULONGLONG s_lastPresentAt = 0;    // when the game last showed a frame (the Vulkan watch below)
 unsigned long long LastPresentAt() { return s_lastPresentAt; }
 static volatile LONG s_fakeFreeze = 0;            // dev test: frames stop counting, as if the game froze
+static volatile DWORD s_presentTid = 0; DWORD PresentThreadId() { return s_presentTid; }
 static void OnPresent(IDXGISwapChain* sw) {
+    s_presentTid = GetCurrentThreadId();
     if (!s_fakeFreeze) s_lastPresentAt = GetTickCount64();
     if (!s_ready) {
         DXGI_SWAP_CHAIN_DESC d; if (FAILED(sw->GetDesc(&d))) return;
         ID3D11Device* dev = nullptr; if (FAILED(sw->GetDevice(__uuidof(ID3D11Device), (void**)&dev)) || !dev) return;
         if (!s_dev) { s_dev = dev; dev->GetImmediateContext(&s_ctx); HookDevice(s_dev, s_ctx); } else dev->Release();
+#ifdef SOR_DEV
+        PerfDevice(s_dev, s_ctx);
+#endif
         s_swap = sw; OverlayInit(d.OutputWindow, s_dev, s_ctx); s_ready = true; CheckGameBuild(); UpdateGameHooks(); InstallFixes();
         Log("First frame: %ux%u, format %d, %u buffers, %s, swap effect %d", d.BufferDesc.Width, d.BufferDesc.Height, (int)d.BufferDesc.Format, d.BufferCount, d.Windowed ? "windowed" : "exclusive fullscreen", (int)d.SwapEffect);
         VulkanFirstFrame();
@@ -1519,14 +1584,26 @@ static void Summary() {
     static DWORD first = 0; static bool done = false; if (done) return; if (!first) first = GetTickCount(); if (GetTickCount() - first < 30000) return; done = true;
     Log("Shaders: %ld seen, %ld with names; tone-map variants %d/16, lens dirt %d, lens flare %d, outlines %d", (long)g_shaderCount, (long)g_shaderReflected, s_toneVariants, s_found[1], s_found[2], s_found[3]);
 }
+#ifdef SOR_DEV
+template <class F> static HRESULT TimedPresent(F call) {
+    PerfBeforePresent(); LARGE_INTEGER a, b, f; QueryPerformanceCounter(&a); HRESULT h = call(); QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f);
+    s_presentCallMs = (float)((b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart); PerfAfterPresent(); return h;
+}
+#define PRESENT_CALL(x) TimedPresent([&] { return x; })
+#else
+#define PRESENT_CALL(x) (x)
+#endif
 static HRESULT STDMETHODCALLTYPE Hook_Present(IDXGISwapChain* sw, UINT sync, UINT fl) {
     Summary();
-    if (!(fl & DXGI_PRESENT_TEST)) { OnPresent(sw); DisplayPump(); Limit(); Measure(); StutterFrame(); UiQualityReport(); }
-    return o_Present(sw, sync, fl);
+    if (!(fl & DXGI_PRESENT_TEST)) { PERF(kPfPresentMod); OnPresent(sw); DisplayPump(); Limit(); Measure(); StutterFrame(); UiQualityReport(); }
+#ifdef SOR_DEV
+    g_devPresentSync = (LONG)sync; g_devPresentFlags = (LONG)fl;
+#endif
+    return PRESENT_CALL(o_Present(sw, sync, fl));
 }
 static HRESULT STDMETHODCALLTYPE Hook_Present1(IDXGISwapChain1* sw, UINT sync, UINT fl, const DXGI_PRESENT_PARAMETERS* p) {
-    if (!(fl & DXGI_PRESENT_TEST)) { OnPresent(sw); DisplayPump(); Limit(); Measure(); StutterFrame(); UiQualityReport(); }
-    return o_Present1(sw, sync, fl, p);
+    if (!(fl & DXGI_PRESENT_TEST)) { PERF(kPfPresentMod); OnPresent(sw); DisplayPump(); Limit(); Measure(); StutterFrame(); UiQualityReport(); }
+    return PRESENT_CALL(o_Present1(sw, sync, fl, p));
 }
 static HRESULT STDMETHODCALLTYPE Hook_Resize(IDXGISwapChain* sw, UINT n, UINT w, UINT h, DXGI_FORMAT f, UINT fl) {
     ReleaseTargets(); OverlayShutdown();
@@ -1765,3 +1842,40 @@ void InstallD3D() {
     HookExport("d3d11.dll", "D3D11CreateDeviceAndSwapChain", (void*)Hook_CDSC, (void**)&o_CDSC);
     PointGameAtDxvk();
 }
+#ifdef SOR_DEV
+// Developer: "selftest" - regression tests for 2.18's address fixes and lookup caches. Each line says PASS or FAIL.
+void DevSelfTest() {
+    int fails = 0; auto check = [&](bool ok, const char* what) { if (!ok) fails++; Log("selftest: %s %s", ok ? "PASS" : "FAIL", what); };
+    // 1. a sampler the mod gave a sharper twin, then a different sampler at the same address: the twin must go
+    D3D11_SAMPLER_DESC w = {}; w.Filter = D3D11_FILTER_ANISOTROPIC; w.AddressU = w.AddressV = w.AddressW = D3D11_TEXTURE_ADDRESS_WRAP; w.MaxAnisotropy = 7; w.MaxLOD = D3D11_FLOAT32_MAX; w.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    D3D11_SAMPLER_DESC c = w; c.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT; c.AddressU = c.AddressV = c.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    ID3D11SamplerState* x = nullptr;
+    if (s_dev && o_CreateSampler && SUCCEEDED(o_CreateSampler(s_dev, &w, &x)) && x) {
+        SamplerMade(x, &w); ID3D11SamplerState* t1 = BiasedTwin(x), *t2 = BiasedTwin(x);
+        check(t1 != x && t1 == t2, "sampler: a world sampler gets a twin, and the cache gives the same one again");
+        SamplerMade(x, &c);   // as if the game made a clamp/point sampler at this address
+        AcquireSRWLockShared(&s_smpLock); bool gone = !s_smpWorld.count(x) && !s_smpTwin.count(x); ReleaseSRWLockShared(&s_smpLock);
+        check(gone, "sampler: the old settings and twin are forgotten for the new sampler at the same address");
+        check(BiasedTwin(x) == x, "sampler: the cache no longer gives the old twin");
+        SamplerMade(x, &w); check(BiasedTwin(x) != x, "sampler: made again as a world sampler, it gets a twin again");
+        SamplerMade(x, &c); x->Release();
+    } else check(false, "sampler: could not make a test sampler");
+    // 2. compute shaders: what the mod knew about an address goes when a new shader comes there
+    void* fake = (void*)(uintptr_t)0x10000ull;
+    AcquireSRWLockExclusive(&s_lock); s_dofCS[(ID3D11ComputeShader*)fake] = 3; ReleaseSRWLockExclusive(&s_lock);
+    void* oldEdge = s_smaaEdgeCS; s_smaaEdgeCS = fake; CsMade(fake);
+    AcquireSRWLockShared(&s_lock); bool dofGone = !s_dofCS.count((ID3D11ComputeShader*)fake); ReleaseSRWLockShared(&s_lock);
+    check(dofGone, "compute shader: the depth of field clean-up no longer follows a new shader at a known address");
+    check(s_smaaEdgeCS == nullptr, "compute shader: a new shader at the SMAA edge pass's address is not skipped");
+    s_smaaEdgeCS = oldEdge;
+    // 3. the pixel shader cache follows the map
+    ShaderInfo a = {}, b = {}; void* fp = (void*)(uintptr_t)0x20000ull;
+    AcquireSRWLockExclusive(&s_lock); s_ps[fp] = &a; ReleaseSRWLockExclusive(&s_lock); InterlockedIncrement(&s_psGen);
+    bool first = Lookup(fp) == &a && Lookup(fp) == &a;
+    AcquireSRWLockExclusive(&s_lock); s_ps[fp] = &b; ReleaseSRWLockExclusive(&s_lock); InterlockedIncrement(&s_psGen);
+    bool second = Lookup(fp) == &b;
+    AcquireSRWLockExclusive(&s_lock); s_ps.erase(fp); ReleaseSRWLockExclusive(&s_lock); InterlockedIncrement(&s_psGen);
+    check(first && second && Lookup(fp) == nullptr, "pixel shader: the cache gives what the map has now (added, changed, gone)");
+    Log("selftest: %s (%d failed)", fails ? "FAILED" : "all passed", fails);
+}
+#endif

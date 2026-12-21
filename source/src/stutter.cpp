@@ -141,6 +141,7 @@ static UINT SmallReadback(ID3D11Resource* r) {      // a small staging buffer th
     return d.Usage == D3D11_USAGE_STAGING && (d.CPUAccessFlags & D3D11_CPU_ACCESS_READ) && d.ByteWidth && d.ByteWidth <= 65536 ? d.ByteWidth : 0;
 }
 static HRESULT STDMETHODCALLTYPE Hook_Map(ID3D11DeviceContext* c, ID3D11Resource* r, UINT s, D3D11_MAP t, UINT f, D3D11_MAPPED_SUBRESOURCE* m) {
+    PERF(kPfMap);
     if (s_on && !s_rbAside && r && m && t == D3D11_MAP_READ && !(f & D3D11_MAP_FLAG_DO_NOT_WAIT) && !s)
         if (UINT size = SmallReadback(r)) {
             HRESULT hr;
@@ -148,7 +149,7 @@ static HRESULT STDMETHODCALLTYPE Hook_Map(ID3D11DeviceContext* c, ID3D11Resource
             double tw0 = Now(); InterlockedIncrement64(&s_rbCalls);
             if (g_devRbSim) hr = DXGI_ERROR_WAS_STILL_DRAWING; else
 #endif
-            hr = o_Map(c, r, s, t, f | D3D11_MAP_FLAG_DO_NOT_WAIT, m);
+            ORIG(hr = o_Map(c, r, s, t, f | D3D11_MAP_FLAG_DO_NOT_WAIT, m));
             if (hr == DXGI_ERROR_WAS_STILL_DRAWING && s_rbFlushFrame != s_frame) {     // send the GPU what is waiting (once a frame)
 #ifdef SOR_DEV
                 if (!g_devRbNoFlush)
@@ -161,7 +162,7 @@ static HRESULT STDMETHODCALLTYPE Hook_Map(ID3D11DeviceContext* c, ID3D11Resource
 #ifdef SOR_DEV
                     if (g_devRbSim) continue;
 #endif
-                    hr = o_Map(c, r, s, t, f | D3D11_MAP_FLAG_DO_NOT_WAIT, m); }
+                    ORIG(hr = o_Map(c, r, s, t, f | D3D11_MAP_FLAG_DO_NOT_WAIT, m)); }
 #ifdef SOR_DEV
                 if (hr == DXGI_ERROR_WAS_STILL_DRAWING) InterlockedIncrement64(&s_rbTimeouts);
 #endif
@@ -177,33 +178,45 @@ static HRESULT STDMETHODCALLTYPE Hook_Map(ID3D11DeviceContext* c, ID3D11Resource
 #ifdef SOR_DEV
             double tb0 = Now();
 #endif
-            hr = o_Map(c, r, s, t, f, m);
+            ORIG(hr = o_Map(c, r, s, t, f, m));
 #ifdef SOR_DEV
             InterlockedAdd64(&s_rbBlockUs, (LONG64)((Now() - tb0) * 1e6));
 #endif
             if (SUCCEEDED(hr)) { AcquireSRWLockExclusive(&s_rbLock); Shadow& s2 = (*s_rb)[r]; memcpy(s2.data.data(), m->pData, size); s2.valid = true; s2.mapped = false; ReleaseSRWLockExclusive(&s_rbLock); }
             return hr;
         }
-    return o_Map(c, r, s, t, f, m);
+    HRESULT h0; ORIG(h0 = o_Map(c, r, s, t, f, m)); return h0;
 }
 static void STDMETHODCALLTYPE Hook_Unmap(ID3D11DeviceContext* c, ID3D11Resource* r, UINT s) {
     if (r && !s) { AcquireSRWLockExclusive(&s_rbLock); auto it = s_rb->find(r); bool mine = it != s_rb->end() && it->second.mapped; if (mine) it->second.mapped = false; ReleaseSRWLockExclusive(&s_rbLock);
         if (mine) return; }      // it was the copy that was handed out: nothing was mapped
     o_Unmap(c, r, s);
 }
-static void Harvest(ID3D11DeviceContext* c, ID3D11Resource* dst) {      // before a read-back buffer is written again: keep its finished result
-    if (!dst || s_rbAside) return;
+static bool Harvest(ID3D11DeviceContext* c, ID3D11Resource* dst) {      // before a read-back buffer is written again: keep its finished result
+    if (!dst || s_rbAside) return false;
     AcquireSRWLockShared(&s_rbLock); auto it = s_rb->find(dst); bool known = it != s_rb->end() && !it->second.mapped; ReleaseSRWLockShared(&s_rbLock);
-    if (!known) return;
+    if (!known) return false;
     D3D11_MAPPED_SUBRESOURCE m = {};
     if (SUCCEEDED(o_Map(c, dst, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m))) {
         AcquireSRWLockExclusive(&s_rbLock); Shadow& sh = (*s_rb)[dst]; if (sh.size && m.pData) { memcpy(sh.data.data(), m.pData, sh.size); sh.valid = true; } ReleaseSRWLockExclusive(&s_rbLock);
         o_Unmap(c, dst, 0);
     }
+    return true;
 }
-static void STDMETHODCALLTYPE Hook_CopyRes(ID3D11DeviceContext* c, ID3D11Resource* d, ID3D11Resource* s) { Harvest(c, d); o_CopyRes(c, d, s); }
-static void STDMETHODCALLTYPE Hook_CopySub(ID3D11DeviceContext* c, ID3D11Resource* d, UINT ds, UINT x, UINT y, UINT z, ID3D11Resource* s, UINT ss, const D3D11_BOX* b) { Harvest(c, d); o_CopySub(c, d, ds, x, y, z, s, ss, b); }
-static void STDMETHODCALLTYPE Hook_CopyCount(ID3D11DeviceContext* c, ID3D11Buffer* d, UINT off, ID3D11UnorderedAccessView* u) { Harvest(c, d); o_CopyCount(c, d, off, u); }
+// The copy into a read-back buffer is sent to the GPU at once (Flush), so it is on its way while the game records the
+// rest of the frame, rather than when the game asks for the result (the wait there is shorter).
+#ifdef SOR_DEV
+volatile LONG g_devNoEarlyFlush = 0;
+#endif
+static void EarlyFlush(ID3D11DeviceContext* c) {
+#ifdef SOR_DEV
+    if (g_devNoEarlyFlush) return;
+#endif
+    if (c->GetType() == D3D11_DEVICE_CONTEXT_IMMEDIATE) { c->Flush(); s_rbFlushFrame = s_frame; }
+}
+static void STDMETHODCALLTYPE Hook_CopyRes(ID3D11DeviceContext* c, ID3D11Resource* d, ID3D11Resource* s) { bool rb = Harvest(c, d); o_CopyRes(c, d, s); if (rb) EarlyFlush(c); }
+static void STDMETHODCALLTYPE Hook_CopySub(ID3D11DeviceContext* c, ID3D11Resource* d, UINT ds, UINT x, UINT y, UINT z, ID3D11Resource* s, UINT ss, const D3D11_BOX* b) { bool rb = Harvest(c, d); o_CopySub(c, d, ds, x, y, z, s, ss, b); if (rb) EarlyFlush(c); }
+static void STDMETHODCALLTYPE Hook_CopyCount(ID3D11DeviceContext* c, ID3D11Buffer* d, UINT off, ID3D11UnorderedAccessView* u) { bool rb = Harvest(c, d); o_CopyCount(c, d, off, u); if (rb) EarlyFlush(c); }
 
 // ------------------------------------------------------------ 4. shader cache
 // types: 1 vertex, 2 pixel, 3 compute, 4 geometry, 5 hull, 6 domain
