@@ -179,8 +179,26 @@ static void DevLoadWatch() {
         *(int*)(gs + 0x4d0), *(uint16_t*)(gs + 0x4de), gsBits, *(int*)(ls + 0x18344), *(uint16_t*)(ls + 0x18348), lsBits, diff, ls[0x1835c], ls[0x18354], count, want, missing, miss);
 }
 #endif
+// A friend's world load waiting at step 12: how many of the zones it wants are not in yet, and since when that number
+// has not changed (StuckWatch: no zone for 10 s is a load that will not finish, see there).
+static volatile LONG s_zoneMissing = -1; static volatile ULONGLONG s_zoneSame = 0;
+static void LoadZoneWatch() {
+    extern int LinkRole(); static ULONGLONG next = 0; ULONGLONG now = GetTickCount64();
+    if (!s_loadStep || *s_loadStep != 12 || LinkRole() < 2) { s_zoneMissing = -1; return; }
+    if (now < next) return; next = now + 1000;
+    uint8_t* B = Base(); uint8_t* ls = B + 0x3adef80; uint8_t* w = *(uint8_t**)(ls + 0x10); uint8_t* tbl = *(uint8_t**)(B + 0x4284058);
+    if (!w || !tbl) return;
+    int count = *(int*)(w + 0x48), missing = 0;
+    for (int i = 0; i < count && i < 4000; i++) {
+        uint32_t bit = 1u << (i & 31); int dw = (0xfff - i) >> 5;
+        if (!(((uint32_t*)(ls + 0x218))[dw] & bit) || (((uint32_t*)(ls + 0xe18))[dw] & bit)) continue;    // not wanted
+        if (!tbl[(size_t)(uint16_t)(i + 3) * 8 + 2]) missing++;
+    }
+    if (missing != s_zoneMissing) { s_zoneMissing = missing; s_zoneSame = now; }
+}
+static ULONGLONG LoadNoProgressMs() { LONG m = s_zoneMissing; ULONGLONG t = s_zoneSame; return m > 0 && t ? GetTickCount64() - t : 0; }
 static void RunJobs() {
-    InterlockedIncrement(&s_ticks); OnlineTick();
+    InterlockedIncrement(&s_ticks); OnlineTick(); LoadZoneWatch();
     { extern void CollectTick(); CollectTick(); extern void ChaosTick(); ChaosTick(); }
 #ifdef SOR_DEV
     DevLoadWatch();
@@ -325,12 +343,15 @@ static DWORD WINAPI StuckWatch(void*) {
         if (loadSince && (s_lastGameplay > loadSince || step == 0 || step >= 20)) loadSince = 0;   // playing, or the load was dropped
         // In a friend's game the load waits (step 12) for the city around the host. When the host's world changed while
         // this player was in it (a Chaos Squad mission with its own world, Defend Gumbo), that wait could last for good
-        // (zones asked for and never there), while a fresh join into the same world loaded in a second. So after 45 s
-        // at step 12 in a friend's game the link to the host is let go: the player joins the host's game again
-        // (reconnecting; matchmade: back into the host's match), once a load.
-        { extern int LinkRole(); static ULONGLONG retried = 0;
-          if (loadSince && step == 12 && LinkRole() >= 2 && now - loadSince > 45000 && retried != loadSince) {
-            retried = loadSince; Log("Multiplayer: the host's world has not loaded in 45 s: joining the host's game again");
+        // (zones asked for and never there: the parts of the city the game state wanted changed during the load, seen
+        // with 37 to 39 zones), while a fresh join into the same world loaded in a second. So when no zone has come
+        // for 10 s (12 s into the load), or after 45 s at step 12, in a friend's game the link to the host is let go:
+        // the player joins the host's game again (reconnecting; matchmade: back into the host's match), once a load.
+        { extern int LinkRole(); static ULONGLONG retried = 0; ULONGLONG still = LoadNoProgressMs();
+          if (loadSince && step == 12 && LinkRole() >= 2 && (now - loadSince > 45000 || (now - loadSince > 12000 && still > 10000)) && retried != loadSince) {
+            retried = loadSince;
+            if (still > 10000) Log("Multiplayer: the host's world is not loading (%ld part(s) of the city have not come for %llu s): joining the host's game again", (long)s_zoneMissing, still / 1000);
+            else Log("Multiplayer: the host's world has not loaded in 45 s: joining the host's game again");
             extern void LinkDropForRetry(); LinkDropForRetry(); } }
         if (loadSince && !toldLoad && now - loadSince > 90000) { toldLoad = true; StuckReport("the game has not started playing 90 s after a load began"); }
         ULONGLONG lp = LastPresentAt(); HWND w = GameWindow(); now = GetTickCount64(); if (lp > now) lp = now;   // (a report above took time)

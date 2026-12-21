@@ -108,8 +108,14 @@ int DevMissionState(const char* name) { void* sys = *(void**)((uint8_t*)g_exe + 
 static char s_played[32][64]; static int s_playedN = 0;        // PLAY IT was chosen for these in this run
 static bool Played(const char* name) { for (int i = 0; i < s_playedN; i++) if (!strcmp(s_played[i], name)) return true; return false; }
 static bool Offer(void* sys, const char* name);
+// Mission Fast-Forward is for the player's own single-player story: never while hosting (even alone), in a friend's
+// game, in a Chaos Squad match or matchmaking, in split screen, joining, reconnecting, or in a session's saves.
+static bool Online() {
+    extern bool MmOn(); extern bool OnlineJoinBusy(); extern bool GuestMigrating(); extern bool GuestReconnecting(); extern bool SavesSessionOn();
+    return LinkRole() != 0 || SavesGuest() || ChaosMatch() || MmOn() || OnlineJoinBusy() || GuestMigrating() || GuestReconnecting() || SavesSessionOn();
+}
 static void PruneJob(void*) {
-    void* sys = *(void**)((uint8_t*)g_exe + 0x41fb948); if (!sys || SavesGuest() || ChaosMatch()) return;
+    void* sys = *(void**)((uint8_t*)g_exe + 0x41fb948); if (!sys || Online()) return;
     bool mp = SavesProfileOn(); static char v[256][64]; AcquireSRWLockExclusive(&s_lock); int n = ReadRecords(mp, v, 256), k = 0;
     for (int i = 0; i < n; i++) { if (MissionStateOf(sys, v[i]) == 2) continue; memcpy(v[k++], v[i], 64); }
     if (k != n) WriteRecords(mp, v, k);
@@ -117,12 +123,12 @@ static void PruneJob(void*) {
     if (k != n) Log("Mission Fast-Forward: %d noted mission(s) are done in your own story now: crossed off", n - k);
     extern bool InCutscene(); extern bool MpOpen();
     if (s_offering && !MpOpen()) InterlockedExchange(&s_offering, 0);       // the screen went away unanswered (another screen took its place)
-    if (s_offering || InCutscene() || MpOpen() || LinkRole() >= 2 || (LinkRole() == 1 && LinkPlayers() > 1)) return;
+    if (s_offering || InCutscene() || MpOpen() || Online()) return;
     for (int i = 0; i < k; i++) if (MissionStateOf(sys, v[i]) == 1 && !Played(v[i]) && Offer(sys, v[i])) { Log("Mission Fast-Forward: %s is under way in your story, and you finished it in a friend's game: skip or play", v[i]); break; }
 }
 // players.cpp, on the game thread, after the player's own game started a mission (not one sent by a host).
 void FastForwardStarted(void* sys, const char* name) {
-    if (!o_Complete || !sys || !Eligible(name) || SavesGuest() || ChaosMatch() || LinkRole() >= 2 || (LinkRole() == 1 && LinkPlayers() > 1)) return;
+    if (!o_Complete || !sys || !Eligible(name) || Online()) return;
     if (!Noted(SavesProfileOn(), name)) return;
     int st = MissionStateOf(sys, name);
     if (st != 1) { if (st == 2) Forget(SavesProfileOn(), name); return; }      // not running (already done: crossed off)
@@ -169,7 +175,10 @@ bool InWorld();
 void FastForwardTick() {
     static ULONGLONG since = 0, last = 0; ULONGLONG now = GetTickCount64();
     if (s_holding && now - s_heldAt > 20000 && InWorld()) RunOnGameThread(RestoreJob, nullptr);
-    if (!o_Complete || !InWorld() || SavesGuest() || ChaosMatch() || LinkRole() >= 2) { since = 0; return; }
+    if (s_offering && Online()) {      // the SKIP IT / PLAY IT screen was up as the player went online: it goes, unanswered
+        extern void MpCloseFastForward(); MpCloseFastForward(); InterlockedExchange(&s_offering, 0);
+        Log("Mission Fast-Forward: the question about %s is put away (an online game; asked again in your own game)", s_offer); }
+    if (!o_Complete || !InWorld() || Online()) { since = 0; return; }
     if (!since) { since = now; last = 0; return; }
     if (now - since < 10000 || (last && now - last < 60000)) return;
     last = now; RunOnGameThread(PruneJob, nullptr);

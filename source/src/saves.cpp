@@ -837,7 +837,11 @@ static void PruneOld() {
 }
 static DWORD WINAPI BackupThread(void*) {
     wchar_t mod[MAX_PATH]; MultiByteToWideChar(CP_UTF8, 0, ModDir(), -1, mod, MAX_PATH);
-    wchar_t base[MAX_PATH]; _snwprintf(base, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\SaveBackups", mod); MakeDirs(base); wcscat(base, L"\\"); MakeDirs(base);
+    wchar_t base[MAX_PATH]; _snwprintf(base, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\SaveBackups", mod);
+#ifdef SOR_DEV
+    extern bool TestSavesOn(); if (TestSavesOn()) _snwprintf(base, MAX_PATH, L"%ls\\SunsetOverdriveReborn\\TestSaves\\SaveBackups %d", mod, g_instance);   // a test copy's own
+#endif
+    MakeDirs(base); wcscat(base, L"\\"); MakeDirs(base);
     static wchar_t names[256][32]; int k = 0; wchar_t pat[MAX_PATH]; _snwprintf(pat, MAX_PATH, L"%ls*", base);
     WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(pat, &fd);
     if (h != INVALID_HANDLE_VALUE) { do { if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] == L'2' && wcslen(fd.cFileName) < 32 && k < 256) wcscpy(names[k++], fd.cFileName); } while (FindNextFileW(h, &fd)); FindClose(h); }
@@ -894,8 +898,11 @@ void InstallSaves() {
     HookExport(kb, "WriteFile", (void*)Hook_WriteFile, (void**)&o_WriteFile);
 #endif
     SessionLeftover(false);
-    if (g_instance == 1 && !TestSavesOn()) CloseHandle(CreateThread(nullptr, 0, BackupThread, nullptr, 0, nullptr));
+    if (g_instance == 1) CloseHandle(CreateThread(nullptr, 0, BackupThread, nullptr, 0, nullptr));     // (a developer build's test copy backs up its test saves)
 }
+#ifdef SOR_DEV
+void DevBackupNow() { Log("dev: backup as at the game's start"); CloseHandle(CreateThread(nullptr, 0, BackupThread, nullptr, 0, nullptr)); }
+#endif
 
 // How many saves the title screen can show (every .save but the settings, in the save folder's account folders).
 static int CountIn(const wchar_t* root);

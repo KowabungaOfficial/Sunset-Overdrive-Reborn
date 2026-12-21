@@ -667,3 +667,67 @@ The PC build still has all of Chaos Squad's game side: `GameManagerRiotSquad`, i
   host's link says the host is.
 - Not tested here: real routers (strict NAT, CGNAT, firewalls) and two PCs over the internet; the copies talk through
   the loopback and the P2P relays.
+
+
+## Mod 2.13: host migration, Defend Gumbo again, and the save backups
+
+- The game has no host migration: the world is the host's, and a friend's game only streams the city around the host's
+  hero. The mod's host migration makes a new game instead, the same kind (story co-op 0, free roam 1, Chaos Squad 2),
+  with the same invite code and public or private setting. The host's `tWelcome` now also carries its group (20
+  bytes), public (1) and code (12); a guest keeps them, and while it is in the game (`s_role == 3`) the link keeps a
+  list of the players in it (`s_seen`), which outlives the link. Both stay through the tries to reconnect (`LinkJoin`
+  no longer clears them; the next `tWelcome` does).
+- Who hosts next: the player with the lowest link address of those in the game at the end, the old host left out
+  (`LinkNextHost`): every player's game gets the same answer with no messages. guest.cpp: state 1 hosts now (with
+  `OnlineHostNext` the next hosting uses the code, group and setting), 2 joins (the world list by group, the old
+  host's entry left out, else `OnlineJoin(code)`, every 6 s, 12 tries), 4 the next host waiting 20 s for the old host,
+  5 alone waiting for the old host. Matchmade Chaos Squad keeps its own regroup (mm.cpp).
+- The host's `tLeave` has a fifth byte: 1 when it is about to host again (`MpHostPending`: another kind of game from
+  the Multiplayer screen). Only then does online.cpp keep the code for hosting again within a minute (`HostingStops`),
+  and only then do the players wait for the old host (states 4 and 5). A host who quits or goes back to single player
+  gives the code up, and the next host hosts at once.
+- A code join on the local network passes over a game last heard more than 6 s ago (the old host's entry stays on the
+  list for some seconds after it stops).
+- Tested with three copies (TestSaves): story co-op private: the host went back to single player; NewGuest7 (lowest
+  address) waited 20 s (before the fifth byte), hosted with the same code, and Kowabunga joined: 24 s from the host
+  leaving. The new host switched to Chaos Squad: the others were in its Chaos game 5 s later. The Chaos host went back
+  to single player: the next host (after the same 20 s) hosted the Chaos game, the match started again, the other
+  joined. Free roam public
+  (joined through P2P): the host switched to Chaos (fifth byte 1): both followed in 6 s. The Chaos host went back to
+  single player (fifth byte 0): the next host hosted at once, the other in 7 s. The host's game killed: 4 reconnect
+  tries, then the next host hosted and the other joined in under a second, 46 s after the kill (the first build lost the
+  game's details on the first reconnect try: "the game's invite code is not known"). Earnings: every leave saved the
+  character first (Your character: saved), the session's save was written back.
+- Save backups (instance 1 at the game's start; a developer build with TestSaves on backs up the test saves to
+  `TestSaves\SaveBackups <n>`; `backup` runs it again): "45 file(s) backed up"; with 10 older backups made up for the
+  test the oldest went and the one save found only in it went to OldSaves (same SHA-1); unchanged saves make no new
+  backup; after a save, a new one. The newest backup's files (names, sizes, times) were the save folder's, and its
+  save was byte for byte the same and read. The real `SaveBackups` has 10 backups, the newest the same as the save
+  folder. There is no automatic restore from a backup (a save the game cannot read is hidden and the save before it
+  used).
+- Defend Gumbo again (three copies, a private Chaos Squad match; the host's script finished each riot mission with `ff
+  complete riot` except Defend Gumbo; the developer build's `mm start` now also takes a Chaos Squad host that is not
+  matchmade onto the newest mission star and presses Y). Started from its star (rounds 1 and 2 of one match): the
+  vote's countdown and the cutscene played on all three games, and the mission ran in the city where its star is (-546
+  0 426), with every hero there, and ended about 40 s after its cutscene with a closing cutscene. Its own world loads
+  when nobody starts it: 45 to 51 s after the riot put it up (twice), the host's game loaded a world (a fresh
+  `GameManagerRiotSquad`, "a Chaos Squad mission is under way: the riot is the game's"). The first time both friends
+  waited at load step 12 for 39 zones that never came (the zones the game state wanted changed during the load, bits
+  21 then 14; the same count as in the notes above), until the 45 s rule joined them again (12 s more, then in). The
+  second time both were in within 2 s; one friend's HUD asked about a player marker with no hero as the old world went
+  (`Hook_HeroOff` kept it from crashing), and the mission's fight went on with every hero there. Other world loads in
+  the same matches (the round's next world after the vote to continue, and the game's own reloads of the match's world
+  about 16 s after the riot put a mission up): both friends in within 2 s, once within 6 s.
+- `StuckWatch` (fixes.cpp) now also counts the zones a friend's load at step 12 still wants (`LoadZoneWatch`, on the
+  game's thread, once a second): when that number has not changed for 10 s (12 s into the load), it joins the host's
+  game again then, instead of after 45 s. A normal load at step 12 takes under a second; a load whose zones changed
+  and then came (37 missing for 4 to 6 s, seen once) is left alone.
+- New developer-build commands for these tests: `nextcode <code>` (the next game hosted has that invite code, so the
+  other copies' scripts can join it), `ifnone <command>` (only in no online game), `ifup` / `ifnotup <mission>
+  <command>` (only while that mission is up, state 1, or not), `backup` (the start's backup again), and `mm start` as
+  above.
+- Mission Fast-Forward is for single player only. It asked in a test copy's own world, the copy then joined a Chaos
+  Squad match, and the SKIP IT / PLAY IT screen stayed up over the match. ff.cpp's `Online()` (the link in any role,
+  a friend's game, a Chaos Squad match or matchmaking, a join under way, migrating or reconnecting, a session's saves)
+  now keeps it from asking, and `FastForwardTick` puts an open question away when the player goes online (it is asked
+  again in their own game). Tested: asked 11 s into the copy's own story, put away the moment it hosted.

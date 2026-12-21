@@ -263,6 +263,7 @@ bool MissionTitle(const char* mission, char* out, size_t size) {
     snprintf(out, size, "%s", base); for (char* c = out; *c; c++) if (*c == '_') *c = ' ';
     return false;
 }
+void MpCloseFastForward() { AcquireSRWLockExclusive(&s_lock); if (s_scr == kFF) Close(); ReleaseSRWLockExclusive(&s_lock); }   // ff.cpp: the player went online
 void MpFastForward(const char* mission) {
     MissionTitle(mission, s_ffTitle, sizeof s_ffTitle);
     AcquireSRWLockExclusive(&s_lock); extern bool InputLastWasPad(); s_pad = InputLastWasPad(); Go(kFF); ReleaseSRWLockExclusive(&s_lock);
@@ -270,6 +271,7 @@ void MpFastForward(const char* mission) {
 // Matchmade Chaos Squad (mm.cpp): back to the title screen first, then MmAtTitle; or host its lobby from there.
 void MpLeaveForMm() { LeaveThen('m', 2); }
 void MpHostForMm() { Pending('h', 'C', 2); }
+void MpHostForMigration(int type) { Pending('h', 'C', type < 0 || type > 2 ? 0 : type); }   // guest.cpp: the game a host left
 extern void CoopGotoPlayer(const char* name);
 static void Activate(int i) {
     Row r[44]; int n = Rows(r, 44); if (i < 0 || i >= n || !r[i].on) return;

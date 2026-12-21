@@ -59,6 +59,7 @@ static uint16_t s_serverPort = 0;
 static volatile LONG s_role = 0;                 // 0 off, 1 host, 2 client (connecting), 3 client (in)
 static uint32_t s_hostV = 0, s_nextId = 1;
 static volatile LONG s_hostLeft = 0;      // guests: the host ended their game on purpose (LinkStop's tLeave), not a lost connection
+static volatile LONG s_hostBack = 0;      // guests: ... and said they host again right away (another kind of game, the same invite code)
 static char s_refused[160];
 static char s_secret[16];                        // host: the invite code a player must know (empty: anyone)
 static std::vector<uint16_t> s_myListen;         // the game's own listening ports
@@ -70,6 +71,10 @@ static volatile LONG s_hostType = 0;     // guests: the host's kind of game
 static volatile LONG s_lobbyState = 0, s_lobbySecs = 0, s_lobbyPlayers = 0; static volatile ULONGLONG s_lobbyAt = 0;
 static volatile LONG s_hostInWorld = 0;          // client: the host is playing in the world (split screen joins then)
 static CRITICAL_SECTION s_idLock; static char s_hostId[17], s_hostName[41];   // client: the host's id and name (tWelcome)
+// client: the game's group, invite code and whether it is public (tWelcome), and who else was in it (kept after the
+// game ends: the player who hosts it next, guest.cpp)
+static char s_gameGroup[20], s_gameCode[12]; static bool s_gamePub = false;
+struct Seen { uint32_t v; char name[40]; }; static std::vector<Seen> s_seen; static uint32_t s_seenHost = 0; static int s_seenType = 0;
 static struct IdLockInit { IdLockInit() { InitializeCriticalSection(&s_idLock); } } s_idLockInit;
 static volatile LONG s_max = 4;                  // host: players allowed (4 story co-op; 8 free roam or Chaos Squad)
 static volatile LONG s_cap = 0;                  // host: 4 while a story mission runs in a free roam game (story.cpp), else 0
@@ -228,6 +233,8 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         NumberNames();
         std::string w; Put32(w, s_me);
         { std::string id(cfg.playerId); id.resize(16); w += id; extern const char* PlayerDisplayName(); std::string hn(PlayerDisplayName()); hn.resize(40); w += hn; }   // who the host is (guest characters, guest.cpp)
+        { extern const char* OnlineGroup(); extern bool OnlineIsPublic(); extern const char* OnlineCode();     // the game, for whoever hosts it next (guest.cpp)
+          std::string g(OnlineGroup()); g.resize(20); w += g; w.push_back(OnlineIsPublic() ? 1 : 0); std::string c(OnlineCode()); c.resize(12); w += c; }
         Queue(ci, Frame(tWelcome, w));
         { std::string st; st.push_back(s_hostInWorld ? 1 : 0); st.push_back((char)cfg.gameType); st.push_back((char)s_lobbyState); st.push_back((char)(s_lobbySecs & 255)); st.push_back((char)(s_lobbySecs >> 8)); st.push_back((char)s_lobbyPlayers); Queue(ci, Frame(tState, st)); }
         for (auto& x : s_members) Queue(ci, Frame(tMember, MemberBody(x)));
@@ -238,6 +245,9 @@ static void Handle(int ci, int type, const char* p, size_t n) {
     case tWelcome: if (s_role == 2 && n >= 4) {
         s_hostV = Get32(p);
         if (n >= 4 + 16 + 40) { EnterCriticalSection(&s_idLock); memcpy(s_hostId, p + 4, 16); s_hostId[16] = 0; memcpy(s_hostName, p + 20, 40); s_hostName[40] = 0; LeaveCriticalSection(&s_idLock); }
+        s_seen.clear(); EnterCriticalSection(&s_idLock); *s_gameCode = 0; *s_gameGroup = 0; LeaveCriticalSection(&s_idLock);     // a game: what was known of the last one goes
+        if (n >= 4 + 16 + 40 + 20 + 1 + 12) { EnterCriticalSection(&s_idLock); memcpy(s_gameGroup, p + 60, 20); s_gameGroup[19] = 0; s_gamePub = p[80] != 0;
+            memcpy(s_gameCode, p + 81, 12); s_gameCode[11] = 0; LeaveCriticalSection(&s_idLock); }
         c.hello = true; InterlockedExchange(&s_role, 3); Log("Link: in the host's game"); } break;
     case tRefuse: { char why[129] = {}; memcpy(why, p, n < 128 ? n : 128); snprintf(s_refused, sizeof s_refused, "%s", why); Log("Link: the host turned us away: %s", why); c.lastIn = 1; break; }
     case tMember: {
@@ -248,7 +258,7 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         Member* have = FindMember(m.v); if (have) { have->listen = m.listen; have->steam = m.steam; if (strcmp(have->name, m.name)) { Log("Link: %s is now shown as %s", have->name, m.name); memcpy(have->name, m.name, 40); } } else { s_members.push_back(m); char ip[24]; IpText(m.v, ip, sizeof ip); Log("Link: player %s (%s) is in the game", m.name, ip); }
         break; }
     case tLeave: if (n >= 4 && s_role >= 2) { uint32_t v = Get32(p); Member* m = FindMember(v); if (m) Log("Link: %s left", m->name);
-        if (v == s_hostV) { InterlockedExchange(&s_hostLeft, 1); Log("Link: the host ended their game"); } DropMember(v); } break;
+        if (v == s_hostV) { InterlockedExchange(&s_hostLeft, 1); InterlockedExchange(&s_hostBack, n >= 5 && p[4] ? 1 : 0); Log("Link: the host ended their game%s", s_hostBack ? " (hosting again in a moment)" : ""); } DropMember(v); } break;
     case tListen: {
         if (n < 6) return; uint32_t v = Get32(p); uint16_t port = Get16(p + 4);
         if (s_role == 1 && v != c.v) return;          // a player speaks only for themselves
@@ -415,6 +425,9 @@ static void Pump() {
         if (!st.connecting && !st.out.empty() && FD_ISSET(st.s, &wr)) SendSome(st.s, st.out);
     }
     for (uint64_t k : gone) CloseStream(k, true);
+    if (s_role == 3 && s_members.size()) {      // who is in the host's game now (the list is gone once the link drops)
+        s_seen.clear(); for (auto& m : s_members) { Seen x; x.v = m.v; memcpy(x.name, m.name, 40); x.name[39] = 0; s_seen.push_back(x); }
+        s_seenHost = s_hostV; s_seenType = (int)s_hostType; }
 #ifdef SOR_DEV
     SimRelease(now);
 #endif
@@ -453,9 +466,10 @@ bool LinkHost(const char* secret) {
 uint16_t LinkPort() { return s_serverPort; }
 // The host's game ended on purpose (not a lost connection): its guests are told, so they do not try to reconnect.
 bool LinkHostLeft() { return s_hostLeft != 0; }
+bool LinkHostComingBack() { return s_hostLeft && s_hostBack; }
 void LinkStop() {
     EnterCriticalSection(&s_cs);
-    if (s_role == 1) { std::string b; Put32(b, s_me); Broadcast(Frame(tLeave, b), -1); for (auto& c : s_conns) if (c.s != INVALID_SOCKET) SendSome(c.s, c.out); }
+    if (s_role == 1) { extern bool MpHostPending(); std::string b; Put32(b, s_me); b.push_back(MpHostPending() ? 1 : 0); Broadcast(Frame(tLeave, b), -1); for (auto& c : s_conns) if (c.s != INVALID_SOCKET) SendSome(c.s, c.out); }
     if (s_role) {
         Log("Link: closed");
         for (int i = 0; i < (int)s_conns.size(); i++) if (s_conns[i].s != INVALID_SOCKET) { SendSome(s_conns[i].s, s_conns[i].out); CloseSock(s_conns[i].s); }
@@ -469,7 +483,7 @@ void LinkStop() {
 }
 // Connects to a host (an address and port); true once the connection is under way. LinkRole() is 3 once the host let us in.
 bool LinkJoin(const char* host, uint16_t port, const char* secret) {
-    LinkStop(); InterlockedExchange(&s_hostLeft, 0);
+    LinkStop(); InterlockedExchange(&s_hostLeft, 0); InterlockedExchange(&s_hostBack, 0);
     addrinfo hint = {}, *res = nullptr; hint.ai_family = AF_INET; hint.ai_socktype = SOCK_STREAM;
     char ps[8]; snprintf(ps, sizeof ps, "%u", port ? port : kLinkPort);
     if (getaddrinfo(host, ps, &hint, &res) || !res) { Log("Link: \"%s\" could not be found", host); return false; }
@@ -478,6 +492,8 @@ bool LinkJoin(const char* host, uint16_t port, const char* secret) {
     connect(s, res->ai_addr, (int)res->ai_addrlen); char where[64]; IpText(ntohl(((sockaddr_in*)res->ai_addr)->sin_addr.s_addr), where, sizeof where); freeaddrinfo(res);
     EnterCriticalSection(&s_cs);
     s_conns.clear(); s_conns.push_back(Conn()); s_conns[0].s = s; s_conns[0].lastIn = GetTickCount64(); *s_refused = 0;
+    // (what is known of the last game stays until another game lets us in: the tries to reconnect to it need it for
+    // the hand-over when they fail, guest.cpp)
     Member me = {}; me.v = s_me; MyName(me.name, sizeof me.name); me.conn = -1; me.listen = s_myListen; s_members.push_back(me);
     std::string h; Put32(h, kMagic); Put16(h, kProto); Put32(h, s_me); char ver[16] = {}; strncpy(ver, SOR_VERSION, 15); h.append(ver, 16);
     h.append(me.name, 40); char sec[16] = {}; if (secret) strncpy(sec, secret, 15); h.append(sec, 16);
@@ -516,6 +532,19 @@ void LinkHostIdentity(char* id, size_t idn, char* name, size_t nn) {
 }
 // The kind of game: the host's own setting, or what the host told this player (0 story co-op, 1 free roam, 2 Chaos Squad).
 int LinkHostGameType() { return s_role == 1 ? cfg.gameType : (int)s_hostType; }
+// After the host's game ended: who hosts it next, of the players still in it at the end (the host excluded): the one
+// with the lowest link address, the same answer on every one of their games. False: no one else was left in it.
+bool LinkNextHost(bool* me, char* name, size_t n) {
+    EnterCriticalSection(&s_cs); const Seen* best = nullptr; int others = 0;
+    for (const Seen& x : s_seen) { if (x.v == s_seenHost) continue; if (x.v != s_me) others++; if (!best || x.v < best->v) best = &x; }
+    bool ok = best && others > 0; if (ok) { *me = best->v == s_me; snprintf(name, n, "%s", best->name); }
+    LeaveCriticalSection(&s_cs); return ok;
+}
+// The game this PC was last a guest in: its invite code, group, public or not, and kind (0 story, 1 free roam, 2 Chaos Squad).
+bool LinkLastGame(char* code, size_t cn, char* group, size_t gn, bool* pub, int* type) {
+    EnterCriticalSection(&s_idLock); snprintf(code, cn, "%s", s_gameCode); snprintf(group, gn, "%s", s_gameGroup); *pub = s_gamePub; LeaveCriticalSection(&s_idLock);
+    *type = s_seenType; return *code != 0;
+}
 // This PC's hero's position, every half second while playing (OnlineTick).
 void LinkSendPos(const float* xyz, float yaw) {
     if (!s_role) return;

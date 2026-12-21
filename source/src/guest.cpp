@@ -269,12 +269,14 @@ bool GuestBegin() {
 // HostGone); once the session's save is written there (saves.cpp), the mod joins the same game again the usual way
 // (the character loads, then the join), up to 4 times, 10 seconds apart; then the player's own game goes on (CONTINUE).
 // A matchmade Chaos Squad match has its own way back (mm.cpp: the players find each other again).
+static bool MigrationStart(const char* oldHost, bool hostLeft);
 static volatile LONG s_re = 0; static int s_reTries = 0; static ULONGLONG s_reAt = 0, s_homeAt = 0; static char s_reJoin[512], s_reHost[48];
 bool GuestReconnecting() { return s_re != 0; }
 static void ReconnectTick(ULONGLONG now) {
     extern bool TitleScreenShown(); extern bool SavesSessionOn(); extern bool OnlineJoinFromText(const char*);
     if (LinkRole() == 3) { if (s_reTries) { Log("Your character: back in %s's game", s_reHost); OverlayNotify("Reconnected"); } InterlockedExchange(&s_re, 0); return; }
     if (LinkRole() != 0 || InWorld() || !TitleScreenShown() || SavesSessionOn() || now - s_reAt < (s_reTries ? 10000u : 3000u)) return;
+    if (s_reTries >= 4 && MigrationStart(s_reHost, false)) { InterlockedExchange(&s_re, 0); return; }     // the host's game is gone: it goes on with a new host
     if (s_reTries >= 4) {      // the host's game is gone: back to the player's own game (all they earned is in its save)
         Log("Your character: could not reconnect to %s's game: your own game goes on", s_reHost); char t[120]; snprintf(t, sizeof t, "Could not reconnect to %s's game: back to your own game", s_reHost); OverlayNotify(t);
         InterlockedExchange(&s_re, 0); s_cmdAt = now + 1500; InterlockedExchange(&s_cmd, 'C'); return; }
@@ -282,6 +284,72 @@ static void ReconnectTick(ULONGLONG now) {
     Log("Your character: reconnecting to %s's game (try %d of 4)", s_reHost, s_reTries);
     char t[120]; snprintf(t, sizeof t, "Reconnecting to %s's game...", s_reHost); OverlayNotify(t);
     if (!OnlineJoinFromText(s_reJoin)) Log("Your character: the join did not start");
+}
+// Host migration (2.13): when the host's game ends (the host quit or went back to single player, or the connection to it
+// is lost for good: 4 reconnect tries), no one is sent home. The world was the host's and is gone with them (the game
+// cannot carry it on), so the game goes on as a new one: the player still in it with the lowest link address (every
+// player's game picks the same one, link.cpp) hosts the same kind of game (story co-op, free roam, Chaos Squad) with
+// their own character, with the same invite code and the same public or private setting, and the others join it by
+// that code (or find it on the world list by its group), up to a minute. Each player keeps what their character earned.
+// A matchmade Chaos Squad match has its own way (mm.cpp: the group finds each other again).
+static volatile LONG s_mig = 0;          // 1: this player hosts the game next, 2: joins the next host's game
+static ULONGLONG s_migAt = 0, s_migSince = 0; static int s_migTries = 0, s_migType = 0; static bool s_migPub = false;
+static char s_migName[48], s_migCode[12], s_migGroup[20], s_migOld[48], s_migOldId[24]; static bool s_migBack = false;
+static bool MigrationStart(const char* oldHost, bool hostLeft) {
+    extern bool LinkNextHost(bool*, char*, size_t); extern bool LinkLastGame(char*, size_t, char*, size_t, bool*, int*);
+    if (!LinkLastGame(s_migCode, sizeof s_migCode, s_migGroup, sizeof s_migGroup, &s_migPub, &s_migType)) { Log("Multiplayer: the game's invite code is not known: your own game goes on"); return false; }
+    bool me = false, others = LinkNextHost(&me, s_migName, sizeof s_migName);
+    if (!others && !hostLeft) { Log("Multiplayer: no one else was in %s's game: your own game goes on", oldHost); return false; }
+    snprintf(s_migOld, sizeof s_migOld, "%s", oldHost); s_migTries = 0; s_migAt = 0; s_migSince = GetTickCount64();
+    const char* kind = s_migType == 2 ? "Chaos Squad" : s_migType == 1 ? "free roam" : "story co-op";
+    // a host who said they host again right away (another kind of game from the multiplayer screen: online.cpp keeps
+    // the invite code for that, link.cpp tells the guests): for 20 seconds everyone looks for that game first
+    extern bool LinkHostComingBack(); bool back = hostLeft && LinkHostComingBack(); s_migBack = back;
+    if (!others && !back) return false;      // the host left for good and no one else was in the game: back to the player's own game
+    if (!others) { InterlockedExchange(&s_mig, 5); Log("Multiplayer: %s's game ended: %s hosts again in a moment", oldHost, oldHost); return true; }
+    InterlockedExchange(&s_mig, me ? (back ? 4 : 1) : 2);
+    if (back) { Log("Multiplayer: %s's game ended: %s hosts another kind of game: joining it%s", oldHost, oldHost, me ? " (if it is not there in 20 seconds, this player hosts the game on)" : "");
+                char t[160]; snprintf(t, sizeof t, "%s is starting another game: joining it...", oldHost); OverlayNotify(t); }
+    else if (me) { Log("Multiplayer: %s's game ended: this player hosts the game next (%s, invite code %s)", oldHost, kind, s_migCode);
+              char t[160]; snprintf(t, sizeof t, "%s left: you are the host now. The others are joining you", oldHost); OverlayNotify(t); }
+    else { Log("Multiplayer: %s's game ended: %s hosts the game next (%s): joining it", oldHost, s_migName, kind);
+           char t[160]; snprintf(t, sizeof t, "%s left: %s is the host now. Joining their game...", oldHost, s_migName); OverlayNotify(t); }
+    return true;
+}
+bool GuestMigrating() { return s_mig != 0; }
+static void MigrationJoinTry(const char* whose) {
+    extern int OnlineList(WorldListItem*, int); extern bool OnlineJoinListed(const WorldListItem&); extern void OnlineRefreshList(); extern bool OnlineJoin(const char*);
+    s_migTries++; s_migAt = GetTickCount64();
+    static WorldListItem g[48]; int n = OnlineList(g, 48);      // public: the game is on the world list with its group (the old host's entry left out)
+    for (int i = 0; i < n; i++) if (*s_migGroup && !strcmp(g[i].group, s_migGroup) && strcmp(g[i].hostId, cfg.playerId) && (s_mig == 4 || s_mig == 5 || s_migBack || strcmp(g[i].hostId, s_migOldId)) && (!g[i].lan || g[i].age < 6000)) {
+        Log("Multiplayer: joining %s from the world list (try %d)", g[i].name, s_migTries); if (OnlineJoinListed(g[i])) return; }
+    if (s_migTries % 3 == 1) OnlineRefreshList();
+    Log("Multiplayer: joining %s with the invite code (try %d)", whose, s_migTries);      // private, or not on the list yet
+    if (!OnlineJoin(s_migCode)) Log("Multiplayer: the join did not start");
+}
+static void MigrationTick(ULONGLONG now) {
+    extern bool TitleScreenShown(); extern bool SavesSessionOn(); extern bool OnlineJoinBusy();
+    if (LinkRole() == 3) { char id[24], name[48]; LinkHostIdentity(id, sizeof id, name, sizeof name); Log("Multiplayer: in the game again (%s's)", *name ? name : "the host"); InterlockedExchange(&s_mig, 0); return; }
+    if (LinkRole() == 1) { InterlockedExchange(&s_mig, 0); return; }          // hosting: done
+    if (now - s_migSince > 180000) { Log("Multiplayer: the game did not come together again"); InterlockedExchange(&s_mig, 0); return; }
+    if (InWorld() || !TitleScreenShown() || SavesSessionOn() || OnlineJoinBusy()) return;
+    if (s_mig == 4 || s_mig == 5) {     // the old host may be hosting again
+        if (now - s_migSince < 20000) { if (now - s_migAt >= 6000u) MigrationJoinTry(s_migOld); return; }
+        if (s_mig == 5) { Log("Multiplayer: %s did not host again: your own game goes on", s_migOld); char t[120]; snprintf(t, sizeof t, "%s's game is over: back to your own game", s_migOld); OverlayNotify(t);
+                          InterlockedExchange(&s_mig, 0); s_cmdAt = now + 1500; InterlockedExchange(&s_cmd, 'C'); return; }
+        InterlockedExchange(&s_mig, 1);
+    }
+    if (s_mig == 1) {
+        extern void OnlineHostNext(const char*, const char*, bool); extern void MpHostForMigration(int);
+        OnlineHostNext(s_migCode, s_migGroup, s_migPub); MpHostForMigration(s_migType);
+        Log("Multiplayer: hosting the game %s left", s_migOld); InterlockedExchange(&s_mig, 3); s_migAt = now; return;
+    }
+    if (s_mig == 3) { if (now - s_migAt > 60000) InterlockedExchange(&s_mig, 0); return; }
+    if (now - s_migAt < (s_migTries ? 6000u : 4000u)) return;
+    if (s_migTries >= 12) {        // about a minute: the player's own game goes on
+        Log("Multiplayer: %s's game was not found: your own game goes on", s_migName); char t[120]; snprintf(t, sizeof t, "%s's game was not found: back to your own game", s_migName); OverlayNotify(t);
+        InterlockedExchange(&s_mig, 0); s_cmdAt = now + 1500; InterlockedExchange(&s_cmd, 'C'); return; }
+    MigrationJoinTry(s_migBack ? s_migOld : s_migName);
 }
 // Each game tick (online.cpp). inSession: in the host's game as a guest.
 bool MpHostPending();
@@ -330,19 +398,22 @@ void GuestTick(bool inSession) {
     }
     {   // any friend's game the player was in (whichever character): a lost connection is joined again
         static bool wasIn = false; static char host[48];
-        if (LinkRole() == 3 && inSession) { if (!wasIn) { char id[32]; extern void LinkHostIdentity(char*, size_t, char*, size_t); *host = 0; LinkHostIdentity(id, sizeof id, host, sizeof host); if (!*host) snprintf(host, sizeof host, "the host"); } wasIn = true; }
+        if (LinkRole() == 3 && inSession) { if (!wasIn) { char id[32]; extern void LinkHostIdentity(char*, size_t, char*, size_t); *host = 0; LinkHostIdentity(id, sizeof id, host, sizeof host); if (!*host) snprintf(host, sizeof host, "the host"); snprintf(s_migOldId, sizeof s_migOldId, "%s", id); } wasIn = true; }
         else if (wasIn && LinkRole() != 3) {
             wasIn = false;
             extern bool LinkKickedRecently(); extern bool LinkHostLeft(); extern bool LinkLostRecently(); extern bool MmOn(); extern bool OnlineLastJoinText(char*, size_t);
             if (!s_leaving && LinkLostRecently() && !LinkKickedRecently() && !LinkHostLeft() && !MmOn() && OnlineLastJoinText(s_reJoin, sizeof s_reJoin)) {
                 snprintf(s_reHost, sizeof s_reHost, "%s", host); s_reTries = 0; s_reAt = now; InterlockedExchange(&s_re, 1);
                 Log("Your character: the connection to %s's game was lost: the game will join it again from the title screen", s_reHost);
+            } else if (!s_leaving && !MmOn() && LinkHostLeft() && !LinkKickedRecently() && MigrationStart(host, true)) {
+                // the host ended their game: it goes on with a new host (above)
             } else if (!s_leaving && !MmOn() && (LinkHostLeft() || LinkKickedRecently())) {     // the host ended their game, or sent this player back
                 snprintf(s_reHost, sizeof s_reHost, "%s", host); s_homeAt = now;
             }
         }
     }
     if (s_re) ReconnectTick(now);
+    if (s_mig) MigrationTick(now);
     // back on the title screen after the host's game ended (or the host sent this player back): the player's own game
     // goes on, as after Back to Single Player (the session's save is written first, saves.cpp)
     if (s_homeAt) { extern bool TitleScreenShown(); extern bool SavesSessionOn(); extern bool MmOn();

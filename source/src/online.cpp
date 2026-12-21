@@ -125,7 +125,23 @@ bool P2pFindInvite(const char* code, char* peer, size_t pn, std::string* addrs, 
 int P2pTunnel(const char* peer, const std::string& addrs, char* why, size_t wn); bool P2pTunnelDirect(); void P2pCloseTunnels(); bool P2pOnList(); const char* P2pExternal();
 void NetOpenPort(int port); bool NetUpnpState(char* pub, size_t n);
 static char s_status[200], s_code[12], s_how[200];
+// The hosted game's group (the player who first hosted it: the same game, whoever hosts it now) and whether it is public.
+// A player who hosts a game whose host left (guest.cpp) hosts it with its invite code, group and public setting.
+static char s_group[20], s_nextCode[12], s_nextGroup[20]; static bool s_pub = false, s_nextPub = false;
+// The last hosted game that had other players in it: a host who hosts again within a minute (another kind of game, or
+// the same after Back to Single Player) keeps its invite code and group, so its players find it (guest.cpp).
+static char s_lastCode[12], s_lastGroup[20]; static ULONGLONG s_lastStop = 0;
+// The host goes on to host another kind of game (the multiplayer screen): the same invite code, so its players follow
+// (link.cpp tells them). Otherwise the code is the players' now: one of them hosts the game on with it (guest.cpp).
+static void HostingStops() { extern int LinkPlayers(); extern bool MpHostPending(); if (LinkRole() == 1 && LinkPlayers() > 1 && *s_code && MpHostPending()) {
+    snprintf(s_lastCode, sizeof s_lastCode, "%s", s_code); snprintf(s_lastGroup, sizeof s_lastGroup, "%s", s_group); s_lastStop = GetTickCount64(); } }
+bool OnlineJoinBusy();
+const char* OnlineGroup() { return s_group; }
+bool OnlineIsPublic() { return s_pub; }
+void OnlineHostNext(const char* code, const char* group, bool pub) {
+    snprintf(s_nextCode, sizeof s_nextCode, "%s", code ? code : ""); snprintf(s_nextGroup, sizeof s_nextGroup, "%s", group ? group : ""); s_nextPub = pub; }
 static volatile LONG s_joinBusy = 0;
+bool OnlineJoinBusy() { return s_joinBusy != 0; }
 const char* OnlineStatus() { return s_status; }
 const char* OnlineCode() { return s_code; }
 const char* OnlineHowReached() { return s_how; }
@@ -163,8 +179,16 @@ bool g_splitHosting = false;     // split.cpp hosts for split screen (player 1 k
 void OnlineHost() {
     s_stayInWorld = false; if (!s_ok) return;
     extern bool GuestForHosting(); if (!g_splitHosting && !GuestForHosting()) return;     // the multiplayer character, when chosen
-    MakeCode(s_code);
     extern bool MmHosting(); bool pub = cfg.mpPublic || MmHosting();      // a matchmade lobby is on the world list for everyone
+    if (*s_nextCode) {          // the game a host left: its code, group and setting go on
+        snprintf(s_code, sizeof s_code, "%s", s_nextCode); snprintf(s_group, sizeof s_group, "%s", *s_nextGroup ? s_nextGroup : cfg.playerId); pub = s_nextPub;
+        *s_nextCode = 0; *s_nextGroup = 0; Log("Multiplayer: hosting with the invite code given (%s, %s)", s_code, pub ? "public" : "private");
+    } else if (*s_lastCode && GetTickCount64() - s_lastStop < 60000) {
+        snprintf(s_code, sizeof s_code, "%s", s_lastCode); snprintf(s_group, sizeof s_group, "%s", s_lastGroup);
+        Log("Multiplayer: hosting again within a minute: the same invite code (%s), so the last game's players can follow", s_code);
+    } else { MakeCode(s_code); snprintf(s_group, sizeof s_group, "%s", cfg.playerId); }
+    *s_lastCode = 0;
+    s_pub = pub;
     if (!LinkHost(pub ? "" : s_code)) { Status("Could not host: the mod's port (%d) is in use by another program", 39750); *s_code = 0; return; }
     if (cfg.netMode == 0) { NetOpenPort(LinkPort()); snprintf(s_how, sizeof s_how, "Internet: players connect to this PC (port %d, opened on your router if it allows), or through P2P", LinkPort()); }
     else if (cfg.netMode == 1) snprintf(s_how, sizeof s_how, "P2P: players connect through both routers, or a relay");
@@ -189,7 +213,7 @@ void OnlineTick() {
     uint8_t* sess = *(uint8_t**)(gs + 8); bool online = sess && gs[0x3d];
     bool host = online && st == 9 && ((bool (*)(void*))At<void*>(kIsHost))(gs);
     if (s_hosting && !online && !s_hostPending && st != 1) {   // the session it hosted is gone: so is the link
-        s_hosting = false; if (LinkRole() == 1) { LinkStop(); P2pUnhost(); *s_code = 0; *s_how = 0; Status("Stopped hosting"); } }
+        s_hosting = false; if (LinkRole() == 1) { HostingStops(); LinkStop(); P2pUnhost(); *s_code = 0; *s_how = 0; Status("Stopped hosting"); } }
     extern void CoopTick(bool guest); CoopTick(online && st == 9 && !host && !s_hosting);
     extern void GuestTick(bool); GuestTick(online && st == 9 && !host && !s_hosting);
     extern void MmTick(); MmTick();
@@ -199,7 +223,7 @@ void OnlineTick() {
     {   static ULONGLONG nextPos = 0; ULONGLONG now = GetTickCount64();       // where this PC's hero is, for the names over heroes
         if (LinkRole() && InWorld() && now >= nextPos) { nextPos = now + 250; float p[3], yaw = 0; extern bool CoopMyHeroPos(float*); extern bool CoopMyHeroYaw(float*); extern void LinkSendPos(const float*, float); if (CoopMyHeroPos(p)) { CoopMyHeroYaw(&yaw); LinkSendPos(p, yaw); } } }
     extern void SplitTick(bool); SplitTick(online && st >= 1);
-    extern void WorldListTick(bool, int, bool, int, const char*); WorldListTick(linkHost, players, InWorld(), linkHost ? LinkPort() : 0, cfg.mpPublic ? "" : s_code);
+    extern void WorldListTick(bool, int, bool, int, const char*); WorldListTick(linkHost, players, InWorld(), linkHost ? LinkPort() : 0, s_pub ? "" : s_code);
     if (linkHost && cfg.netMode <= 1) {          // keep the world list entry up to date
         ULONGLONG now = GetTickCount64();
         extern int MmAnnounce(int*); int mst = 0; int mmk = MmAnnounce(&mst) * 2 + mst; static int s_lastMm = -1;
@@ -251,7 +275,7 @@ static DWORD WINAPI JoinThread(void* p) {
     } else if (LooksLikeCode(r.text)) {                          // an invite code
         char code[12]; Normalize(r.text, code);
         WorldListItem g[32]; int n = cfg.netMode == 1 ? 0 : WorldListGet(g, 32);    // a game on this network with that code? (not in P2P-only)
-        for (int i = 0; i < n && !ok; i++) if (!_stricmp(g[i].code, code)) { Status("Joining %s on your network", g[i].name); ok = TryLink(g[i].ip, g[i].port, code, 5000); }
+        for (int i = 0; i < n && !ok; i++) if (!_stricmp(g[i].code, code) && g[i].age < 6000) {     /* (a game that stopped a moment ago is still listed for a few seconds) */ Status("Joining %s on your network", g[i].name); ok = TryLink(g[i].ip, g[i].port, code, 5000); }
         if (!ok && cfg.netMode != 2) {
             Status("Looking up invite code %s", code);
             char peer[96], direct[64], name[64]; std::string addrs;
@@ -326,7 +350,7 @@ static void LeaveJob(void*) {
 void OnlineDisconnect() {
     if (!s_ok) return;
     s_hosting = false;
-    if (LinkRole() || *s_code) { LinkStop(); P2pUnhost(); P2pCloseTunnels(); *s_code = 0; *s_how = 0; Status("Left the game"); Log("Multiplayer: left the game (the game's own exit)"); }
+    if (LinkRole() || *s_code) { HostingStops(); LinkStop(); P2pUnhost(); P2pCloseTunnels(); *s_code = 0; *s_how = 0; Status("Left the game"); Log("Multiplayer: left the game (the game's own exit)"); }
 }
 // The mod's own leave from a friend's world did not reach the title screen: the game let the world go and then stayed
 // on its loading screen for good (the host sending the player back, and BACK TO SINGLE PLAYER alike); a second leave,
@@ -353,6 +377,7 @@ void OnlineLeave() {
     if (!s_ok) return;
     s_leftAt = GetTickCount64();
     RunOnGameThread(LeaveJob, nullptr);
+    HostingStops();
     CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(1500); LinkStop(); P2pUnhost(); P2pCloseTunnels(); return 0; }, nullptr, 0, nullptr));
     *s_code = 0; *s_how = 0; Status("Left the game");
 }
