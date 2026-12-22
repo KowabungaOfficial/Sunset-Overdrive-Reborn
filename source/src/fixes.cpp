@@ -294,6 +294,50 @@ static void InstallHeroFlagFix() {
     FlushInstructionCache(GetCurrentProcess(), b + site, 6);
     Log("Multiplayer crash fix (hero gone): active");
 }
+// ------------------------------------------------------------ the mouse in the menus on a wide screen
+// The game's menus get the pointer's place from 0x194c3bc: the place in the window becomes a place in the picture. It works
+// out the picture itself, as a 16:9 box in the middle of the window (from the window's size alone), so with the picture
+// filling a 21:9 or 32:9 window ("Ultrawide: keep the full picture", split.cpp's Hook_Fit) or a split screen part, the menus
+// had the pointer further from the middle than it was: buttons on the right answered only with the pointer to the left of
+// them. Where the picture really is as wide (or, in a tall part, as high) as the window, the game's own way for a 16:9 window
+// is taken instead: the whole window is the picture. Every other window goes the game's way as before.
+#ifdef SOR_DEV
+volatile LONG g_devPointerFix = 1;       // opt pointerfix 0: the game's own way (developer A/B)
+#endif
+static void InstallPointerFix() {
+    const uint32_t site = 0x194c8ec, tall = 0x194c8f1, wide = 0x194c932, whole = 0x194c973, viewport = 0x42aeea0;
+    if (!Matches(0x194c8e1, "0f28c2f30f59059c24b1000f2fc17641f30f590d") || !Matches(wide, "66410f6ecc0f5bc9f30f5ecaf30f59f9732f") ||
+        !Matches(whole, "66410f6ec70f5bc0f30f5ec6f3440f59c0") || !Matches(0x194c89d, "448b3d0c269602")) { Log("Mouse in the menus on a wide screen: code not as expected, left alone"); return; }
+    uint8_t* b = Base(); uint8_t* st = NearAlloc(b + site, 160); if (!st) { Log("Mouse in the menus on a wide screen: no memory near the game"); return; }
+    // xmm0: the window's height as a 16:9 width / 16, xmm1: its width / 16; r15d, r12d: the picture's width and height;
+    // xmm2: the window's height, xmm7: the pointer's y. rax is free here.
+    uint8_t* p = st;
+#ifdef SOR_DEV
+    *p++ = 0x48; *p++ = 0xb8; { void* f = (void*)&g_devPointerFix; memcpy(p, &f, 8); } p += 8;   // mov rax, &g_devPointerFix
+    memcpy(p, "\x83\x38\x00\x75\x0e", 5); p += 5;               // cmp dword [rax], 0; jnz on
+    memcpy(p, "\x0f\x2f\xc1\x0f\x87", 5); p += 5; Rel32(p, b + tall); p += 4;    // comiss xmm0, xmm1; ja tall
+    *p++ = 0xe9; Rel32(p, b + wide); p += 4;                     // jmp wide            on:
+#endif
+    *p++ = 0x48; *p++ = 0xb8; { void* v = b + viewport; memcpy(p, &v, 8); } p += 8;      // mov rax, viewport (the window's width, height)
+    memcpy(p, "\x0f\x2f\xc1", 3); p += 3;                        // comiss xmm0, xmm1   (replaced)
+    *p++ = 0x77; uint8_t* ja = p++;                              // ja is_tall
+    memcpy(p, "\x44\x3b\x38", 3); p += 3;                        // cmp r15d, [rax]     (as wide as the window?)
+    *p++ = 0x73; uint8_t* f1 = p++;                              // jae fills
+    memcpy(p, "\x0f\x2f\xc1", 3); p += 3;                        // comiss xmm0, xmm1   (the game tests it again)
+    *p++ = 0xe9; Rel32(p, b + wide); p += 4;                     // jmp wide
+    *ja = (uint8_t)(p - (ja + 1));
+    memcpy(p, "\x44\x3b\x60\x04", 4); p += 4;                    // is_tall: cmp r12d, [rax+4]
+    *p++ = 0x73; uint8_t* f2 = p++;                              // jae fills
+    *p++ = 0xe9; Rel32(p, b + tall); p += 4;                     // jmp tall
+    *f1 = (uint8_t)(p - (f1 + 1)); *f2 = (uint8_t)(p - (f2 + 1));
+    memcpy(p, b + wide, 16); p += 16;                            // fills: y * picture height / window height (the game's instructions)
+    *p++ = 0xe9; Rel32(p, b + whole); p += 4;                    // jmp whole (x * picture width / window width)
+    FlushInstructionCache(GetCurrentProcess(), st, p - st);
+    uint8_t jmp[5] = { 0xe9 }; int32_t d = (int32_t)(st - (b + site + 5)); memcpy(jmp + 1, &d, 4);
+    DWORD old; VirtualProtect(b + site, 5, PAGE_EXECUTE_READWRITE, &old); memcpy(b + site, jmp, 5); VirtualProtect(b + site, 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), b + site, 5);
+    Log("Mouse in the menus on a wide screen: follows the whole picture");
+}
 // ------------------------------------------------------------ a load that never ends: a report in the log
 // Some players see the loading screen stay for good. To show where the game waits, the log gets one report when a world
 // load (the load system's step at 0x3adef80 + 0x1833c) began 90 seconds ago and the game has not started playing since, or when the game window is in front and no frame has been shown for 20 seconds. The report
@@ -418,7 +462,7 @@ void InstallFixes() {
     if (Matches(kNetUpdate, "4883ec288b0566366f0385c00f8ea801000083f8080f8e38") &&
         MH_CreateHook(Base() + kNetUpdate, (void*)Hook_NetUpdate, (void**)&o_NetUpdate) == MH_OK && MH_EnableHook(Base() + kNetUpdate) == MH_OK) Log("Game thread: network update hooked");
     else o_NetUpdate = nullptr;
-    InstallAnimSetFix(); InstallHeroFlagFix();
+    InstallAnimSetFix(); InstallHeroFlagFix(); InstallPointerFix();
     extern void InstallOnline(); InstallOnline();
     extern void InstallContinueFix(); InstallContinueFix();
     extern void InstallFastForward(); InstallFastForward();

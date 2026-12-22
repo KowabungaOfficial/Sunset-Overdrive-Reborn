@@ -162,7 +162,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.19 --> 2.20): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.20 --> 2.21): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -726,6 +726,14 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.21**
+- Fixed: on 21:9 and 32:9 screens the game's menus answered to the wrong place: a button right of the middle only reacted
+  with the pointer to the left of it (and one on the left with the pointer to the right). The game worked out the pointer
+  for a 16:9 picture with black bars, which **Ultrawide: keep the full picture** takes away: at 3440x1440 a pointer 1032
+  pixels right of the middle counted as 1387. The menus now have the pointer where it is. The same went for the keyboard
+  and mouse player in split screen with two players (each half is 32:9). 16:9 screens are as before.
+- Changed: everyone needs 2.21 to play together.
 
 **2.20**
 - Fixed: 2.19's fix for issue #51 did not go far enough in multiplayer. Each hero's memory checks were remembered by
