@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 2.20
+Sunset Overdrive Reborn 2.21
 ============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -78,7 +78,7 @@ Playing together (experimental)
   The host keeps every cutscene and their own progress; friends tag along as their own character
   (see below), and a friend's world never overwrites your own saves. A friend who falls more than 75 m behind the host is brought next to them ("Follow the host"
   in F10 > Multiplayer). The pause menu's map shows every player live, with their names.
-  Everyone needs this mod (2.20) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (2.21) and the same Steam version of the game. No VPN needed.
   Teleport requests: choose a player in the pause menu's MULTIPLAYER tab (or the Multiplayer
   screen's PLAYERS) > Request to Teleport. They get a panel ("Joe wants to teleport to your location.
   Allow?") while the game goes on: F6 opens it (arrows or a click, ENTER, Y / N, ESC), Back + A
@@ -212,6 +212,11 @@ Files
 
 Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.
 Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not affiliated with them.
+
+New in 2.21
+  - Fixed: on 21:9 and 32:9 screens, and for the mouse in split screen with two players, menu buttons
+    away from the middle only reacted with the pointer beside them (further in than the button).
+  - Everyone needs 2.21 to play together.
 
 New in 2.20
   - Fixed: multiplayer still lost frame rate to the slow memory checks of issue #51 in 2.19 (with 8
