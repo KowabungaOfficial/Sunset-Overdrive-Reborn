@@ -47,6 +47,20 @@ const char* MapBooths() {
     return buf;
 }
 
+#ifdef SOR_DEV
+// Developer: the map's data (with the map open once): the config and every list in it, raw, to a file.
+void DevMapData() {
+    uint8_t* ui = s_mapUI; if (!ui || !Readable(ui + 0xe0, 0x18)) { Log("dev: open the map first"); return; }
+    uint8_t* c = *(uint8_t**)(ui + 0xe0); if (!Readable(c, 0x200)) { Log("dev: no map data"); return; }
+    FILE* f = fopen("SunsetOverdriveReborn_mapdata.bin", "wb"); if (!f) return;
+    uint64_t at = (uint64_t)c; fwrite(&at, 8, 1, f); fwrite(c, 0x200, 1, f); int n = 0;
+    for (int o = 0; o < 0x200; o += 8) {
+        uint8_t* p = *(uint8_t**)(c + o); if ((uintptr_t)p < 0x10000 || !Readable(p, 16)) continue;
+        uint32_t len = 0x20000; while (len > 16 && !Readable(p, len)) len /= 2;
+        uint64_t a = (uint64_t)p; uint32_t h[2] = { (uint32_t)o, len }; fwrite(h, 8, 1, f); fwrite(&a, 8, 1, f); fwrite(p, len, 1, f); n++; }
+    fclose(f); Log("dev: map data written (%d lists)", n);
+}
+#endif
 void InstallMapMarks() {
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
     if (Matches(0x4fccd0, "40534883ec20488bd9e8") && Matches(0x4fcd0a, "488d8be0000000") &&

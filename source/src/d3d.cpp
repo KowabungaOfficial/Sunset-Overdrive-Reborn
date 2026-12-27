@@ -357,6 +357,10 @@ static bool NativeTaaReady();
 bool TaaAccumOn() { return NativeTaa() && s_taaBetter && s_taaAccum && !s_histBroken && TaaActive(); }
 // the resolve the game's SMAA T2x pass is swapped for: the mod's TAA, or Improved SMAA T2x (or none: the game's own)
 static bool NativeTaaReady() { return NativeTaa() && s_taaBetter && s_taaAccum && !s_histBroken; }
+// For cutscenes and the clothing menu the game puts its anti-aliasing (0x42aed00) at 1, plain SMAA with no resolve after it,
+// and back afterwards (0x199d635 / 0x19a272a, 0x543374 / 0x54488b). SMAA does its own work there; only with SMAA fallback on
+// has the mod's SMAA smoothed the frame already.
+static bool SmaaWorkNotNeeded();
 static bool ModResolve() { return NativeTaa() ? s_taaBetter && s_taaAccum : cfg.antiAliasing == 3 && cfg.betterTaa && s_taaBetter; }
 // The camera's own motion. The game's motion vectors hold only what moves by itself (people, cars): its TAA fades out
 // whenever the camera moves (gfx.cpp) and back in when it stops, the edges going jagged and smooth again. The mod's
@@ -444,7 +448,9 @@ static void TaaBefore(ID3D11DeviceContext* c, TaaState& s) {
         if (cur) { c->PSGetShaderResources(6, 1, &s.old6); c->PSSetShaderResources(6, 1, &cur); cur->Release(); s.histIn = true; }
     }
 }
+static volatile LONG s_resolvedSince = 0;     // the resolve ran after the last blend (see s_applyOut)
 static void TaaAfter(ID3D11DeviceContext* c, TaaState& s) {
+    s_resolvedSince = 1;
     if (s.t3.on) { Taa3After(c, s.t3); return; }
     if (s.histIn) { c->PSSetShaderResources(6, 1, &s.old6); if (s.old6) s.old6->Release(); }
     if (s.swapped) { GtEnd(c, 0); o_PSSetShader(c, s_taaBetter, nullptr, 0); }
@@ -720,7 +726,7 @@ static void DevDispatchIndirect(ID3D11DeviceContext* c, UINT off) {
 static bool SkipSmaaCS(void* cs) {
     // the edge list's size is a pass other effects could use too: only the one right after a skipped edge pass
     bool afterEdge = s_edgeSkipped; s_edgeSkipped = false;
-    if (!cs || !NativeTaaReady()) return false;
+    if (!cs || !SmaaWorkNotNeeded()) return false;
     if (cs == s_appendSizeCS) return afterEdge;
     if (cs != s_smaaEdgeCS && cs != s_smaaBlendCS) return false;
     if (cs == s_smaaEdgeCS) s_edgeSkipped = true;
@@ -834,6 +840,9 @@ void RequestUiTextureCapture(const char*) {}
 struct Blank { int slot[2]; ID3D11ShaderResourceView* was[2]; int n; };
 // The mod's TAA in SMAA's place: SMAA T2x's neighbourhood blend (t5 the frame -> its output, which the resolve reads) is
 // a copy of the frame instead; T2x's copy of that output for the next frame (PS_Tex reading it) is not made.
+// That copy comes after the resolve. Plain SMAA (cutscenes, the clothing menu) has a copy too, but BEFORE its blend: the tone
+// mapped frame to where the blend reads it, and the blend's output is the tone map's own target. With that one left out
+// (2.12 to 2.21) the picture stood still until the anti-aliasing was put back, so it is only left out after a resolve.
 static void* volatile s_applyOut = nullptr; static volatile LONG s_copies = 0;
 static ID3D11Resource* ViewRes(ID3D11View* v) { ID3D11Resource* r = nullptr; if (v) v->GetResource(&r); return r; }
 static bool TaaCopyFrame(ID3D11DeviceContext* c) {
@@ -844,7 +853,7 @@ static bool TaaCopyFrame(ID3D11DeviceContext* c) {
     if (src && dst && src != dst && SUCCEEDED(src->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&ts)) && SUCCEEDED(dst->QueryInterface(__uuidof(ID3D11Texture2D), (void**)&td))) {
         D3D11_TEXTURE2D_DESC a, b; ts->GetDesc(&a); td->GetDesc(&b);
         if (a.Width == b.Width && a.Height == b.Height && a.Format == b.Format && a.SampleDesc.Count == b.SampleDesc.Count && a.MipLevels == b.MipLevels && a.ArraySize == b.ArraySize) {
-            c->CopyResource(dst, src); s_applyOut = dst; ok = true;
+            c->CopyResource(dst, src); s_applyOut = dst; s_resolvedSince = 0; ok = true;
             if (InterlockedIncrement(&s_copies) == 1) Log("TAA: SMAA's blend is a copy of the frame (%ux%u format %d)", a.Width, a.Height, (int)a.Format);
         } else if (InterlockedIncrement(&s_copies) == 1) Log("TAA: SMAA's blend cannot be a copy (%ux%u format %d -> %ux%u format %d); it is drawn with no weights", a.Width, a.Height, (int)a.Format, b.Width, b.Height, (int)b.Format);
     }
@@ -864,11 +873,11 @@ static bool BeforeDraw(ID3D11DeviceContext* c, Blank& b) {
 #endif
     if (si->kind == kOutline && !cfg.outlines) { s_hits[3]++; return false; }
     if (si->kind == kSunFlare && !cfg.lensFlare) { s_hits[2]++; return false; }
-    if (si->kind == kSmaaApply && NativeTaaReady()) {
+    if (si->kind == kSmaaApply && SmaaWorkNotNeeded()) {
         if (TaaCopyFrame(c)) return false;
         if (s_black) { b.slot[b.n] = 6; c->PSGetShaderResources(6, 1, &b.was[b.n]); c->PSSetShaderResources(6, 1, &s_black); b.n++; }   // drawn with no blend weights: the frame unchanged
         return true; }
-    if (si->kind == kTexCopy && s_applyOut && NativeTaaReady() && ReadsApplyOut(c)) {
+    if (si->kind == kTexCopy && s_applyOut && s_resolvedSince && NativeTaaReady() && ReadsApplyOut(c)) {
         static volatile LONG once = 0; if (!InterlockedExchange(&once, 1)) Log("TAA: SMAA T2x's copy of the frame for the next one is not made");
         return false; }
     if (s_black) {
@@ -887,6 +896,10 @@ static void Fxaa(ID3D11DeviceContext* c); static void Smaa(ID3D11DeviceContext* 
 // the frame the TAA resolves has its edges smoothed already: still pictures get SMAA's edges, and wherever TAA has no
 // past frames to blend (fast motion, things coming into view, the frame after a cut) SMAA's edges are what is left.
 static bool TaaSmaaOn() { return NativeTaa() && cfg.taaSmaa; }
+static bool SmaaWorkNotNeeded() {
+    static volatile int* mode = (volatile int*)((uint8_t*)GetModuleHandleW(nullptr) + 0x42aed00);
+    return NativeTaaReady() && (*mode != 1 || (TaaSmaaOn() && ModSmaaReady()));
+}
 #ifdef SOR_DEV
 extern volatile LONG g_devGameSmaa;
 #endif

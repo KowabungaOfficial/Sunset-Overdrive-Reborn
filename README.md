@@ -162,7 +162,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.20 --> 2.21): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.21 --> 2.22): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -490,7 +490,8 @@ counts for every player: Fizzie balloons, Fizzco security cameras, smelly shoes,
 signs, flags, tags, intel and the rest. Each game collects it the game's own way (the count goes up, the "12 / 50"
 message shows, rewards for every so many are given, and its save remembers it). A collectable near the other player
 disappears from their world at once; one elsewhere is already collected when they get there. One they already had is
-left alone, so nothing is counted twice.
+left alone, so nothing is counted twice. In a friend's game a kind of collectable shows as soon as your story or the
+host's has unlocked it.
 
 The title screen keeps single player and multiplayer apart, the way co-op games such as Saints Row do: **Continue
 Game**, **New Game** and **Load Game** are single player, and **MULTIPLAYER** opens the Multiplayer screen:
@@ -726,6 +727,29 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.22**
+- Fixed: cutscenes and the clothing menu stood still, on every player's screen, until the F10 menu was opened and closed
+  (issue #59; since 2.12, with the mod's TAA, the default anti-aliasing). The game uses plain SMAA there, and the mod
+  left out a copy of the picture that plain SMAA needs. It is made again.
+- Fixed: people without a body, or missing altogether, in a friend's game (issue #59: the Oxfords). When a group of people
+  is dressed at the same moment, what the host's game tells the friends about it did not fit in the game's 32 KB queue, and
+  the rest was thrown away: a floating head. The game's queues for this now hold 8 MB.
+- Fixed: things the host's missions change in the city stayed as they were for friends (issue #59: the train mission's
+  fence, open for the host and closed for everyone else). The city's mission scripts only exist on the host's PC. The mod
+  now tells friends what they switch on or off, show, hide, move, animate or remove, also when a friend joins or gets to
+  that part of the city later.
+- Fixed: a friend's screen stayed black after the host accepted a quest (issue #59). The black cover over the picture went
+  away with the quest screen, which only the host has.
+- Fixed: friends did not see the collectables (balloons, cameras, shoes and so on) when their own story had not unlocked
+  that kind yet (issue #59). In a friend's game a kind now shows when either story, theirs or the host's, has unlocked it.
+- Fixed: a friend's loading screen could go on for good near parts of the city that a mission swaps for another version
+  (it waited for the version the host's game had already dropped).
+- Fixed: the right people play the roles in a cutscene on a friend's PC, and friends see a cutscene from its first shot
+  (before, up to 6 seconds of their own hero).
+- Fixed: cars, bins, signs and other street things could stand in a street for a friend but not for the host when both
+  came there at the same moment (100 to 130 things at a time).
+- Changed: everyone needs 2.22 to play together.
 
 **2.21**
 - Fixed: on 21:9 and 32:9 screens the game's menus answered to the wrong place: a button right of the middle only reacted

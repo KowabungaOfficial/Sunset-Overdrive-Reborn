@@ -32,7 +32,7 @@ static void MissionTestJob(void*) {
         if (list) { int st = -1; uint32_t crc = ((uint32_t (*)(const char*, uint32_t))((uint8_t*)g_exe + 0x1e422f0))(nm, 0xedb88320); int idx = -1;
             ((void* (*)(void*, int*, uint32_t))((uint8_t*)g_exe + 0x1240f90))((uint8_t*)g_exe + 0x39e5bd0, &idx, crc);
             if (idx >= 0) st = ((int (*)(void*, int))((uint8_t*)g_exe + 0x2c55d0))((uint8_t*)g_exe + 0x39e5bd0, idx);
-            len += snprintf(line + len, sizeof line - len, "%s=%d ", nm, st); if (len > 480) { Log("dev:   %s", line); len = 0; } }
+            len += snprintf(line + len, sizeof line - len, "%s=%d/%08x ", nm, st, crc); if (len > 480) { Log("dev:   %s", line); len = 0; } }
         else if (!pick && HasPart(nm, s_mtWhat)) pick = nm; }
     if (list) { if (len) Log("dev:   %s", line); return; }
     if (!pick) { Log("dev: no mission named like %s", s_mtWhat); return; }
@@ -338,6 +338,19 @@ static void Run(char* line) {
         RadarTrack(t); }
     else if (IEquals(cmd, "tpbots") && a1) { extern void LinkTpBots(int, int); LinkTpBots(atoi(a1), a2 ? atoi(a2) : 5); }
     else if (IEquals(cmd, "tpbot") && a1 && a2) { extern void LinkTpBot(int, const char*, const char*, const char*); char* a4b = a4 ? strtok(a4, " ") : nullptr; LinkTpBot(atoi(a1), a2, a3, a4b); }
+    else if (IEquals(cmd, "mapdata")) { extern void DevMapData(); DevMapData(); }
+    else if (IEquals(cmd, "cine2")) { extern volatile LONG g_devCine2; InterlockedExchange(&g_devCine2, 1); Sleep(200); }
+    else if (IEquals(cmd, "parts")) { extern void DevParts(float); static float within; within = a1 ? (float)atof(a1) : 12.0f; RunOnGameThread([](void*) { DevParts(within); }, nullptr); }
+    else if (IEquals(cmd, "actors") && a1) { extern void DevActors(const char*); static char nm[32]; snprintf(nm, sizeof nm, "%s", a1); RunOnGameThread([](void*) { DevActors(nm); }, nullptr); }
+    else if (IEquals(cmd, "changes")) { extern void DevWorldSync(); RunOnGameThread([](void*) { DevWorldSync(); }, nullptr); }
+    else if (IEquals(cmd, "scripts") && a1) { extern void DevScripts(const char*); static char nm[32]; snprintf(nm, sizeof nm, "%s", a1); RunOnGameThread([](void*) { DevScripts(nm); }, nullptr); }
+    else if (IEquals(cmd, "fire") && a1 && a2) { extern void DevFire(uint64_t, uint32_t); static uint64_t id; static uint32_t msg; id = strtoull(a1, nullptr, 16); msg = (uint32_t)strtoul(a2, nullptr, 16); RunOnGameThread([](void*) { DevFire(id, msg); }, nullptr); }
+    else if (IEquals(cmd, "vanity")) { extern void DevVanity(); RunOnGameThread([](void*) { DevVanity(); }, nullptr); }
+    else if (IEquals(cmd, "thing") && a1) { extern void DevThing(uint64_t); static uint64_t id; id = strtoull(a1, nullptr, 16); RunOnGameThread([](void*) { DevThing(id); }, nullptr); Sleep(60); }
+    else if (IEquals(cmd, "sync") && a1) { ULONGLONG per = strtoull(a1, nullptr, 10), off = a2 ? strtoull(a2, nullptr, 10) : 0; if (per) { ULONGLONG t = GetTickCount64(), to = t - t % per + off; while (to <= t) to += per; while (GetTickCount64() < to) Sleep(1); } }      // the copies of one PC at the same moment
+    else if (IEquals(cmd, "netcount")) { extern void DevNetCount(); RunOnGameThread([](void*) { DevNetCount(); }, nullptr); }
+    else if (IEquals(cmd, "hexes")) { extern void DevHexes(); RunOnGameThread([](void*) { DevHexes(); }, nullptr); }
+    else if (IEquals(cmd, "fade")) { extern void DevFadeInfo(); DevFadeInfo(); }
     else if (IEquals(cmd, "missiontest")) {      // missiontest list | missiontest <part of a name>: start that mission on the game thread, as the host's game would | missiontest reset <name>
         extern void DevMissionTest(const char*); char w[64]; snprintf(w, sizeof w, "%s%s%s", a1 ? a1 : "", a2 ? " " : "", a2 ? a2 : ""); DevMissionTest(w); Sleep(500); }
     else if (IEquals(cmd, "split")) {   // split <players> [layout] [kbm] | split stop

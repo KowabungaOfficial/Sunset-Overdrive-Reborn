@@ -18,6 +18,7 @@
 #include "common.h"
 #include "MinHook.h"
 #include <unordered_map>
+#include <string>
 
 static uint8_t* Base() { return (uint8_t*)g_exe; }
 static bool Matches(uint32_t rva, const char* hex) {
@@ -123,6 +124,7 @@ void CollectTick() {
 // Developer: "collect list" the collectables in the world around this hero; "collect take <n>" collects the n-th the
 // way picking it up does (the other players should get it too); "collect have" counts.
 static int s_devTake = -1;
+static std::string LockText(uint8_t* c) { extern bool CollectLocked(void*, bool*); bool own = false, now = CollectLocked(c, &own); return own ? now ? ", LOCKED" : ", unlocked by the host's story" : ", unlocked"; }
 static void DevJob(void*) {
     ULONGLONG now = GetTickCount64(); int k = 0;
     for (auto& s : s_seen) {
@@ -132,11 +134,12 @@ static void DevJob(void*) {
         Item it = {}; it.id = id; snprintf(it.name, sizeof it.name, "%s", (const char*)c + 0x60);
         uint32_t crc = ((uint32_t (*)(const char*, uint32_t))(Base() + kCrc))(it.name, 0xedb88320);
         if (s_devTake < 0) Log("dev: collectable %d: %s / %s, id %016llx, crc %08x (component says %08x), at %.0f %.0f %.0f, %s", k, it.name, (const char*)c + 0xe0,
-            (unsigned long long)id, crc, *(uint32_t*)(c + 0x5c), pos ? pos[0] : 0, pos ? pos[1] : 0, pos ? pos[2] : 0, Have(it) ? "collected" : "not collected");
+            (unsigned long long)id, crc, *(uint32_t*)(c + 0x5c), pos ? pos[0] : 0, pos ? pos[1] : 0, pos ? pos[2] : 0, (std::string(Have(it) ? "collected" : "not collected") + LockText(c)).c_str()), Log("dev:   unlocked by mission %08x part %08x, thing switched %s, seen %d", *(uint32_t*)(c + 0x160), *(uint32_t*)(c + 0x164), *(uint16_t*)((uint8_t*)a + 8) & 1 ? "on" : "off", *(uint8_t**)a ? !(*(uint16_t*)(*(uint8_t**)a + 0x72) & 0x20) : -1);
         else if (k == s_devTake) { Log("dev: collecting %d (%s, %016llx)", k, it.name, (unsigned long long)id); void** vt = *(void***)c; ((void (*)(void*))vt[14])(c); break; }
         k++;
     }
     if (s_devTake < 0) Log("dev: %d collectables in the world around this hero", k);
+    if (s_devTake < 0) for (uint64_t id : *(const uint64_t(*)[2])"\xde\x67\xca\x1d\x4e\x15\xe8\x90\x70\x46\xdc\x28\xe9\xea\x49\xd1") { Item it = {}; it.id = id; snprintf(it.name, sizeof it.name, "COLL_CAMERAS"); snprintf(it.objective, sizeof it.objective, "COLL_CAMERAS_OBJ"); Log("dev: camera %016llx: %s", (unsigned long long)id, Have(it) ? "this player has it" : "this player does not have it"); }
     s_devTake = -1;
 }
 void CollectDev(const char* what, const char* arg) {
