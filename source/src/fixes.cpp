@@ -184,6 +184,10 @@ static void DevLoadWatch() {
 static volatile LONG s_zoneMissing = -1; static volatile ULONGLONG s_zoneSame = 0;
 static void LoadZoneWatch() {
     extern int LinkRole(); static ULONGLONG next = 0; ULONGLONG now = GetTickCount64();
+    if (s_loadStep && (*s_loadStep == 11 || *s_loadStep == 12) && LinkRole() >= 2) {    // the host's city changed (or was not known yet) when the load began
+        extern bool LoadHexesChanged(); extern void LoadStartOver(); static ULONGLONG again = 0;
+        if (now - again > 1000 && LoadHexesChanged()) { again = now; Log("Multiplayer: the host's city is not the one this load waits for: loading it again"); LoadStartOver(); return; }
+    }
     if (!s_loadStep || *s_loadStep != 12 || LinkRole() < 2) { s_zoneMissing = -1; return; }
     if (now < next) return; next = now + 1000;
     uint8_t* B = Base(); uint8_t* ls = B + 0x3adef80; uint8_t* w = *(uint8_t**)(ls + 0x10); uint8_t* tbl = *(uint8_t**)(B + 0x4284058);
@@ -194,15 +198,20 @@ static void LoadZoneWatch() {
         if (!(((uint32_t*)(ls + 0x218))[dw] & bit) || (((uint32_t*)(ls + 0xe18))[dw] & bit)) continue;    // not wanted
         if (!tbl[(size_t)(uint16_t)(i + 3) * 8 + 2]) missing++;
     }
+#ifdef SOR_DEV
+    { static int told = 0; if (!missing || missing > 30) told = 0; else if (!told++) { extern void DevHexes(); DevHexes(); } }
+#endif
     if (missing != s_zoneMissing) { s_zoneMissing = missing; s_zoneSame = now; }
+    else if (missing && now - s_zoneSame > 2500) { extern int LoadDropHexes(int); LoadDropHexes(missing); }   // a few far parts the host's game does not have
 }
 static ULONGLONG LoadNoProgressMs() { LONG m = s_zoneMissing; ULONGLONG t = s_zoneSame; return m > 0 && t ? GetTickCount64() - t : 0; }
 static void RunJobs() {
     PERF(kPfTick);
     InterlockedIncrement(&s_ticks); { PERF(kPfTickOnline); OnlineTick(); } { PERF(kPfTickZone); LoadZoneWatch(); }
+    { extern void BlackTick(); BlackTick(); } { extern void KeepAaMode(); KeepAaMode(); extern void WorldSyncTick(); WorldSyncTick(); }
     { extern void CollectTick(); { PERF(kPfTickCollect); CollectTick(); } extern void ChaosTick(); { PERF(kPfTickChaos); ChaosTick(); } }
 #ifdef SOR_DEV
-    { PERF(kPfTickDev); DevLoadWatch(); }
+    { PERF(kPfTickDev); DevLoadWatch(); extern void DevCine2Tick(); DevCine2Tick(); extern void DevMissions(); static ULONGLONG misAt = 0; if (GetTickCount64() - misAt > 1000) { misAt = GetTickCount64(); DevMissions(); } }
 #endif
     if (s_jobN) { AcquireSRWLockExclusive(&s_jobLock); int n = s_jobN; void (*j[16])(void*); void* a[16]; memcpy(j, s_jobs, sizeof j); memcpy(a, s_jobArg, sizeof a); s_jobN = 0; ReleaseSRWLockExclusive(&s_jobLock);
         { PERF(kPfJobs); for (int i = 0; i < n; i++) j[i](a[i]); } }
@@ -440,7 +449,7 @@ static bool Hook_HeroOff(void* hero) {
 void InstallFixes() {
     { extern void InstallUiQuality(); InstallUiQuality(); }      // (the game's code is decrypted by now; Scaleform's start comes after)
     if (Matches(0x33ee00, "6683b940010000007403b001c380b943010000000f95c0c3") && MH_CreateHook(Base() + 0x33ee00, (void*)Hook_HeroOff, (void**)&o_HeroOff) == MH_OK) MH_EnableHook(Base() + 0x33ee00);
-    { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void PadsTakeGameRumble(); PadsTakeGameRumble(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallCollect(); InstallCollect(); extern void InstallChaos(); InstallChaos(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); extern void InstallGfx(); InstallGfx(); extern void InstallMapMarks(); InstallMapMarks(); }
+    { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void PadsTakeGameRumble(); PadsTakeGameRumble(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallCollect(); extern void InstallCoopFix(); extern void InstallWorldSync(); InstallWorldSync(); InstallCoopFix(); InstallCollect(); extern void InstallChaos(); InstallChaos(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); extern void InstallGfx(); InstallGfx(); extern void InstallMapMarks(); InstallMapMarks(); }
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
     CloseHandle(CreateThread(nullptr, 0, StuckWatch, nullptr, 0, nullptr));
     // the apply check: a row that did not take is applied again (all builds)

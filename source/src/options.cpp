@@ -39,6 +39,12 @@ void ApplyGameVideoOptions() {
     *(volatile int*)(Base() + kAaMode) = GameAaMode();
     *(volatile float*)(Base() + kFrameInterval) = 0.0f;
 }
+// Now and then (game thread): a cutscene or the clothing menu puts back the anti-aliasing it found when it began, which is
+// the old one when the player changed it meanwhile. 1 is the game's own choice while they run.
+void KeepAaMode() {
+    if (!s_aaOk) return; static DWORD next = 0; DWORD now = GetTickCount(); if ((int)(now - next) < 0) return; next = now + 1000;
+    int m = *(volatile int*)(Base() + kAaMode); if (m != 1 && m != GameAaMode()) ApplyGameVideoOptions();
+}
 typedef void (*ApplyVideo_t)(void* mgr, bool save);
 static ApplyVideo_t o_ApplyVideo;
 static void Hook_ApplyVideo(void* mgr, bool save) {

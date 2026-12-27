@@ -104,6 +104,7 @@ typedef void* (*MapFind_t)(void*, uint32_t); static MapFind_t o_MapFind;
 static float s_startAt[3];
 static void* Hook_MapFind(void* map, uint32_t key) {
     void* r = o_MapFind(map, key);
+    if ((uint8_t*)__builtin_return_address(0) == B() + kStartPlaceCall + 5) { extern void HexSwitches(); HexSwitches(); }
     if ((uint8_t*)__builtin_return_address(0) == B() + kStartPlaceCall + 5 && LinkRole() >= 2 && (ChaosWanted() || OnlineInFriendsGame()) && HostAt(s_startAt)) {
         const float* was = (const float*)r; bool ok = was && Readable(was, 12);
         Log("%s: the world loads around the host's hero (%.0f %.0f %.0f; the game's start place %.0f %.0f %.0f)", ChaosWanted() ? "Chaos Squad" : "Multiplayer",
