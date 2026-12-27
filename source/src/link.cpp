@@ -317,7 +317,8 @@ static void Handle(int ci, int type, const char* p, size_t n) {
     case tShare: {                                    // something one player did that every player gets (1: a collectable)
         if (n < 5) return; uint32_t v = Get32(p);
         if (s_role == 1 && v != c.v) return;
-        if (p[4] >= 16 && p[4] <= 18) { extern void WorldReceived(int, const char*, size_t); if ((s_role == 1) == (p[4] == 17)) WorldReceived(p[4], p + 5, n - 5); break; }      // what the story changed in the city: only the host tells, only the friends ask
+        if (p[4] >= 16 && p[4] <= 18) { extern void WorldReceived(int, const char*, size_t); if ((s_role == 1) == (p[4] == 17)) WorldReceived(p[4], p + 5, n - 5); break; }
+        if (p[4] == 19) { extern void MovesReceived(const char*, size_t); if (s_role != 1) MovesReceived(p + 5, n - 5); break; }      // the moves the host's story has unlocked: only the host tells      // what the story changed in the city: only the host tells, only the friends ask
         if (s_role == 1) Broadcast(Frame(tShare, std::string(p, n)), ci);
         if (p[4] == 1) { extern void CollectReceived(const char*, size_t); CollectReceived(p + 5, n - 5); }
         else { extern void SplitShared(int, const char*, size_t); SplitShared((uint8_t)p[4], p + 5, n - 5); }

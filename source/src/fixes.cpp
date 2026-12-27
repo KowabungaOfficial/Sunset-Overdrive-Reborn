@@ -208,10 +208,10 @@ static ULONGLONG LoadNoProgressMs() { LONG m = s_zoneMissing; ULONGLONG t = s_zo
 static void RunJobs() {
     PERF(kPfTick);
     InterlockedIncrement(&s_ticks); { PERF(kPfTickOnline); OnlineTick(); } { PERF(kPfTickZone); LoadZoneWatch(); }
-    { extern void BlackTick(); BlackTick(); } { extern void KeepAaMode(); KeepAaMode(); extern void WorldSyncTick(); WorldSyncTick(); }
+    { extern void BlackTick(); BlackTick(); } { extern void KeepAaMode(); KeepAaMode(); extern void WorldSyncTick(); WorldSyncTick(); extern void MovesTick(); MovesTick(); }
     { extern void CollectTick(); { PERF(kPfTickCollect); CollectTick(); } extern void ChaosTick(); { PERF(kPfTickChaos); ChaosTick(); } }
 #ifdef SOR_DEV
-    { PERF(kPfTickDev); DevLoadWatch(); extern void DevCine2Tick(); DevCine2Tick(); extern void DevMissions(); static ULONGLONG misAt = 0; if (GetTickCount64() - misAt > 1000) { misAt = GetTickCount64(); DevMissions(); } }
+    { PERF(kPfTickDev); DevLoadWatch(); extern void DevCine2Tick(); DevCine2Tick(); extern void DevSceneTick(); DevSceneTick(); extern void DevMissions(); static ULONGLONG misAt = 0; if (GetTickCount64() - misAt > 1000) { misAt = GetTickCount64(); DevMissions(); } }
 #endif
     if (s_jobN) { AcquireSRWLockExclusive(&s_jobLock); int n = s_jobN; void (*j[16])(void*); void* a[16]; memcpy(j, s_jobs, sizeof j); memcpy(a, s_jobArg, sizeof a); s_jobN = 0; ReleaseSRWLockExclusive(&s_jobLock);
         { PERF(kPfJobs); for (int i = 0; i < n; i++) j[i](a[i]); } }
@@ -302,6 +302,17 @@ static void InstallHeroFlagFix() {
     DWORD old; VirtualProtect(b + site, 6, PAGE_EXECUTE_READWRITE, &old); memcpy(b + site, jmp, 6); VirtualProtect(b + site, 6, old, &old);
     FlushInstructionCache(GetCurrentProcess(), b + site, 6);
     Log("Multiplayer crash fix (hero gone): active");
+}
+// Crash fix (no room for another thing): the city's own placers (street props: 0x11b9bb0) make a thing and, when the game has
+// no place left for one, take "nothing" away again, which crashed. Seen on a friend's PC in testing, with two parts of the city
+// far from each other loaded at once for two cutscenes. With nothing to take away there is nothing to do.
+typedef bool (*TakeAway_t)(void*); static TakeAway_t o_TakeAway;
+static bool Hook_TakeAway(void* a) {
+    if (a) return o_TakeAway(a); static volatile LONG said = 0; if (!InterlockedExchange(&said, 1)) Log("Crash avoided: the game had no room for another thing in the city"); return true;
+}
+static void InstallNoRoomFix() {
+    if (Matches(0x17f0700, "4883ec28488bd1488d0d3280a802e8") && MH_CreateHook(Base() + 0x17f0700, (void*)Hook_TakeAway, (void**)&o_TakeAway) == MH_OK && MH_EnableHook(Base() + 0x17f0700) == MH_OK) Log("Crash fix (no room for another thing): active");
+    else Log("Crash fix (no room for another thing): code not as expected, left alone");
 }
 // ------------------------------------------------------------ the mouse in the menus on a wide screen
 // The game's menus get the pointer's place from 0x194c3bc: the place in the window becomes a place in the picture. It works
@@ -449,7 +460,11 @@ static bool Hook_HeroOff(void* hero) {
 void InstallFixes() {
     { extern void InstallUiQuality(); InstallUiQuality(); }      // (the game's code is decrypted by now; Scaleform's start comes after)
     if (Matches(0x33ee00, "6683b940010000007403b001c380b943010000000f95c0c3") && MH_CreateHook(Base() + 0x33ee00, (void*)Hook_HeroOff, (void**)&o_HeroOff) == MH_OK) MH_EnableHook(Base() + 0x33ee00);
-    { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void PadsTakeGameRumble(); PadsTakeGameRumble(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallCollect(); extern void InstallCoopFix(); extern void InstallWorldSync(); InstallWorldSync(); InstallCoopFix(); InstallCollect(); extern void InstallChaos(); InstallChaos(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); extern void InstallGfx(); InstallGfx(); extern void InstallMapMarks(); InstallMapMarks(); }
+    { extern void PadsTakeGameCalls(); PadsTakeGameCalls(); extern void PadsTakeGameRumble(); PadsTakeGameRumble(); extern void InstallWorld(); InstallWorld(); extern void InstallCoop(); InstallCoop(); extern void InstallCollect(); extern void InstallCoopFix(); extern void InstallWorldSync(); InstallWorldSync(); InstallCoopFix();
+#ifdef SOR_DEV
+      { extern void InstallDevScene(); InstallDevScene(); }
+#endif
+      InstallCollect(); extern void InstallChaos(); InstallChaos(); extern void InstallMultiplayerFixes(); InstallMultiplayerFixes(); extern void InstallGfx(); InstallGfx(); extern void InstallMapMarks(); InstallMapMarks(); }
     static bool done = false; if (done || !GameBuildKnown()) return; done = true;
     CloseHandle(CreateThread(nullptr, 0, StuckWatch, nullptr, 0, nullptr));
     // the apply check: a row that did not take is applied again (all builds)
@@ -471,7 +486,7 @@ void InstallFixes() {
     if (Matches(kNetUpdate, "4883ec288b0566366f0385c00f8ea801000083f8080f8e38") &&
         MH_CreateHook(Base() + kNetUpdate, (void*)Hook_NetUpdate, (void**)&o_NetUpdate) == MH_OK && MH_EnableHook(Base() + kNetUpdate) == MH_OK) Log("Game thread: network update hooked");
     else o_NetUpdate = nullptr;
-    InstallAnimSetFix(); InstallHeroFlagFix(); InstallPointerFix();
+    InstallAnimSetFix(); InstallHeroFlagFix(); InstallNoRoomFix(); InstallPointerFix();
     extern void InstallOnline(); InstallOnline();
     extern void InstallContinueFix(); InstallContinueFix();
     extern void InstallFastForward(); InstallFastForward();

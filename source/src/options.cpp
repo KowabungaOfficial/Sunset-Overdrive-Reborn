@@ -39,11 +39,23 @@ void ApplyGameVideoOptions() {
     *(volatile int*)(Base() + kAaMode) = GameAaMode();
     *(volatile float*)(Base() + kFrameInterval) = 0.0f;
 }
+// Is a cutscene (one that has the camera) or the clothing menu on?
+static bool SceneOrClothes() {
+    uint8_t* B = Base(); extern bool InWorld(); if (!InWorld()) return true; uint8_t* ui = ((uint8_t* (*)())(B + 0x548450))(); if (ui && (ui[0x15d] || ui[0x154])) return true;
+    struct { uint8_t* arr; int n; int pad; void* a; void* b; } l = {}; ((void (*)(void*, void*, void*, void*, int))(B + 0x1814390))(B + 0x4278740, &l, B + 0x44e6c10, nullptr, 0); bool on = false;
+    for (int i = 0; i < l.n && !on; i++) { uint8_t* c = ((uint8_t* (*)(void*))(B + 0x198bf80))(l.arr + i * 0x10 + 8); if (c && c[0x70]) on = true; }
+    ((void (*)(void*))(B + 0x17eb820))(&l); return on;
+}
 // Now and then (game thread): a cutscene or the clothing menu puts back the anti-aliasing it found when it began, which is
 // the old one when the player changed it meanwhile. 1 is the game's own choice while they run.
+// It can also be left at 1 for good: a cutscene that begins before the one ahead of it has ended finds 1, and puts that back
+// after the other has put back the right one. The picture then goes without the TAA until the options are changed.
 void KeepAaMode() {
     if (!s_aaOk) return; static DWORD next = 0; DWORD now = GetTickCount(); if ((int)(now - next) < 0) return; next = now + 1000;
-    int m = *(volatile int*)(Base() + kAaMode); if (m != 1 && m != GameAaMode()) ApplyGameVideoOptions();
+    int m = *(volatile int*)(Base() + kAaMode); static int left = 0; if (m != 1 || GameAaMode() == 1) left = 0;
+    if (m != 1) { if (m != GameAaMode()) ApplyGameVideoOptions(); return; }
+    if (GameAaMode() == 1 || SceneOrClothes()) { left = 0; return; } if (++left < 2) return; left = 0;
+    static int said = 0; if (said++ < 5) Log("Anti-aliasing: a cutscene left the game's plain SMAA on: put back"); ApplyGameVideoOptions();
 }
 typedef void (*ApplyVideo_t)(void* mgr, bool save);
 static ApplyVideo_t o_ApplyVideo;
