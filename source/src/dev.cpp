@@ -4,6 +4,7 @@
 //   key <F10|ENTER|ESC|SPACE|TAB|UP|DOWN|LEFT|RIGHT|W|A|S|D|E|Q|R|F|1-9|vk number> [ms] | shot <name> | shotui <name>
 //   set <IniKey> <value> | menu | page <n> | info | launch <arguments> | restart | kill
 #include "common.h"
+#include <vector>
 #include "MinHook.h"
 #include <psapi.h>
 volatile LONG g_devDumpMovies = 0;
@@ -340,6 +341,20 @@ static void Run(char* line) {
     else if (IEquals(cmd, "tpbot") && a1 && a2) { extern void LinkTpBot(int, const char*, const char*, const char*); char* a4b = a4 ? strtok(a4, " ") : nullptr; LinkTpBot(atoi(a1), a2, a3, a4b); }
     else if (IEquals(cmd, "mapdata")) { extern void DevMapData(); DevMapData(); }
     else if (IEquals(cmd, "cine2")) { extern volatile LONG g_devCine2; InterlockedExchange(&g_devCine2, 1); Sleep(200); }
+    else if (IEquals(cmd, "moves")) { static uint32_t mk; mk = a1 ? (uint32_t)strtoul(a1, nullptr, 16) : 0; RunOnGameThread([](void*) { extern void DevMoves(uint32_t); DevMoves(mk); }, nullptr); Sleep(100); }
+    else if (IEquals(cmd, "hexlist")) { extern void DevHexList(); RunOnGameThread([](void*) { DevHexList(); }, nullptr); Sleep(300); }
+    else if (IEquals(cmd, "sceneset") && a1 && a2) { extern void DevSceneSet(uint64_t, const char*); static uint64_t id; static char path[260]; id = strtoull(a1, nullptr, 16); snprintf(path, sizeof path, "%s", a2); RunOnGameThread([](void*) { DevSceneSet(id, path); }, nullptr); Sleep(300); }
+    else if (IEquals(cmd, "regions") && a1) { extern void DevRegions(const char*, int); static char part[80]; static int go; snprintf(part, sizeof part, "%s", a1); go = !a2 ? 0 : IEquals(a2, "on") ? 2 : IEquals(a2, "off") ? 3 : IEquals(a2, "load") ? 4 : 1; RunOnGameThread([](void*) { DevRegions(part, go); }, nullptr); Sleep(300); }
+    else if (IEquals(cmd, "grab")) {     // grab: the parts of the game's own archives named in SunsetOverdriveReborn_grab.txt (archive offset size), into dev_grab.bin, to look at here
+        extern const char* ModDir(); char lp[MAX_PATH], op[MAX_PATH], line[128]; snprintf(lp, sizeof lp, "%s\\SunsetOverdriveReborn_grab.txt", ModDir()); snprintf(op, sizeof op, "%s\\dev_grab.bin", ModDir());
+        FILE* l = fopen(lp, "rb"); FILE* o = l ? fopen(op, "wb") : nullptr; int n = 0, bad = 0; std::vector<char> b; char last[64] = ""; FILE* ar = nullptr;
+        while (o && fgets(line, sizeof line, l)) { char nm[64]; long long off; unsigned size; if (sscanf(line, "%63s %lld %u", nm, &off, &size) != 3 || size > (64u << 20) || strchr(nm, '\\') || strstr(nm, "..")) continue;
+            if (strcmp(nm, last)) { if (ar) fclose(ar); char ap[MAX_PATH]; snprintf(ap, sizeof ap, "%s\\assets_archive\\%s", ModDir(), nm); ar = fopen(ap, "rb"); strcpy(last, nm); }
+            b.assign(size, 0); if (!ar || _fseeki64(ar, off, SEEK_SET) || fread(b.data(), 1, size, ar) != size) bad++; fwrite(b.data(), 1, size, o); n++; }
+        if (ar) fclose(ar); if (l) fclose(l); if (o) fclose(o); Log("dev: grab: %d parts, %d not read", n, bad); }
+    else if (IEquals(cmd, "trace")) { extern volatile LONG g_devTrace; InterlockedExchange(&g_devTrace, a1 ? atoi(a1) : 3000); Log("dev: script messages are noted"); }
+    else if (IEquals(cmd, "scenes")) { extern void DevScenes(); RunOnGameThread([](void*) { DevScenes(); }, nullptr); }
+    else if (IEquals(cmd, "sounds")) { extern volatile LONG g_devSounds; InterlockedExchange(&g_devSounds, a1 ? atoi(a1) : 500); Log("dev: the next %s sounds are noted", a1 ? a1 : "500"); }
     else if (IEquals(cmd, "parts")) { extern void DevParts(float); static float within; within = a1 ? (float)atof(a1) : 12.0f; RunOnGameThread([](void*) { DevParts(within); }, nullptr); }
     else if (IEquals(cmd, "actors") && a1) { extern void DevActors(const char*); static char nm[32]; snprintf(nm, sizeof nm, "%s", a1); RunOnGameThread([](void*) { DevActors(nm); }, nullptr); }
     else if (IEquals(cmd, "changes")) { extern void DevWorldSync(); RunOnGameThread([](void*) { DevWorldSync(); }, nullptr); }

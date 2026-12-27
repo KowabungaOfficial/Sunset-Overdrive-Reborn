@@ -405,12 +405,36 @@ static bool Hook_NetSpawn(void* sys, uint8_t* data, uint32_t n, void* fn, void* 
     }
     return o_NetSpawn(sys, d, n, fn, opt);
 }
+// A cutscene of the host's can start before that part of the city (and the scene's file with it) is in the friend's game: a
+// slower PC, or a mission that takes both players there. The game read the missing file and crashed. The friend's copy of the
+// scene now waits for its file.
+static const uint32_t kSceneUpdate = 0x19a1de0, kSceneFiles = 0x37aa970, kSceneType = 0x44e6c10;
+struct LateScene { uint8_t* c; uint32_t file; }; static LateScene s_late[16]; static int s_lateNext = 0;      // game thread
+static uint8_t* SceneFileOf(uint8_t* sc) { uint8_t* f = *(uint8_t**)(sc + 0x60); return f && *(uint32_t*)(f + 4) == *(uint32_t*)(sc + 0x58) ? f : nullptr; }
+static uint8_t* SceneFile(uint32_t id) {      // a scene's file by its id, once it is loaded
+    uint8_t* m = Base() + kSceneFiles; uint32_t* keys = *(uint32_t**)(m + 0x10); uint32_t* at = *(uint32_t**)(m + 0x18); uint32_t n = *(uint32_t*)(m + 0x24); if (!id || !keys || !at || !n) return nullptr;
+    uint32_t i = id % n; for (uint32_t k = 0; k < n && keys[i]; k++, i = i + 1 < n ? i + 1 : 0) if (keys[i] == id) { uint8_t* f = *(uint8_t**)(m + 0x40) + (uint64_t)at[i] * *(uint64_t*)(m + 0x48); return f[0] == 3 ? f : nullptr; }
+    return nullptr;
+}
+static void NoteScene(uint8_t* data, uint8_t* actor) {
+    uint8_t* c = actor ? (uint8_t*)CompOf(actor, kSceneType) : nullptr; if (!c || SceneFileOf(c)) return; s_late[s_lateNext++ & 15] = { c, *(uint32_t*)(data + 0x10) };
+    static volatile LONG n = 0; if (InterlockedIncrement(&n) <= 10) Log("Multiplayer: a cutscene of the host's (%08x) waits for its part of the city here", *(uint32_t*)(data + 0x10));
+}
+typedef void (*SceneUpdate_t)(uint8_t*, float); static SceneUpdate_t o_SceneUpdate;
+static void Hook_SceneUpdate(uint8_t* sc, float dt) {
+    if (*(int*)(sc + 0x50) == 1 && !SceneFileOf(sc)) {
+        uint32_t id = 0; for (auto& l : s_late) if (l.c == sc) id = l.file; uint8_t* f = SceneFile(id); if (!f) return;
+        *(uint32_t*)(sc + 0x58) = *(uint32_t*)(f + 4); *(uint8_t**)(sc + 0x60) = f; for (auto& l : s_late) if (l.c == sc) l.c = nullptr;
+        static volatile LONG n = 0; if (InterlockedIncrement(&n) <= 10) Log("Multiplayer: the cutscene (%08x) can play here now", id); }
+    o_SceneUpdate(sc, dt);
+}
 typedef uint8_t* (*SceneMake_t)(uint8_t*, bool); static SceneMake_t o_SceneMake;
 static uint8_t* Hook_SceneMake(uint8_t* data, bool on) {
     int roles = data ? *(uint16_t*)(data + 0x14) : 0; bool named = false; const SceneRole* s = (const SceneRole*)(data + 0x3c);
     if (roles >= 1 && roles <= kSceneRoles) for (int i = 0; i < roles; i++) if (s[i].actor & 0x80000000u) named = true;
     if (!named) {
         uint8_t* sc = o_SceneMake(data, on);
+        if (o_SceneUpdate) NoteScene(data, sc);
 #ifdef SOR_DEV
         DevScene(data, sc);
 #endif
@@ -425,6 +449,7 @@ static uint8_t* Hook_SceneMake(uint8_t* data, bool on) {
     static volatile LONG said = 0; if (LinkRole() >= 2 && found && !InterlockedExchange(&said, 1)) Log("Multiplayer: the people in the host's scenes are found in this game's city");
     if (LinkRole() >= 2 && lost) { static volatile LONG n = 0; if (InterlockedIncrement(&n) <= 10) Log("Multiplayer: %d of %d people of a scene of the host's are not in this game's city (scene %08x)", lost, roles, *(uint32_t*)(d + 0x10)); }
     uint8_t* sc = o_SceneMake(d, on);
+    if (o_SceneUpdate) NoteScene(d, sc);
 #ifdef SOR_DEV
     DevScene(d, sc);
 #endif
@@ -471,18 +496,115 @@ static void InstallQueues() {
     else Log("Multiplayer: the message queues are not as expected (friends may miss clothes and doors)");
     if (Matches(kRingFull, "48894c240848895424104c894424184c894c24204883ec28") && MH_CreateHook(Base() + kRingFull, (void*)Hook_RingFull, (void**)&o_RingFull) == MH_OK) MH_EnableHook(Base() + kRingFull);
 }
+// The heroes' voices in a cutscene. Every PC plays a cutscene with its own hero in the hero's part, and that hero says the
+// lines (male or female voice). The game also sends whatever a hero says to the other players, so each player heard two
+// heroes say every line: his own and the other player's. A line this player's own hero says for a scene (0x19ab6a0, the
+// scene's dialogue track, to 0x195c570, "say this") is now said on this PC only (0x195ceb0, what a PC does with a line that
+// has come in), and not sent.
+static const uint32_t kLineTrack = 0x19ab6a0, kSay = 0x195c570, kSendMsg = 0x1855070, kSayHere = 0x195ceb0, kSaySent = 0x195c83c, kHeroMoves = 0x3b1fc70, kOwnedFn = 0x17f0d80;
+static thread_local int t_sceneLine = 0; static thread_local uint8_t* t_ownLine = nullptr; static volatile LONG s_ownLines = 0;
+typedef void (*LineTrack_t)(void*, void*, void*, float); static LineTrack_t o_LineTrack;
+static void Hook_LineTrack(void* c, void* rec, void* slice, float dt) { t_sceneLine++; o_LineTrack(c, rec, slice, dt); t_sceneLine--; }
+typedef uint64_t (*Say_t)(uint8_t*, void*, uint64_t, uint64_t); static Say_t o_Say;
+static bool OwnHero(uint8_t* a) { return a && ((bool (*)(void*))(Base() + kOwnedFn))(a) && CompOf(a, kHeroMoves); }
+// Most lines are said a moment after the scene asked for them (0x19a7540, a sound track with a line of dialogue in it, puts
+// them in the game's queue): then the line itself tells. Only a scene fills in all of these: which mouth movement goes with
+// it (+0x114) and its last flag (+0x120). What the heroes say on their own or for a script leaves them out.
+static bool SceneLine(const uint8_t* ev) { return ev && (*(uint64_t*)(ev + 0xb0) & 0x26000) == 0x26000; }
+static uint64_t Hook_Say(uint8_t* c, void* ev, uint64_t x, uint64_t y) {
+    uint8_t* was = t_ownLine; t_ownLine = (t_sceneLine || SceneLine((uint8_t*)ev)) && LinkRole() && OwnHero(*(uint8_t**)(c + 8)) ? c : nullptr;
+#ifdef SOR_DEV
+    if (OwnHero(*(uint8_t**)(c + 8)) && ev) Log("dev: my hero says a line: number %08x, filled in %llx, from a scene's track %d, on this PC only %d", *(uint32_t*)((uint8_t*)ev + 0x108), *(unsigned long long*)((uint8_t*)ev + 0xb0), t_sceneLine, t_ownLine != nullptr);
+#endif
+    uint64_t r = o_Say(c, ev, x, y); t_ownLine = was; return r;
+}
+typedef bool (*SendMsg_t)(uint8_t*); static SendMsg_t o_SendMsg;
+static bool Hook_SendMsg(uint8_t* msg) {
+    if (t_ownLine && (uint8_t*)__builtin_return_address(0) == Base() + kSaySent + 5) {
+        uint64_t slots = *(uint64_t*)(msg + 0x208); int slot = slots ? __builtin_ctzll(slots) : 99;
+        if (slot < 4) { if (InterlockedIncrement(&s_ownLines) == 1) Log("Multiplayer: what your hero says in a cutscene is heard on this PC only"); ((void (*)(uint8_t*, uint32_t))(Base() + kSayHere))(t_ownLine, (uint32_t)slot); return true; }
+    }
+    return o_SendMsg(msg);
+}
+
+// The hero's moves (0x3102e48, UnlockSystem: +0x10 the moves still locked: super bounce 23, water dash 24, air dash 30, slam
+// bounce 22; +0x18 the two extra amp slots). The story's scripts unlock them, and those only run on the host's PC: a friend
+// went without the water dash the host had just got. The host tells how his are. In the host's game a friend can do what
+// either story has unlocked (0x1d72c0: "which moves are locked"), and what is unlocked while the friend is there is the
+// friend's to keep, like everything else earned online.
+static const uint32_t kUnlocks = 0x3102e48, kLockedMoves = 0x1d72c0, kSlot1 = 0x1d73c0, kSlot2 = 0x1d73d0, kMove3 = 0x5907a0, kMovesMask = 0x41c00008; enum { kMovesShare = 19 };
+static volatile LONG s_hostMoves = -1, s_hostSlots = 0, s_movesNew = 0;       // a friend's game: the host's, as last told (-1: not told yet)
+typedef uint32_t (*LockedMoves_t)(uint8_t*); static LockedMoves_t o_LockedMoves;
+static uint32_t Hook_LockedMoves(uint8_t* u) {
+    LONG host = s_hostMoves; if (host == -1 || LinkRole() != 3 || ChaosMatch()) return o_LockedMoves(u);
+    uint32_t own = *(uint32_t*)(u + 0x10) & ~((uint32_t)~host & kMovesMask); return ((bool (*)(int))(Base() + kMove3))(0) ? own : own | 8;
+}
+void MovesReceived(const char* d, size_t n) {       // link thread
+    if (n < 5 || LinkRole() < 2) return; uint32_t m; memcpy(&m, d, 4); InterlockedExchange(&s_hostSlots, (uint8_t)d[4]); InterlockedExchange(&s_hostMoves, (LONG)(m & 0x7fffffff)); InterlockedExchange(&s_movesNew, 1);
+}
+void MovesTick() {              // game thread, every tick
+    if (!o_LockedMoves) return; extern bool InWorld(); extern void LinkShare(int, const void*, size_t); extern void OverlayNotify(const char*);
+    uint8_t* u = Base() + kUnlocks; static uint32_t was = 0; static uint8_t slots = 0; static bool told = false; static ULONGLONG at = 0; int role = LinkRole();
+    if (role == 1 && !ChaosMatch()) {
+        if (!InWorld() || *(int*)(Base() + kWorld + 0x1833c) != 19) return; ULONGLONG now = GetTickCount64(); uint32_t m = *(uint32_t*)(u + 0x10); uint8_t f = u[0x18];
+        if (told && m == was && f == slots && now - at < 5000) return; told = true; was = m; slots = f; at = now; char b[5]; memcpy(b, &m, 4); b[4] = (char)f; LinkShare(kMovesShare, b, 5); return;
+    }
+    if (role != 3 || ChaosMatch()) { told = false; if (role != 2) InterlockedExchange(&s_hostMoves, -1); return; }
+    if (!InterlockedExchange(&s_movesNew, 0)) return; uint32_t m = (uint32_t)s_hostMoves; uint8_t f = (uint8_t)s_hostSlots; if (m == 0xffffffffu) return;
+    uint32_t got = told ? was & ~m & kMovesMask : 0; uint8_t gotSlots = told ? f & ~slots & 3 : 0; bool first = !told; told = true; was = m; slots = f;
+    if (first) { uint32_t more = *(uint32_t*)(u + 0x10) & ~m & kMovesMask; if (more) Log("Multiplayer: the host's story has moves unlocked that yours has not (%08x): you have them in this game", more); }
+    uint32_t mine = got & *(uint32_t*)(u + 0x10); if (mine) *(uint32_t*)(u + 0x10) &= ~mine;
+    if ((gotSlots & 1) && !(u[0x18] & 1)) ((void (*)(uint8_t*))(Base() + kSlot1))(u); else gotSlots &= ~1;
+    if ((gotSlots & 2) && !(u[0x18] & 2)) ((void (*)(uint8_t*))(Base() + kSlot2))(u); else gotSlots &= ~2;
+    if (!mine && !gotSlots) return; const char* nm = mine & (1u << 24) ? "Water Dash" : mine & (1u << 30) ? "Air Dash" : mine & (1u << 23) ? "Super Bounce" : mine & (1u << 22) ? "Slam Bounce" : nullptr;
+    Log("Multiplayer: the host's story unlocked moves %08x, amp slots %x: yours too", mine, gotSlots); char t[120]; if (nm) snprintf(t, sizeof t, "New move unlocked: %s", nm); else snprintf(t, sizeof t, gotSlots ? "New amp slot unlocked" : "New move unlocked"); OverlayNotify(t);
+}
+// ------------------------------------------------------------ cutscenes: where a scene's own things stand
+// A scene makes its things on every PC (people, props, and empty markers that its effects hang on: "fx_Boundry_Text",
+// "fx_GliderImpact"), but only the PC the scene belongs to puts them where the scene's file has them. On a friend's PC the
+// people and props come out right (they are made in place and their animations carry them), the markers stay at the city's
+// zero point, and so did every effect on them: Fizzco's wall and the explosions of the glider crash, for one (issue #59).
+static const uint32_t kPlaceNew = 0x19a3d00, kPlaceAgain = 0x19a28d0, kMatMul = 0x1e43bc0, kPlaceModel = 0x1816250;
+typedef void (*PlaceNew_t)(uint8_t*); typedef void (*PlaceAgain_t)(uint8_t*, uint8_t); static PlaceNew_t o_PlaceNew; static PlaceAgain_t o_PlaceAgain;
+static void PlaceSceneThings(uint8_t* sc, bool first) {
+    if (LinkRole() < 2) return; uint8_t* as = *(uint8_t**)(sc + 0x60); if (!as || *(uint32_t*)(as + 4) != *(uint32_t*)(sc + 0x58)) return;
+    uint8_t* e = *(uint8_t**)(sc + 0x130); int n = *(uint16_t*)(sc + 0x138), have = *(uint16_t*)(as + 0x60); int32_t* tb = *(int32_t**)(as + 0x88); uint8_t* recs = *(uint8_t**)(as + 0x80); if (!e || !tb || !recs) return;
+    uint8_t* own = *(uint8_t**)(sc + 8); const void* at = own ? *(void**)own : nullptr; if (!at) return; int k = 0;
+    for (int i = 0; i < n && i < have; i++, e += 0x40) { uint16_t f = *(uint16_t*)(e + 0x34); if ((f & 3) != 1 || *(int*)(e + 0x38) == 6) continue;      // made by the scene on this PC, and not placed by the game
+        uint8_t* rec = recs + tb[i * 4 + 2]; if (first && rec[0] & 4) continue; uint8_t* a = ActorOf(*(uint32_t*)(e + 8)); uint8_t* m = a ? *(uint8_t**)a : nullptr; if (!m) continue;
+        alignas(16) float w[16]; ((void (*)(const void*, float*, const void*))(Base() + kMatMul))(rec + 0x10, w, at); ((void (*)(void*, const float*))(Base() + kPlaceModel))(m, w); k++; }
+    static bool said = false; if (k && !said) { said = true; Log("Multiplayer: a cutscene's own things stand where the scene has them (its effects are seen here too)"); }
+}
+static void Hook_PlaceNew(uint8_t* sc) { o_PlaceNew(sc); PlaceSceneThings(sc, true); }
+static void Hook_PlaceAgain(uint8_t* sc, uint8_t w) { o_PlaceAgain(sc, w); PlaceSceneThings(sc, false); }
+static void InstallLinesAndMoves() {
+    if (Matches(kLineTrack, "488bc44c89401848894808555657415441554156") && Matches(kSay, "405641564881ec88020000488b01488bf24c8bf1ff5030") && Matches(kSendMsg, "48895c2408574883ec20488bd94881c104020000e8") &&
+        Matches(kSayHere, "83fa040f832a0a0000488bc4") && Matches(kSaySent, "e82f88efffeb3b") &&
+        MH_CreateHook(Base() + kLineTrack, (void*)Hook_LineTrack, (void**)&o_LineTrack) == MH_OK && MH_CreateHook(Base() + kSay, (void*)Hook_Say, (void**)&o_Say) == MH_OK && MH_CreateHook(Base() + kSendMsg, (void*)Hook_SendMsg, (void**)&o_SendMsg) == MH_OK &&
+        MH_EnableHook(Base() + kSendMsg) == MH_OK && MH_EnableHook(Base() + kSay) == MH_OK && MH_EnableHook(Base() + kLineTrack) == MH_OK) Log("Multiplayer: one hero's voice in cutscenes");
+    else Log("Multiplayer: the dialogue code is not as expected (both heroes are heard in cutscenes)");
+    if (Matches(kPlaceNew, "488bc45741544155415641574881ecd0010000") && Matches(kPlaceAgain, "488bc441544883ec70440fb781380100") && Matches(kMatMul, "4883ec284c8bca488bd1498bc9e8") && Matches(kPlaceModel, "40534883ec300f28094c8bc2") &&
+        MH_CreateHook(Base() + kPlaceNew, (void*)Hook_PlaceNew, (void**)&o_PlaceNew) == MH_OK && MH_CreateHook(Base() + kPlaceAgain, (void*)Hook_PlaceAgain, (void**)&o_PlaceAgain) == MH_OK &&
+        MH_EnableHook(Base() + kPlaceNew) == MH_OK && MH_EnableHook(Base() + kPlaceAgain) == MH_OK) Log("Multiplayer: a cutscene's effects are seen on every PC");
+    else Log("Multiplayer: the scene's placing code is not as expected (friends miss some effects in cutscenes)");
+    if (Matches(kLockedMoves, "40534883ec208b591033c9e8") && Matches(kSlot1, "80491801c3") && Matches(kSlot2, "40574883ec20f6411802") && Matches(kMove3, "4863c1488d0d") &&
+        MH_CreateHook(Base() + kLockedMoves, (void*)Hook_LockedMoves, (void**)&o_LockedMoves) == MH_OK && MH_EnableHook(Base() + kLockedMoves) == MH_OK) Log("Multiplayer: the moves the host's story unlocks are for friends too");
+    else { o_LockedMoves = nullptr; Log("Multiplayer: the moves' code is not as expected (friends only have the moves of their own story)"); }
+}
 static void InstallScenes() {
     if (Matches(kNetSpawn, "488bc45741544155415641574883ec4048c740b8") && Matches(kSceneMake, "488bc455574156488d68984881ec50010000") && Matches(kSceneFn, "48895c24084889742410574883ec20488bf2488bf9b201e8") &&
         Matches(kFileId, "8b510c488b053687a802488b04d0c3") && Matches(kIdFind, "48895c24084c8bd2488bd94885d274504c8b194d85db") && Matches(kActorOf, "448b01418bd04181e0ffff0f00c1ea144b8d0480") &&
         MH_CreateHook(Base() + kSceneMake, (void*)Hook_SceneMake, (void**)&o_SceneMake) == MH_OK && MH_CreateHook(Base() + kNetSpawn, (void*)Hook_NetSpawn, (void**)&o_NetSpawn) == MH_OK &&
         MH_EnableHook(Base() + kSceneMake) == MH_OK && MH_EnableHook(Base() + kNetSpawn) == MH_OK) Log("Multiplayer: who plays in a scene is the same on every PC");
     else Log("Multiplayer: the scene code is not as expected (friends may miss people in cutscenes)");
+    if (!Matches(kSceneUpdate, "488bc4574883ec6048c740c8feffffff488958104889681848897020") || MH_CreateHook(Base() + kSceneUpdate, (void*)Hook_SceneUpdate, (void**)&o_SceneUpdate) != MH_OK || MH_EnableHook(Base() + kSceneUpdate) != MH_OK) {
+        o_SceneUpdate = nullptr; Log("Multiplayer: the scene's own code is not as expected (a cutscene must not start before its part of the city is loaded)"); }
     if (Matches(kSceneFollow, "40534883ec208b4150488bd983e80683f8030f87") && MH_CreateHook(Base() + kSceneFollow, (void*)Hook_SceneFollow, (void**)&o_SceneFollow) == MH_OK &&
         MH_EnableHook(Base() + kSceneFollow) == MH_OK) Log("Multiplayer: friends see a cutscene from its first shot");
     else Log("Multiplayer: the scene's camera code is not as expected (friends may miss a cutscene's first shot)");
 }
 void InstallCoopFix() {
-    static bool done = false; if (done || !GameBuildKnown()) return; done = true; InstallScenes(); InstallQueues();
+    static bool done = false; if (done || !GameBuildKnown()) return; done = true; InstallScenes(); InstallQueues(); InstallLinesAndMoves();
     if (Matches(kLocked, "40534883ec30448b8160010000") && Matches(kMissionFind, "4c8b5920") && Matches(kLiveState, "83faff741d488b05") &&
         Matches(kFindObjective, "48895c241848896c2420574154") &&
         MH_CreateHook(Base() + kLocked, (void*)Hook_Locked, (void**)&o_Locked) == MH_OK && MH_EnableHook(Base() + kLocked) == MH_OK)

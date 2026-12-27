@@ -162,7 +162,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.21 --> 2.22): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.22 --> 2.23): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -727,6 +727,22 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.23**
+- Fixed: some effects in cutscenes were missing for friends (issue #59: Fizzco's wall and the explosions when the glider
+  goes down). A scene hangs such effects on empty markers, and only the host's game put those where they belong: for
+  everyone else the wall, the explosions and the fires were at the middle of the map.
+- Fixed: both heroes' voices were heard over each other in cutscenes (issue #59). Every player sees their own hero in the
+  hero's part, and now also hears only that one.
+- Fixed: moves the story unlocks (the water dash, the air dash, the super bounce and so on) only came to the host
+  (issue #59). In a friend's game you now have every move that either story, yours or the host's, has unlocked. One the
+  host's story unlocks while you play is yours for good, with a note on the screen, and so are the amp slots.
+- Fixed: after two cutscenes that overlap, the picture could stay on the game's plain SMAA, without TAA, and so look
+  sharper (issue #59). The anti-aliasing you picked now comes back by itself.
+- Fixed: a friend's game could crash when the host's cutscene started before that part of the city was loaded there. The
+  cutscene now waits for it.
+- Fixed: a crash when the game had no room for another thing in the city.
+- Changed: everyone needs 2.23 to play together.
 
 **2.22**
 - Fixed: cutscenes and the clothing menu stood still, on every player's screen, until the F10 menu was opened and closed

@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 2.22
+Sunset Overdrive Reborn 2.23
 ============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -78,7 +78,7 @@ Playing together (experimental)
   The host keeps every cutscene and their own progress; friends tag along as their own character
   (see below), and a friend's world never overwrites your own saves. A friend who falls more than 75 m behind the host is brought next to them ("Follow the host"
   in F10 > Multiplayer). The pause menu's map shows every player live, with their names.
-  Everyone needs this mod (2.22) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (2.23) and the same Steam version of the game. No VPN needed.
   Teleport requests: choose a player in the pause menu's MULTIPLAYER tab (or the Multiplayer
   screen's PLAYERS) > Request to Teleport. They get a panel ("Joe wants to teleport to your location.
   Allow?") while the game goes on: F6 opens it (arrows or a click, ENTER, Y / N, ESC), Back + A
@@ -212,6 +212,16 @@ Files
 
 Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.
 Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not affiliated with them.
+
+New in 2.23
+  - Fixed (issue #59), in a friend's game: effects missing in cutscenes (Fizzco's wall and the explosions
+    when the glider goes down); both heroes' voices in cutscenes; moves the host's story unlocks (water
+    dash and the others) not reaching friends.
+  - Fixed (issue #59): the picture could stay sharper (no TAA) after two cutscenes that overlap.
+  - Fixed: a friend's game could crash when a cutscene of the host's started before that part of the city
+    was loaded there.
+  - Fixed: a crash when the game had no room for another thing in the city.
+  - Everyone needs 2.23 to play together.
 
 New in 2.22
   - Fixed (issue #59): cutscenes and the clothing menu stood still until the F10 menu was opened and
