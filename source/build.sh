@@ -23,4 +23,4 @@ $ZIG c++ $T -shared -O2 -s -std=c++17 -fno-exceptions -fno-rtti $DEFS \
 echo "built ${OUT:-out/xinput9_1_0.dll}"
 # The P2P helper: a small 32-bit program that runs Iron Brigade Reborn's ibr_net.dll (32-bit) for the mod. Ship it with
 # that DLL in SunsetOverdriveReborn\p2p\ (ibr_net.dll: https://github.com/KowabungaOfficial/Iron-Brigade-Reborn).
-cd "$HERE" && $ZIG cc -target x86-windows-gnu -O2 -s p2p/sor_p2p.c -o out/sor_p2p.exe && echo "built out/sor_p2p.exe"
+cd "$HERE" && $ZIG cc -target x86-windows-gnu -O2 -s p2p/sor_p2p.c -o out/sor_p2p.exe -lws2_32 && echo "built out/sor_p2p.exe"

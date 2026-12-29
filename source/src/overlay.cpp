@@ -470,7 +470,8 @@ static void PageMultiplayer() {
     static const char* phases[] = { "Offline (single player)", "Hosting", "Looking for a game...", "Joining...", "In a friend's game" };
     ImGui::TextColored(o.phase == 0 ? kDim : kGood, "%s", phases[o.phase < 5 ? o.phase : 0]);
     if (o.phase == 1 || o.phase == 4) { ImGui::SameLine(); ImGui::TextColored(kDim, "  %d player(s) in the game", o.members); }
-    if (*OnlineStatus()) ImGui::TextColored(kDim, "%s", OnlineStatus());
+    if (*OnlineStatus()) { ImGui::PushTextWrapPos(0); ImGui::TextColored(kDim, "%s", OnlineStatus()); ImGui::PopTextWrapPos(); }
+    { extern const char* OnlineNotListed(); const char* nl = OnlineNotListed(); if (nl && o.phase == 1) { ImGui::PushTextWrapPos(0); ImGui::TextColored(kBad, "Friends can't find your game on the internet right now. %s", nl); ImGui::PopTextWrapPos(); } }
     Section("Your name");
     {
         extern bool SplitGuest();
@@ -735,28 +736,28 @@ static void FpsCounter(unsigned w) {
     dl->AddText(p, ImGui::GetColorU32(g_fps >= 55 ? kGood : g_fps >= 28 ? kOrange : kBad), t); ImGui::PopFont();
 }
 // A short message from elsewhere in the mod (the rows in the game's own Options menu): shown for a few seconds.
-static char s_note[160]; static volatile LONG s_noteTick = 0; static CRITICAL_SECTION* s_noteCs;
+static char s_note[280]; static DWORD s_noteFor = 5000; static volatile LONG s_noteTick = 0; static CRITICAL_SECTION* s_noteCs;
 void OverlayNotify(const char* text) {
     static CRITICAL_SECTION cs; static LONG init = 0; if (!InterlockedExchange(&init, 1)) InitializeCriticalSection(&cs); s_noteCs = &cs;
-    EnterCriticalSection(&cs); snprintf(s_note, sizeof s_note, "%s", text); s_noteTick = (LONG)GetTickCount(); if (!s_noteTick) s_noteTick = 1; LeaveCriticalSection(&cs);
+    EnterCriticalSection(&cs); snprintf(s_note, sizeof s_note, "%s", text); { size_t l = strlen(s_note); s_noteFor = 5000 + (l > 50 ? (DWORD)(l - 50) * 45 : 0); if (s_noteFor > 12000) s_noteFor = 12000; } s_noteTick = (LONG)GetTickCount(); if (!s_noteTick) s_noteTick = 1; LeaveCriticalSection(&cs);
 }
-static bool NoteShown() { return s_noteTick && GetTickCount() - (DWORD)s_noteTick < 5000; }
+static bool NoteShown() { return s_noteTick && GetTickCount() - (DWORD)s_noteTick < s_noteFor; }
 static void Toast(unsigned w, unsigned h) {
-    char note[160] = ""; DWORD age;
+    char note[280] = ""; DWORD age;
     extern const char* SplitGuestStatus(); extern const char* MmStatus(); const char* wait = NoteShown() ? nullptr : SplitGuestStatus();
-    if (!wait && !NoteShown()) wait = MmStatus();
+    if (!wait && !NoteShown()) wait = MmStatus(); if (!wait && !NoteShown()) { extern const char* GuestStatus(); wait = GuestStatus(); }
     if (wait) { snprintf(note, sizeof note, "%s", wait); age = 4000; }
-    else if (NoteShown()) { EnterCriticalSection(s_noteCs); memcpy(note, s_note, sizeof note); LeaveCriticalSection(s_noteCs); age = GetTickCount() - (DWORD)s_noteTick + 4000; }
+    else if (NoteShown()) { EnterCriticalSection(s_noteCs); memcpy(note, s_note, sizeof note); LeaveCriticalSection(s_noteCs); age = GetTickCount() - (DWORD)s_noteTick + 9000 - s_noteFor; if ((int)age < 0) age = 4000; if (s_noteFor > 5000 && age < 4000) age = 4000; }
     else age = GetTickCount() - s_startTick;
     if (age > 9000) return;
     float a = age < 400 ? age / 400.f : age > 8000 ? (9000 - age) / 1000.f : 1;
     if (*note) a = age > 8000 ? (9000 - age) / 1000.f : 1;
     const char* t = *note ? note : s_vkFellBack ? "Vulkan did not start last time: running on DirectX 11  -  F10 for options" : "Sunset Overdrive Reborn " SOR_VERSION;
-    ImDrawList* dl = ImGui::GetForegroundDrawList(); ImGui::PushFont(s_head); ImVec2 ts = ImGui::CalcTextSize(t);
+    ImDrawList* dl = ImGui::GetForegroundDrawList(); ImGui::PushFont(s_head); const float ww = w * 0.72f; ImVec2 ts = ImGui::CalcTextSize(t, nullptr, false, ww);      // (long ones on more lines)
     ImVec2 p((w - ts.x) * 0.5f, h - ts.y - 60 * s_scale);
     dl->AddRectFilled(ImVec2(p.x - 18 * s_scale, p.y - 10 * s_scale), ImVec2(p.x + ts.x + 18 * s_scale, p.y + ts.y + 10 * s_scale), IM_COL32(8, 8, 8, (int)(220 * a)), 10 * s_scale);
     dl->AddRectFilled(ImVec2(p.x - 18 * s_scale, p.y + ts.y + 7 * s_scale), ImVec2(p.x + ts.x + 18 * s_scale, p.y + ts.y + 10 * s_scale), ImGui::GetColorU32(ImVec4(kGold.x, kGold.y, kGold.z, a)));
-    dl->AddText(p, ImGui::GetColorU32(ImVec4(1, 1, 1, a)), t); ImGui::PopFont();
+    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), p, ImGui::GetColorU32(ImVec4(1, 1, 1, a)), t, nullptr, ww); ImGui::PopFont();
 }
 
 // ---- the mod's own screens, drawn like the menu (F10): a near-black panel with rounded corners, a black header with the
@@ -1068,7 +1069,7 @@ void OverlayFrame(void* rtvp, unsigned w, unsigned h) {
         else { if (s_dirty) { SaveSettings(); s_dirty = false; } D3DSettingsChanged();
                extern volatile LONG g_mpCharPending; int to = (int)InterlockedExchange(&g_mpCharPending, -1);       // Online Character: asked now
                if (to >= 0 && to != cfg.mpCharacter) { extern void MpAskCharacter(int, bool); MpAskCharacter(to, InputLastWasPadForOverlay()); } } }
-    extern const char* SplitGuestStatus(); extern const char* MmStatus(); bool toast = GetTickCount() - s_startTick < 9000 || NoteShown() || SplitGuestStatus() || MmStatus();
+    extern const char* SplitGuestStatus(); extern const char* MmStatus(); bool toast = GetTickCount() - s_startTick < 9000 || NoteShown() || SplitGuestStatus() || MmStatus(); { extern const char* GuestStatus(); if (!toast && GuestStatus()) toast = true; }
     extern bool SplitJoinOpen(); bool join = SplitJoinOpen() && !open;
     extern bool StoryPickOpen(); bool pick = StoryPickOpen() && !open && !join;
     extern bool SplitReadyBoard(int*, int*, int*); int rt, rm, rme; bool board = SplitReadyBoard(&rt, &rm, &rme);

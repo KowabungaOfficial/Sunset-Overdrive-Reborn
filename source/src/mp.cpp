@@ -24,16 +24,18 @@ static int s_sel = 0, s_top = 0;                 // the row under the cursor; th
 static bool s_pad = true;                        // the last input came from a controller (the on-screen keyboard shows)
 static char s_text[40]; static int s_kr = 0, s_kc = 0, s_caps = 1;     // a name or an invite code being typed
 static int s_afterName = kMain;
-static char s_msg[200];                          // kBusy / kMessage
+static char s_msg[420];                          // kBusy / kMessage
+static bool s_msgFail = false;                   // kMessage: a join that did not work out (its title says so)
+static char s_later[420]; static volatile LONG s_laterOn = 0; static ULONGLONG s_laterAt = 0;   // ... and there was no place for it yet
 static int s_busyFor = 0; static ULONGLONG s_busySince = 0;    // 1 joining
-static WorldListItem s_list[40]; static int s_listN = 0; static ULONGLONG s_listAt = 0;
+static ULONGLONG s_joinOpenAt = 0; static WorldListItem s_list[40]; static int s_listN = 0; static ULONGLONG s_listAt = 0;
 static char s_others[8][40]; static int s_otherN = 0; static uint32_t s_otherV[8];
 static uint32_t s_player = 0; static char s_playerName[40];   // kPlayer: the player picked in the list
 int LinkPlayersV(uint32_t*, char (*)[40], int, bool); bool TpRequest(uint32_t); void TpCancel(); void TpAnswer(bool); bool TpOutgoing(uint32_t*);
 bool RadarTracking(uint32_t*); void RadarTrack(uint32_t);
 static float s_rect[16][4]; static int s_rectN = 0;            // the rows on screen, for the mouse
 static int s_saves = -1;                         // saves the title screen has (HOST A GAME)
-bool InWorld(); bool SplitGuest(); int LinkRole(); int LinkPlayers(); int LinkNames(char (*out)[40], int max);
+bool InWorld(); bool SplitGuest(); bool OnlineJoinBusy(); const char* GuestStatus(); bool GuestJoining(); int LinkRole(); int LinkPlayers(); int LinkNames(char (*out)[40], int max);
 static void Change(int d);
 // Online Character is asked about before it changes, so a press by mistake does not swap the character a player brings
 // online: the pause menu's MULTIPLAYER tab and the Host a Game / Find a Chaos Squad Match rows ask at once; Options and
@@ -135,7 +137,7 @@ const char* MpTitlePoll() {
 bool MpOpen() { return s_scr != kClosed; }
 bool MpUsingPad() { return s_pad; }
 static volatile bool s_mouseArmed = false;       // false: a new screen; the pointer's place is noted before it may pick a row
-static void Go(int scr) { s_scr = scr; s_sel = 0; s_top = 0; s_mouseArmed = false; }
+static void Go(int scr) { if (scr != kMessage) s_msgFail = false; s_scr = scr; s_sel = 0; s_top = 0; s_mouseArmed = false; }
 static void StartEntry(const char* initial, int after) { snprintf(s_text, sizeof s_text, "%s", initial); s_kr = s_kc = 0; s_caps = 1; s_afterName = after; }
 void MpShow(bool fromPad) {
     if (SplitGuest()) { OverlayNotify("Split screen: player 1's game runs multiplayer"); return; }
@@ -152,6 +154,24 @@ void MpShow(bool fromPad) {
     Log("Multiplayer screen: open (%s)", s_scr == kGame ? "in a game" : "title screen");
 }
 static void Close() { Go(kClosed); }
+// A join did not work out (online.cpp, guest.cpp): why, and what to do about it. On the join screen at once; else on a
+// screen of its own as soon as the title screen or the player's own city is up (MpTick), not over a loading screen.
+void MpJoinFailed(const char* text) {
+    AcquireSRWLockExclusive(&s_lock);
+    if (s_scr == kBusy) { snprintf(s_msg, sizeof s_msg, "%s", text); Go(kMessage); s_msgFail = true; Log("Multiplayer screen: could not join (shown)"); }
+    else { snprintf(s_later, sizeof s_later, "%s", text); s_laterAt = GetTickCount64(); InterlockedExchange(&s_laterOn, 1); }
+    ReleaseSRWLockExclusive(&s_lock);
+}
+void MpTick() {       // every game tick
+    if (!s_laterOn) return; extern int LoadStep(); extern bool InCutscene(); extern bool OverlayOpen(); extern bool InputLastWasPad(); static ULONGLONG since = 0; ULONGLONG now = GetTickCount64();
+    if (now - s_laterAt < 3000 && LinkRole() == 3) return;      // (the link of the join that failed is still closing)
+    if (now - s_laterAt > 300000 || LinkRole() == 3 || OnlineJoinBusy()) { InterlockedExchange(&s_laterOn, 0); since = 0; return; }        // old news, or a join is on its way again
+    if (!((InWorld() && LoadStep() == 19 && !InCutscene()) || (!InWorld() && TitleScreenShown() && !s_titleCmd && !s_pending)) || MpOpen() || OverlayOpen()) { since = 0; return; }
+    if (!since) since = now; if (now - since < 1500) return; since = 0;
+    AcquireSRWLockExclusive(&s_lock);
+    if (InterlockedExchange(&s_laterOn, 0) && s_scr == kClosed) { s_pad = InputLastWasPad(); memcpy(s_msg, s_later, sizeof s_msg); Go(kMessage); s_msgFail = true; Log("Multiplayer screen: could not join (shown)"); }
+    ReleaseSRWLockExclusive(&s_lock);
+}
 void MpClose() { if (MpOpen()) Close(); }
 
 // ---- the rows of each screen
@@ -184,12 +204,14 @@ static int Rows(Row* r, int max) {
     case kJoin: {
         for (int i = 0; i < s_listN && n < max - 1; i++) {
             const WorldListItem& g = s_list[i]; char v[72];
-            snprintf(v, sizeof v, "%d/%d  %s%s", g.players, g.maxPlayers == 8 ? 8 : 4, g.inWorld ? (g.maxPlayers == 8 ? "FREE ROAM" : "STORY") : "TITLE SCREEN", strcmp(g.version, SOR_VERSION) ? "  (OTHER VERSION)" : "");
+            snprintf(v, sizeof v, "%d/%d  %s%s", g.players, g.maxPlayers == 8 ? 8 : 4, g.inWorld ? (g.maxPlayers == 8 ? "FREE ROAM" : "STORY") : "TITLE SCREEN", "");
+            if (*g.version && strcmp(g.version, SOR_VERSION)) snprintf(v, sizeof v, "HAS VERSION %.8s, YOU HAVE %s", g.version, SOR_VERSION);
             add(g.name, v, false, true);
         }
         add("BACK", "", false, true); break; }
     case kGame: {
         bool guest = o.phase >= 3, host = o.phase == 1;
+        if (GuestJoining()) { add("STOP JOINING", "", false, true); add("CLOSE", "", false, true); break; }
         { TpView t; TpGetView(&t);
           if (t.ask) { char l[64]; snprintf(l, 64, "ACCEPT %.30s'S TELEPORT", t.name); for (char* c = l; *c; c++) *c = (char)toupper((unsigned char)*c); add(l, "", false, true);
                        snprintf(l, 64, "DECLINE %.30s'S TELEPORT", t.name); for (char* c = l; *c; c++) *c = (char)toupper((unsigned char)*c); add(l, "", false, true); }
@@ -229,8 +251,14 @@ static void Refresh() {
     if (s_scr == kBusy && s_busyFor == 1) {            // joining: the game's own loading screen takes over once the join is under way
         OnlineInfo o = OnlineGetInfo();
         if (o.phase == 4 || InWorld()) Close();
-        else if (o.phase == 0 && now - s_busySince > 2500) { snprintf(s_msg, sizeof s_msg, "Could not join. %s", OnlineStatus()); Go(kMessage); }
-        else if (now - s_busySince > 60000) { snprintf(s_msg, sizeof s_msg, "Joining is taking long. %s", OnlineStatus()); Go(kMessage); }
+        // (a join that fails says so itself: MpJoinFailed. 2.24: up to then every join that took longer than 2.5 seconds
+        // showed "Could not join" for a moment, just when the host had let the player in)
+#ifdef SOR_DEV
+        else if (GuestJoining() && !OnlineJoinBusy() && now - s_busySince > 2500 && !InWorld()) { static ULONGLONG t = 0; if (now - t > 3000) { t = now; Log("dev: 2.23 showed \"Could not join. %s\" here (%llu ms into the join)", OnlineStatus(), now - s_busySince); } }
+#endif
+        else if (o.phase == 0 && now - s_busySince > 4000) { static ULONGLONG quiet = 0, last = 0; if (now - last > 1000) quiet = now; last = now;
+            if (now - quiet > 3000) { snprintf(s_msg, sizeof s_msg, "Joining stopped. %s", OnlineStatus()); Go(kMessage); s_msgFail = true; } }
+        else if (now - s_busySince > 150000) { snprintf(s_msg, sizeof s_msg, "Joining is taking very long. %s", OnlineStatus()); Go(kMessage); s_msgFail = true; }
     }
 }
 static int CountRows() { Row r[44]; return Rows(r, 44); }
@@ -250,7 +278,7 @@ static void NameDone() {
 static void CodeDone() {
     if (!*s_text) { Go(kMain); return; }
     if (OnlineJoin(s_text)) { s_busyFor = 1; s_busySince = GetTickCount64(); snprintf(s_msg, sizeof s_msg, "Joining %s...", s_text); Go(kBusy); }
-    else { snprintf(s_msg, sizeof s_msg, "That is not an invite code or address. %s", OnlineStatus()); Go(kMessage); }
+    else { snprintf(s_msg, sizeof s_msg, "%s", OnlineJoinBusy() ? "The game is still trying the last join. Wait a moment, then try again." : "That is not an invite code (8 letters and numbers) or an address."); Go(kMessage); s_msgFail = true; }
 }
 // Back to the title screen (leaving any online game), then host and/or continue there (MpTitlePoll).
 // From the pause menu the game leaves its own way (EXIT TO MAIN MENU, through SorPausePoll in the pause menu's Options);
@@ -304,7 +332,7 @@ static void Activate(int i) {
     case kMain:
         if (!strcmp(lab, "FIND A CHAOS SQUAD MATCH")) Go(kFind);
         else if (!strcmp(lab, "HOST A GAME")) { s_saves = SavesCount(); Go(kHost); }
-        else if (!strcmp(lab, "JOIN A GAME")) { s_listAt = 0; OnlineRefreshList(); Go(kJoin); }
+        else if (!strcmp(lab, "JOIN A GAME")) { s_listAt = 0; s_joinOpenAt = GetTickCount64(); OnlineRefreshList(); Go(kJoin); }
         else if (!strcmp(lab, "JOIN WITH AN INVITE CODE")) { StartEntry("", kMain); Go(kCode); }
         else if (!strcmp(lab, "YOUR NAME")) { StartEntry(PlayerDisplayName(), kMain); Go(kName); }
         else Close();
@@ -323,10 +351,11 @@ static void Activate(int i) {
         break;
     case kJoin:
         if (i == n - 1) { Go(kMain); break; }
-        if (i < s_listN) { snprintf(s_msg, sizeof s_msg, "Joining %s...", s_list[i].name); if (OnlineJoinListed(s_list[i])) { s_busyFor = 1; s_busySince = GetTickCount64(); Go(kBusy); } else { snprintf(s_msg, sizeof s_msg, "Could not join. %s", OnlineStatus()); Go(kMessage); } }
+        if (i < s_listN) { snprintf(s_msg, sizeof s_msg, "Joining %s...", s_list[i].name); if (OnlineJoinListed(s_list[i])) { s_busyFor = 1; s_busySince = GetTickCount64(); Go(kBusy); } else { snprintf(s_msg, sizeof s_msg, "%s", OnlineJoinBusy() ? "The game is still trying the last join. Wait a moment, then try again." : OnlineStatus()); Go(kMessage); s_msgFail = true; } }
         break;
     case kGame:
-        if (!strcmp(lab, "PLAYERS")) Go(kTeleport);
+        if (!strcmp(lab, "STOP JOINING")) { extern void GuestCancelJoin(); GuestCancelJoin(); Close(); }
+        else if (!strcmp(lab, "PLAYERS")) Go(kTeleport);
         else if (!strncmp(lab, "ACCEPT ", 7)) { TpAnswer(true); Close(); }
         else if (!strncmp(lab, "DECLINE ", 8)) TpAnswer(false);
         else if (!strcmp(lab, "CANCEL YOUR TELEPORT REQUEST")) TpCancel();
@@ -493,7 +522,7 @@ static void Back() {
     case kCharAsk: Activate(1); break;           // B / ESC: keep it
     case kTeleport: Go(kGame); break;
     case kPlayer: Go(kTeleport); break;
-    case kBusy: Go(kMain); break;
+    case kBusy: { extern void OnlineCancelJoin(); OnlineCancelJoin(); Go(InWorld() ? kGame : kMain); break; }
     default: Close(); break;
     }
 }
@@ -562,19 +591,28 @@ void MpMouse(float x, float y, bool click) {
 void MpView(MpViewData* v) {
     AcquireSRWLockExclusive(&s_lock);
     Refresh();
-    memset(v, 0, sizeof *v); v->pad = s_pad; v->popup = s_scr == kCharAsk;
+    memset(v, 0, sizeof *v); v->pad = s_pad; v->popup = s_scr == kCharAsk || s_scr == kMessage || s_scr == kBusy;
     OnlineInfo o = OnlineGetInfo();
     switch (s_scr) {
     case kName: v->title = cfg.nameChosen ? "YOUR NAME" : "MULTIPLAYER"; snprintf(v->sub, sizeof v->sub, cfg.nameChosen ? "Other players see it over your character and in the list of games." : "First, your name: other players see it over your character and in the list of games."); break;
     case kCode: v->title = "JOIN WITH AN INVITE CODE"; snprintf(v->sub, sizeof v->sub, "The host's invite code (like SO-4F8K-2QZ), or their address."); break;
     case kHost: v->title = "HOST A GAME"; snprintf(v->sub, sizeof v->sub, "%s", cfg.gameType == 0 ? "You play your story with every cutscene; up to 3 friends come along." : cfg.gameType == 1 ? "Up to 7 friends in your world. A story mission takes you and 3 of them." : "Your world becomes a Chaos Squad match for up to 8. What you earn stays with your character."); break;
-    case kJoin: v->title = "JOIN A GAME"; snprintf(v->sub, sizeof v->sub, s_listN ? "Games on your network and on the world list." : "Looking for games... Games on your network show up by themselves; public games from the world list too."); break;
-    case kGame: v->title = "MULTIPLAYER";
+    case kJoin: { v->title = "JOIN A GAME"; extern int P2pState(); extern bool P2pOnList(); extern const char* P2pError(); ULONGLONG open = GetTickCount64() - s_joinOpenAt;
+        snprintf(v->sub, sizeof v->sub, "%s", s_listN ? "Games on your network and on the world list. A game that is not here is private: join it with its invite code."
+            : cfg.netMode == 2 ? "Looking on your own network only (Host a Game > PLAYERS CONNECT). No game there yet."
+            : P2pState() == -1 ? P2pError()
+            : open > 12000 && !P2pOnList() ? "Your PC could not reach any of the game list servers. Check your internet connection, and that no firewall or VPN blocks the game. Games on your own network still show up here."
+            : open > 8000 ? "No public games right now. A friend's private game is not on the list: join it with its invite code."
+            : "Looking for games..."); break; }
+    case kGame: { v->title = "MULTIPLAYER";
         { extern int LinkHostGameType(); int gt = LinkHostGameType();
           snprintf(v->sub, sizeof v->sub, "%s", o.phase == 1 ? (gt == 2 ? "You are hosting a Chaos Squad match." : gt == 1 ? "You are hosting free roam." : "You are hosting story co-op.")
                                               : o.phase >= 3 ? (gt == 2 ? "You are in a friend's Chaos Squad match." : "You are in a friend's game.") : "You are playing single player."); }
-        if (o.phase == 1 || o.phase >= 3) { int p = LinkPlayers(); snprintf(v->status, sizeof v->status, "%d player%s in the game", p, p == 1 ? "" : "s"); }
-        break;
+        if (GuestJoining()) { const char* gs = GuestStatus(); snprintf(v->sub, sizeof v->sub, "%s", gs ? gs : "Joining your friend's game..."); }
+        extern const char* OnlineNotListed(); const char* nl = o.phase == 1 ? OnlineNotListed() : nullptr;
+        if (nl) snprintf(v->status, sizeof v->status, "Friends can't find your game on the internet right now. %s", nl);
+        else if (o.phase == 1 || o.phase >= 3) { int p = LinkPlayers(); snprintf(v->status, sizeof v->status, "%d player%s in the game", p, p == 1 ? "" : "s"); }
+        break; }
     case kCharAsk: v->title = "ONLINE CHARACTER"; snprintf(v->sub, sizeof v->sub, "%s", s_askTo
             ? "Play online with a separate character? It is kept apart from your story: what it earns online stays with it, and single player still plays your story saves."
             : "Play online with your story character again? What it earns online goes to your story saves. Your separate character is kept for later."); break;
@@ -583,8 +621,8 @@ void MpView(MpViewData* v) {
                                                                                                            : "Your story character comes along and keeps all it earns (your story stays your own). You join whoever is playing, or start a lobby others join."); break;
     case kTeleport: v->title = "PLAYERS"; snprintf(v->sub, sizeof v->sub, "Pick a player: ask to teleport to them (they have to say yes), or track them on your minimap."); break;
     case kPlayer: v->title = s_playerName; snprintf(v->sub, sizeof v->sub, "Request to Teleport asks %s first; you appear next to them only if they accept (15 seconds to answer). Track Player shows them on your minimap with how far away they are.", s_playerName); break;
-    case kBusy: v->title = "MULTIPLAYER"; snprintf(v->sub, sizeof v->sub, "%s", s_msg); snprintf(v->status, sizeof v->status, "%s", OnlineStatus()); break;
-    case kMessage: v->title = "MULTIPLAYER"; snprintf(v->sub, sizeof v->sub, "%s", s_msg); break;
+    case kBusy: v->title = "JOINING"; snprintf(v->sub, sizeof v->sub, "%s", OnlineJoinBusy() || GuestJoining() ? OnlineStatus() : s_msg); break;
+    case kMessage: v->title = s_msgFail ? "COULD NOT JOIN" : "MULTIPLAYER"; snprintf(v->sub, sizeof v->sub, "%s", s_msg); break;
     default: v->title = "MULTIPLAYER"; snprintf(v->sub, sizeof v->sub, "Play together: host your world, or join a friend's.");
         if (*OnlineStatus()) snprintf(v->status, sizeof v->status, "%s", OnlineStatus()); break;
     }
@@ -600,10 +638,10 @@ void MpView(MpViewData* v) {
         v->more = n > s_top + show;
         v->hint = s_scr == kJoin ? "A: join    X: refresh    B: back" : s_scr == kHost || s_scr == kFind ? "D-pad left / right: change    A: choose    B: back" : "A: choose    B: back";
         if (!s_pad) v->hint = s_scr == kJoin ? "ENTER or click: join    F5: refresh    ESC: back" : s_scr == kHost || s_scr == kFind ? "Arrows or click: change    ENTER: choose    ESC: back" : "ENTER or click: choose    ESC: back";
-    } else v->hint = "B / ESC: back";
+    } else v->hint = "B / ESC: stop joining";
     ReleaseSRWLockExclusive(&s_lock);
 }
 void MpRowRects(const float (*r)[4], int n) { AcquireSRWLockExclusive(&s_lock); s_rectN = n > 16 ? 16 : n; memcpy(s_rect, r, sizeof(float) * 4 * s_rectN); ReleaseSRWLockExclusive(&s_lock); }
 #ifdef SOR_DEV
-void DevMp(const char* what) { if (!strcmp(what, "show")) MpShow(true); else if (!strcmp(what, "close")) Close(); else if (!strcmp(what, "single")) LeaveThen('c', 0); else if (!strncmp(what, "key", 3)) MpKey((UINT)atoi(what + 3)); else if (!strcmp(what, "chaos")) LeaveThen('h', 2); else if (!strcmp(what, "online")) LeaveThen('h', cfg.gameType == 2 ? 0 : cfg.gameType); else Log("dev: mp show|close|single|chaos|online|key<vk>"); }
+void DevMp(const char* what) { if (!strncmp(what, "code", 4)) { AcquireSRWLockExclusive(&s_lock); StartEntry(what + 4, kMain); Go(kCode); CodeDone(); ReleaseSRWLockExclusive(&s_lock); return; } if (!strcmp(what, "list")) { s_joinOpenAt = GetTickCount64(); s_listAt = 0; OnlineRefreshList(); Go(kJoin); return; } if (!strcmp(what, "show")) MpShow(true); else if (!strcmp(what, "close")) Close(); else if (!strcmp(what, "single")) LeaveThen('c', 0); else if (!strncmp(what, "key", 3)) MpKey((UINT)atoi(what + 3)); else if (!strcmp(what, "chaos")) LeaveThen('h', 2); else if (!strcmp(what, "online")) LeaveThen('h', cfg.gameType == 2 ? 0 : cfg.gameType); else Log("dev: mp show|close|single|chaos|online|key<vk>"); }
 #endif

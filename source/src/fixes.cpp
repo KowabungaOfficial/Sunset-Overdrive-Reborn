@@ -442,6 +442,7 @@ static DWORD WINAPI StuckWatch(void*) {
             retried = loadSince;
             if (still > 10000) Log("Multiplayer: the host's world is not loading (%ld part(s) of the city have not come for %llu s): joining the host's game again", (long)s_zoneMissing, still / 1000);
             else Log("Multiplayer: the host's world has not loaded in 45 s: joining the host's game again");
+            { extern volatile LONG g_worldNotLoading; InterlockedIncrement(&g_worldNotLoading); extern void LinkShare(int, const void*, size_t); static const char tell[] = "your city does not load on their PC. They are trying again"; LinkShare(20, tell, sizeof tell - 1); OverlayNotify("The host's city does not load here: joining again"); Sleep(300); }
             extern void LinkDropForRetry(); LinkDropForRetry(); } }
         if (loadSince && !toldLoad && now - loadSince > 90000) { toldLoad = true; StuckReport("the game has not started playing 90 s after a load began"); }
         ULONGLONG lp = LastPresentAt(); HWND w = GameWindow(); now = GetTickCount64(); if (lp > now) lp = now;   // (a report above took time)

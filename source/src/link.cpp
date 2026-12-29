@@ -62,7 +62,8 @@ static volatile LONG s_role = 0;                 // 0 off, 1 host, 2 client (con
 static uint32_t s_hostV = 0, s_nextId = 1;
 static volatile LONG s_hostLeft = 0;      // guests: the host ended their game on purpose (LinkStop's tLeave), not a lost connection
 static volatile LONG s_hostBack = 0;      // guests: ... and said they host again right away (another kind of game, the same invite code)
-static char s_refused[160];
+static char s_refused[160], s_endWhy[64];         // (guests: why the host said no; how the connection ended)
+const char* LinkEndWhy() { return s_endWhy; }
 static char s_secret[16];                        // host: the invite code a player must know (empty: anyone)
 static std::vector<uint16_t> s_myListen;         // the game's own listening ports
 static volatile LONG s_bytesIn = 0, s_bytesOut = 0;
@@ -228,6 +229,7 @@ static void OnOpen(uint32_t opener, uint32_t id, uint16_t port) {     // another
     connect(s, (sockaddr*)&to, sizeof to);
     s_streams[key] = { s, opener, false, true, "" };
 }
+static void DropConn(int i, const char* why); static void GuestTrouble(uint32_t v, const char* p, size_t n);
 static void Handle(int ci, int type, const char* p, size_t n) {
     Conn& c = s_conns[ci];
     if (!c.hello && type != tHello && type != tWelcome && type != tRefuse) return;
@@ -235,15 +237,30 @@ static void Handle(int ci, int type, const char* p, size_t n) {
     case tHello: {                                    // host: a player arrives
         if (s_role != 1 || n < 4 + 2 + 4 + 16 + 40 + 16) return;
         char ver[17] = {}, name[41] = {}, secret[17] = {}; memcpy(ver, p + 10, 16); memcpy(name, p + 26, 40); memcpy(secret, p + 66, 16);
-        uint32_t v = Get32(p + 6); const char* why = nullptr;
-        if (Get32(p) != kMagic || Get16(p + 4) != kProto) why = "a different version of Sunset Overdrive Reborn";
-        else if (strcmp(ver, SOR_VERSION)) why = "a different version of Sunset Overdrive Reborn";
-        else if (*s_secret && !*secret) why = "this game is private: join with its invite code";     // (joined by address: no code given)
-        else if (*s_secret && _stricmp(secret, s_secret)) why = "the invite code is wrong";
-        else if (!IsVirtual(v) || FindMember(v)) why = "the player's address is already taken (restart the game)";
-        else if (s_cap && (int)s_members.size() >= s_cap) why = "the host is on a story mission (4 players): join again when it is over";
-        else if ((int)s_members.size() >= s_max) why = s_max == 8 ? "the game is full (8 players)" : "the game is full (4 players: story co-op)";
-        if (why) { std::string b(why); b.resize(128); Queue(ci, Frame(tRefuse, b)); Log("Link: %s was turned away: %s", name, why); c.hello = false; c.lastIn = 1; return; }
+        uint32_t v = Get32(p + 6); char why[128] = "", tell[160] = ""; for (char* q = name; *q; q++) if ((uint8_t)*q < 32) *q = ' '; for (char* q = ver; *q; q++) if ((uint8_t)*q < 33) *q = '?';
+        const char* who = *name ? name : "Someone"; extern const char* PlayerDisplayName();
+        // this player from before: their connection broke and the host has not noticed yet (it does after 20 seconds)
+        if (Member* old = FindMember(v)) if (v != s_me && old->conn >= 0 && old->conn != ci && !strcmp(*old->base ? old->base : old->name, name)) { Log("Link: %s is back: the old connection goes", name); DropConn(old->conn, "back on a new connection"); }
+        if (Get32(p) != kMagic || Get16(p + 4) != kProto || strcmp(ver, SOR_SAYS_VERSION)) {
+            snprintf(why, sizeof why, "%.24s has version %s of the mod and you have %.12s. You both need the same version (the newer one).", PlayerDisplayName(), SOR_SAYS_VERSION, ver);
+            snprintf(tell, sizeof tell, "%.32s tried to join with version %.12s of the mod. You have %s: you both need the same one", who, ver, SOR_SAYS_VERSION); }
+        else if (*s_secret && !*secret) {      // (joined by address: no code given)
+            snprintf(why, sizeof why, "This game is private. Join it with its invite code: ask %.32s for it.", PlayerDisplayName());
+            snprintf(tell, sizeof tell, "%.32s tried to join without your invite code. Your game is private", who); }
+        else if (*s_secret && _stricmp(secret, s_secret)) {
+            snprintf(why, sizeof why, "That invite code is not right for this game. Ask %.32s for the code they have now.", PlayerDisplayName());
+            snprintf(tell, sizeof tell, "%.32s tried to join with a wrong invite code", who); }
+        else if (!IsVirtual(v) || FindMember(v)) {
+            snprintf(why, sizeof why, "The host's game still counts you as being in it. Restart your game, then join again.");
+            snprintf(tell, sizeof tell, "%.32s tried to join, but your game still counts them as being in it: they have to restart theirs", who); }
+        else if (s_cap && (int)s_members.size() >= s_cap) {
+            snprintf(why, sizeof why, "%.32s is on a story mission, with room for 4 players. Join again when it is over.", PlayerDisplayName());
+            snprintf(tell, sizeof tell, "%.32s tried to join: there is room again when your story mission is over", who); }
+        else if ((int)s_members.size() >= s_max) {
+            snprintf(why, sizeof why, "The game is full (%d players%s).", (int)s_max, s_max == 8 ? "" : ": story co-op");
+            snprintf(tell, sizeof tell, "%.32s tried to join, but your game is full (%d players)", who, (int)s_max); }
+        if (*why) { std::string b(why); b.resize(128); Queue(ci, Frame(tRefuse, b)); Log("Link: %s was turned away: %s", name, tell); c.hello = false; c.lastIn = 1;
+            static ULONGLONG at = 0; static char last[160] = ""; ULONGLONG now = GetTickCount64(); if (now - at > 6000 || strcmp(last, tell)) { at = now; memcpy(last, tell, sizeof last); OverlayNotify(tell); } return; }
         c.hello = true; c.v = v;
         Member m = {}; m.v = v; strncpy(m.name, name, 39); m.conn = ci; if (n >= 90) memcpy(&m.steam, p + 82, 8); s_members.push_back(m);
         NumberNames();
@@ -256,7 +273,7 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         for (auto& x : s_members) Queue(ci, Frame(tMember, MemberBody(x)));
         Broadcast(Frame(tMember, MemberBody(s_members.back())), ci);
         char ip[24]; IpText(v, ip, sizeof ip); Log("Link: %s joined (as %s), %d player(s)", name, ip, (int)s_members.size());
-        OverlayNotify("A player joined your game");
+        { char t[80]; snprintf(t, sizeof t, "%.40s is joining your game", s_members.back().name); OverlayNotify(t); }
         break; }
     case tWelcome: if (s_role == 2 && n >= 4) {
         s_hostV = Get32(p);
@@ -318,6 +335,7 @@ static void Handle(int ci, int type, const char* p, size_t n) {
         if (n < 5) return; uint32_t v = Get32(p);
         if (s_role == 1 && v != c.v) return;
         if (p[4] >= 16 && p[4] <= 18) { extern void WorldReceived(int, const char*, size_t); if ((s_role == 1) == (p[4] == 17)) WorldReceived(p[4], p + 5, n - 5); break; }
+        if (p[4] == 20) { if (s_role == 1) GuestTrouble(v, p + 5, n - 5); break; }
         if (p[4] == 19) { extern void MovesReceived(const char*, size_t); if (s_role != 1) MovesReceived(p + 5, n - 5); break; }      // the moves the host's story has unlocked: only the host tells      // what the story changed in the city: only the host tells, only the friends ask
         if (s_role == 1) Broadcast(Frame(tShare, std::string(p, n)), ci);
         if (p[4] == 1) { extern void CollectReceived(const char*, size_t); CollectReceived(p + 5, n - 5); }
@@ -367,22 +385,45 @@ static DWORD WINAPI HostGone(void*) {
     OverlayNotify(s_hostLeft ? "The host's game ended" : "The connection to the host's game was lost"); extern void OnlineLeave(); extern void GuestLeaving(); GuestLeaving(); OnlineLeave();
     return 0;
 }
+// A guest whose join did not work out after the host let it in says why (share kind 20): the host sees it, and not only
+// "left your game" a moment later.
+static ULONGLONG s_toldAt = 0; static ULONGLONG now0() { return GetTickCount64(); }
+static void GuestTrouble(uint32_t v, const char* p, size_t n) {
+    char why[140]; if (n > sizeof why - 1) n = sizeof why - 1; memcpy(why, p, n); why[n] = 0; for (char* q = why; *q; q++) if ((uint8_t)*q < 32) *q = ' ';
+    Member* m = FindMember(v); if (!m || !*why) return; if (s_toldAt && now0() - s_toldAt < 5000) return; s_toldAt = now0();
+    char t[200]; snprintf(t, sizeof t, "%.40s could not get into your game: %s", m->name, why); Log("Link: %s", t); OverlayNotify(t);
+}
 static void DropConn(int i, const char* why) {
     Conn& c = s_conns[i]; if (c.s == INVALID_SOCKET) return;
     CloseSock(c.s); c.s = INVALID_SOCKET;
     if (s_role == 1) {
         Member* m = c.v ? FindMember(c.v) : nullptr;
-        if (m) { Log("Link: %s left (%s)", m->name, why); std::string b; Put32(b, c.v); Broadcast(Frame(tLeave, b), i); uint32_t gone = c.v; DropMember(gone); NumberNames(); OverlayNotify("A player left your game");
+        if (m) { Log("Link: %s left (%s)", m->name, why); std::string b; Put32(b, c.v); Broadcast(Frame(tLeave, b), i); uint32_t gone = c.v; char t[120]; const char* nm = m->name;
+                 if (!strcmp(why, "closed")) snprintf(t, sizeof t, "%.40s left your game", nm); else if (!strncmp(why, "sent back", 9) || !strncmp(why, "back on", 7)) *t = 0; else snprintf(t, sizeof t, "The connection to %.40s was lost (%s)", nm, why);
+                 DropMember(gone); NumberNames(); if (*t && now0() - s_toldAt > 4000) OverlayNotify(t);
                  extern void TpPlayerLeft(uint32_t); TpPlayerLeft(gone); }
     } else {
-        Log("Link: the connection to the host ended (%s)", why);
+        Log("Link: the connection to the host ended (%s)", why); snprintf(s_endWhy, sizeof s_endWhy, "%s", why);
         bool wasIn = s_role == 3; if (wasIn) s_lostAt = GetTickCount64();
         while (s_members.size()) DropMember(s_members.back().v);
         extern void TpReset(const char*); TpReset("the connection to the host ended");
         InterlockedExchange(&s_role, 0);
-        extern bool SplitGuest(); if (wasIn && !LinkKickedRecently() && !SplitGuest()) CloseHandle(CreateThread(nullptr, 0, HostGone, nullptr, 0, nullptr));
+        extern bool OnlineInFriendsGame();      // (still in the own city, on the way in: the player just stays there)
+        extern bool SplitGuest(); if (wasIn && OnlineInFriendsGame() && !LinkKickedRecently() && !SplitGuest()) CloseHandle(CreateThread(nullptr, 0, HostGone, nullptr, 0, nullptr));
     }
     c.in.clear(); c.out.clear(); c.v = 0; c.hello = false;
+}
+static void TakeConn(SOCKET s, ULONGLONG now) {          // host: a player is on this socket (s_cs held)
+    NonBlocking(s); BOOL nd = TRUE; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&nd, sizeof nd);
+    int slot = -1; for (int i = 0; i < (int)s_conns.size(); i++) if (s_conns[i].s == INVALID_SOCKET) { slot = i; break; }
+    if (slot < 0) { s_conns.push_back(Conn()); slot = (int)s_conns.size() - 1; }
+    s_conns[slot] = Conn(); s_conns[slot].s = s; s_conns[slot].lastIn = now;
+}
+// Host: a player who could not reach this PC, and whom this PC reached instead (p2p.cpp): the way there starts at a local port.
+void LinkAddPlayer(int port) {
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); if (s == INVALID_SOCKET) return; sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a.sin_port = htons((uint16_t)port);
+    if (connect(s, (sockaddr*)&a, sizeof a)) { Log("Link: the way to a player's PC is gone again (%d)", WSAGetLastError()); CloseSock(s); return; }
+    EnterCriticalSection(&s_cs); if (s_role == 1) TakeConn(s, GetTickCount64()); else CloseSock(s); LeaveCriticalSection(&s_cs);
 }
 static void Pump() {
     fd_set rd, wr; FD_ZERO(&rd); FD_ZERO(&wr); int n = 0;
@@ -400,10 +441,7 @@ static void Pump() {
     ULONGLONG now = GetTickCount64();
     if (s_server != INVALID_SOCKET && FD_ISSET(s_server, &rd)) {          // a player connects
         sockaddr_in a = {}; int l = sizeof a; SOCKET s = accept(s_server, (sockaddr*)&a, &l);
-        if (s != INVALID_SOCKET) { NonBlocking(s); BOOL nd = TRUE; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&nd, sizeof nd);
-            int slot = -1; for (int i = 0; i < (int)s_conns.size(); i++) if (s_conns[i].s == INVALID_SOCKET) { slot = i; break; }
-            if (slot < 0) { s_conns.push_back(Conn()); slot = (int)s_conns.size() - 1; }
-            s_conns[slot] = Conn(); s_conns[slot].s = s; s_conns[slot].lastIn = now; }
+        if (s != INVALID_SOCKET) TakeConn(s, now);
     }
     if (s_door != INVALID_SOCKET && FD_ISSET(s_door, &rd)) for (int k = 0; k < 8; k++) {   // this PC's game connects to another player
         sockaddr_in a = {}; int l = sizeof a; SOCKET s = accept(s_door, (sockaddr*)&a, &l); if (s == INVALID_SOCKET) break;
@@ -512,6 +550,27 @@ void LinkStop() {
     LeaveCriticalSection(&s_cs);
     extern void TpReset(const char*); TpReset("the game ended");
 }
+static void StartJoin(SOCKET s, const char* secret) {       // says hello to the host on this socket
+    EnterCriticalSection(&s_cs);
+    s_conns.clear(); s_conns.push_back(Conn()); s_conns[0].s = s; s_conns[0].lastIn = GetTickCount64(); *s_refused = 0;
+    // (what is known of the last game stays until another game lets us in: the tries to reconnect to it need it for
+    // the hand-over when they fail, guest.cpp)
+    Member me = {}; me.v = s_me; MyName(me.name, sizeof me.name); me.conn = -1; me.listen = s_myListen; s_members.push_back(me); s_placed = false;
+    std::string h; Put32(h, kMagic); Put16(h, kProto); Put32(h, s_me); char ver[16] = {}; strncpy(ver, SOR_SAYS_VERSION, 15); h.append(ver, 16);
+    h.append(me.name, 40); char sec[16] = {}; if (secret) strncpy(sec, secret, 15); h.append(sec, 16);
+    me.steam = PlayerSteamId(); s_members.back().steam = me.steam; h.append((const char*)&me.steam, 8);
+    s_conns[0].out = Frame(tHello, h);
+    for (uint16_t p : s_myListen) { std::string b; Put32(b, s_me); Put16(b, p); s_conns[0].out += Frame(tListen, b); }
+    InterlockedExchange(&s_role, 2);
+    LeaveCriticalSection(&s_cs);
+    StartThread();
+}
+// The host's PC connected to this one (p2p.cpp): the same from there on.
+bool LinkJoinOn(SOCKET s, const char* secret) {
+    LinkStop(); InterlockedExchange(&s_hostLeft, 0); InterlockedExchange(&s_hostBack, 0); NonBlocking(s); BOOL nd = TRUE; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&nd, sizeof nd);
+    StartJoin(s, secret); Log("Link: joining over the connection the host's PC made"); return true;
+}
+void LinkClearRefused() { *s_refused = 0; }
 // Connects to a host (an address and port); true once the connection is under way. LinkRole() is 3 once the host let us in.
 bool LinkJoin(const char* host, uint16_t port, const char* secret) {
     LinkStop(); InterlockedExchange(&s_hostLeft, 0); InterlockedExchange(&s_hostBack, 0);
@@ -521,19 +580,7 @@ bool LinkJoin(const char* host, uint16_t port, const char* secret) {
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP); if (s == INVALID_SOCKET) { freeaddrinfo(res); return false; }
     NonBlocking(s); BOOL nd = TRUE; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&nd, sizeof nd);
     connect(s, res->ai_addr, (int)res->ai_addrlen); char where[64]; IpText(ntohl(((sockaddr_in*)res->ai_addr)->sin_addr.s_addr), where, sizeof where); freeaddrinfo(res);
-    EnterCriticalSection(&s_cs);
-    s_conns.clear(); s_conns.push_back(Conn()); s_conns[0].s = s; s_conns[0].lastIn = GetTickCount64(); *s_refused = 0;
-    // (what is known of the last game stays until another game lets us in: the tries to reconnect to it need it for
-    // the hand-over when they fail, guest.cpp)
-    Member me = {}; me.v = s_me; MyName(me.name, sizeof me.name); me.conn = -1; me.listen = s_myListen; s_members.push_back(me); s_placed = false;
-    std::string h; Put32(h, kMagic); Put16(h, kProto); Put32(h, s_me); char ver[16] = {}; strncpy(ver, SOR_VERSION, 15); h.append(ver, 16);
-    h.append(me.name, 40); char sec[16] = {}; if (secret) strncpy(sec, secret, 15); h.append(sec, 16);
-    me.steam = PlayerSteamId(); s_members.back().steam = me.steam; h.append((const char*)&me.steam, 8);
-    s_conns[0].out = Frame(tHello, h);
-    for (uint16_t p : s_myListen) { std::string b; Put32(b, s_me); Put16(b, p); s_conns[0].out += Frame(tListen, b); }
-    InterlockedExchange(&s_role, 2);
-    LeaveCriticalSection(&s_cs);
-    StartThread();
+    StartJoin(s, secret);
     Log("Link: connecting to %s port %u", where, port ? port : kLinkPort);
     return true;
 }

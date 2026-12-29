@@ -44,6 +44,9 @@ void GuestLeaving() { if (GuestCharacterInPlay()) InterlockedExchange(&s_leaving
 static bool s_devSticky = false;         // developer: a character in use without a host (dev "guest use")
 static volatile LONG s_mpHost = 0;       // the multiplayer character was put in place for hosting (kept while the game is hosted)
 int GuestPhase() { return s_phase; }
+// On the way into the host's game: the host let this player in; the character is loading, or the game joins from it.
+bool GuestJoining() { LONG p = s_phase; return p == 1 || p == 2; }
+volatile LONG g_worldNotLoading = 0;     // fixes.cpp: the host's city did not load here (the mod joins again; the tries that failed)
 bool GuestKeepsCharacter();   // below
 
 // The game's own "save now", as its records and missions ask for it (0x2c503d, 0x330f86): 0x286400(save system
@@ -270,7 +273,7 @@ bool GuestBegin() {
 // (the character loads, then the join), up to 4 times, 10 seconds apart; then the player's own game goes on (CONTINUE).
 // A matchmade Chaos Squad match has its own way back (mm.cpp: the players find each other again).
 static bool MigrationStart(const char* oldHost, bool hostLeft);
-static volatile LONG s_re = 0; static int s_reTries = 0; static ULONGLONG s_reAt = 0, s_homeAt = 0; static char s_reJoin[512], s_reHost[48];
+static volatile LONG s_re = 0; static int s_reTries = 0; static ULONGLONG s_reAt = 0, s_homeAt = 0; static char s_reJoin[512], s_reHost[48], s_reWhy[64];
 bool GuestReconnecting() { return s_re != 0; }
 static void ReconnectTick(ULONGLONG now) {
     extern bool TitleScreenShown(); extern bool SavesSessionOn(); extern bool OnlineJoinFromText(const char*);
@@ -279,6 +282,10 @@ static void ReconnectTick(ULONGLONG now) {
     if (s_reTries >= 4 && MigrationStart(s_reHost, false)) { InterlockedExchange(&s_re, 0); return; }     // the host's game is gone: it goes on with a new host
     if (s_reTries >= 4) {      // the host's game is gone: back to the player's own game (all they earned is in its save)
         Log("Your character: could not reconnect to %s's game: your own game goes on", s_reHost); char t[120]; snprintf(t, sizeof t, "Could not reconnect to %s's game: back to your own game", s_reHost); OverlayNotify(t);
+        InterlockedExchange(&s_re, 0);      // (from here on it is told, not tried)
+        char w[420]; if (InterlockedExchange(&g_worldNotLoading, 0)) snprintf(w, sizeof w, "%.40s's city did not load on your PC, also after %d more tries. That is a problem of the mod: please send SunsetOverdriveReborn.log from both PCs (game folder, next to Sunset.exe). It can help if they go somewhere else in the city first.", s_reHost, s_reTries);
+        else snprintf(w, sizeof w, "The connection to %.40s's game was lost and did not come back (%s). Ask them whether they are still hosting, then join again.", s_reHost, *s_reWhy ? s_reWhy : "no answer");
+        extern void JoinFailed(const char*); JoinFailed(w);
         InterlockedExchange(&s_re, 0); s_cmdAt = now + 1500; InterlockedExchange(&s_cmd, 'C'); return; }
     s_reTries++; s_reAt = now;
     Log("Your character: reconnecting to %s's game (try %d of 4)", s_reHost, s_reTries);
@@ -354,6 +361,8 @@ static void MigrationTick(ULONGLONG now) {
 // Each game tick (online.cpp). inSession: in the host's game as a guest.
 bool MpHostPending();
 void GuestTick(bool inSession) {
+    { extern void MpTick(); MpTick(); }
+    if (g_worldNotLoading && inSession && InWorld() && LinkRole() == 3) { static ULONGLONG in = 0; static ULONGLONG last = 0; ULONGLONG t = GetTickCount64(); if (t - last > 2000) in = t; last = t; if (t - in > 5000) InterlockedExchange(&g_worldNotLoading, 0); }     // it loaded after all
     { extern void FastForwardTick(); FastForwardTick(); }     // ff.cpp
     ULONGLONG now = GetTickCount64();
     if (s_cmd && now >= s_cmdAt) { char c = (char)InterlockedExchange(&s_cmd, 0); TitleCommand(c); }
@@ -371,16 +380,29 @@ void GuestTick(bool inSession) {
         return;
     }
     if (ph == 5) {
-        if (inSession) { InterlockedExchange(&s_phase, 3); s_lastSave = now; Log("Your character: in %s's game", s_hostName); }
-        else if (now - s_since > 120000) { Log("Your character: could not join %s's game (you keep playing your new character on your own)", s_hostName); InterlockedExchange(&s_phase, 0); }
+        if (inSession) { InterlockedExchange(&s_phase, 3); s_lastSave = now; Log("Your character: in %s's game", s_hostName); { extern void OnlineIn(const char*); OnlineIn(s_hostName); } }
+        else if (now - s_since > 120000) { Log("Your character: could not join %s's game (you keep playing your new character on your own)", s_hostName); InterlockedExchange(&s_phase, 0);
+            extern bool OnlineJoinBusy(); extern void JoinFailed(const char*); char w[300]; snprintf(w, sizeof w, "Your new character is ready, but %.40s's game did not answer. Ask them whether they are still hosting, then join again.", s_hostName); if (!OnlineJoinBusy()) JoinFailed(w); }
         return;
     }
     if (ph == 1 || ph == 2) {
-        if (LinkRole() != 3) { Log("Your character: the link to the host is gone (you keep playing your character on your own)"); InterlockedExchange(&s_phase, 0); }
-        else if (inSession) { InterlockedExchange(&s_phase, 3); s_lastSave = now; Log("Your character: in %s's game", s_hostName); }
+        if (LinkRole() != 3) {
+            Log("Your character: the link to the host is gone (you keep playing your character on your own)"); InterlockedExchange(&s_phase, 0);
+            extern bool LinkHostLeft(); extern bool LinkKickedRecently(); extern const char* LinkEndWhy(); extern void JoinFailed(const char*); char w[420]; const char* why = LinkEndWhy();
+            if (LinkHostLeft()) snprintf(w, sizeof w, "%.40s stopped hosting while you were joining. You stay in your own game.", s_hostName);
+            else snprintf(w, sizeof w, "The connection to %.40s's game was lost while you were joining (%s). You stay in your own game: ask them whether they are still hosting, then join again.", s_hostName, !strcmp(why, "closed") ? "their game closed it" : *why ? why : "no answer");
+            if (!s_leaving && !LinkKickedRecently()) JoinFailed(w); }
+        else if (inSession) { InterlockedExchange(&s_phase, 3); s_lastSave = now; Log("Your character: in %s's game", s_hostName); { extern void OnlineIn(const char*); OnlineIn(s_hostName); } }
         else if (InWorld() && LinkHostInWorld() && (!s_lastFind || now - s_lastFind > 15000) && s_finds < 8) {
             s_lastFind = now; s_finds++; InterlockedExchange(&s_phase, 2);
             Log("Your character: your character is in: joining %s's game%s", s_hostName, s_finds > 1 ? " (again)" : ""); OnlineFind();
+        }
+        else if (InWorld() && LinkHostInWorld() && s_finds >= 8 && now - s_lastFind > 15000) {      // two minutes of asking: said to both players
+            Log("Your character: %s's game never answered the search for it: giving up", s_hostName); InterlockedExchange(&s_phase, 0);
+            extern void LinkShare(int, const void*, size_t); extern void LinkStop(); extern void P2pCloseTunnels(); extern void JoinFailed(const char*);
+            static const char tell[] = "your game did not answer theirs. Go back to the title screen and host again"; LinkShare(20, tell, sizeof tell - 1);
+            char w[420]; snprintf(w, sizeof w, "%.40s's PC let you in, but their game did not answer for two minutes. Ask them to go back to the title screen and host again, then join again.", s_hostName);
+            CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { Sleep(700); LinkStop(); P2pCloseTunnels(); return 0; }, nullptr, 0, nullptr)); JoinFailed(w);
         }
     } else if (ph == 3) {
         if (LinkRole() != 3) {                       // the host's game ended or the connection was lost: keep what was earned
@@ -403,7 +425,7 @@ void GuestTick(bool inSession) {
             wasIn = false;
             extern bool LinkKickedRecently(); extern bool LinkHostLeft(); extern bool LinkLostRecently(); extern bool MmOn(); extern bool OnlineLastJoinText(char*, size_t);
             if (!s_leaving && LinkLostRecently() && !LinkKickedRecently() && !LinkHostLeft() && !MmOn() && OnlineLastJoinText(s_reJoin, sizeof s_reJoin)) {
-                snprintf(s_reHost, sizeof s_reHost, "%s", host); s_reTries = 0; s_reAt = now; InterlockedExchange(&s_re, 1);
+                snprintf(s_reHost, sizeof s_reHost, "%s", host); { extern const char* LinkEndWhy(); snprintf(s_reWhy, sizeof s_reWhy, "%s", LinkEndWhy()); if (!strcmp(s_reWhy, "closed")) snprintf(s_reWhy, sizeof s_reWhy, "their game closed it"); } s_reTries = 0; s_reAt = now; InterlockedExchange(&s_re, 1);
                 Log("Your character: the connection to %s's game was lost: the game will join it again from the title screen", s_reHost);
             } else if (!s_leaving && !MmOn() && LinkHostLeft() && !LinkKickedRecently() && MigrationStart(host, true)) {
                 // the host ended their game: it goes on with a new host (above)
@@ -429,6 +451,22 @@ void GuestTick(bool inSession) {
     }
 }
 
+// The player stops joining (the Multiplayer screen, while their own city is up): they stay in it.
+void GuestCancelJoin() {
+    if (!GuestJoining()) return; InterlockedExchange(&s_phase, 0); Log("Your character: joining %s's game stopped by the player", s_hostName);
+    CloseHandle(CreateThread(nullptr, 0, [](void*) -> DWORD { extern void LinkStop(); extern void P2pCloseTunnels(); LinkStop(); P2pCloseTunnels(); return 0; }, nullptr, 0, nullptr)); OverlayNotify("Joining stopped");
+}
+// What is going on while a join is on its way, for the note at the bottom of the screen (null: nothing to say). Up to
+// 2.23 the player stood in their own city without a word of it, for as long as the host took to load.
+const char* GuestStatus() {
+    static char t[200]; LONG p = s_phase; extern bool SplitGuest(); extern bool MmOn(); if (SplitGuest() || MmOn()) return nullptr;
+    if (s_re) { if (!s_reTries) return nullptr; snprintf(t, sizeof t, "Reconnecting to %.40s's game (try %d of 4)...", s_reHost, s_reTries); return t; }
+    if (p != 1 && p != 2) return nullptr;
+    if (!InWorld()) snprintf(t, sizeof t, "Loading your character, then joining %.40s's game", s_hostName);
+    else if (!LinkHostInWorld()) snprintf(t, sizeof t, "Connected to %.40s. Waiting for them to get into the city: you join on your own then", s_hostName);
+    else snprintf(t, sizeof t, s_finds > 2 ? "Joining %.40s's game: it does not answer yet (try %d of 8)..." : "Joining %.40s's game...", s_hostName, s_finds);
+    return t;
+}
 // The multiplayer character stays in use: it is loading, joining or playing a friend's game, or this game is hosted with
 // it (or is about to be). Otherwise the title screen gives the player their own saves back before it continues or loads
 // anything (mp.cpp).
