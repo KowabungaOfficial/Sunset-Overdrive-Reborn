@@ -162,7 +162,7 @@ Features
 - **Screen shake** on or off (explosions, landings, hits and heavy weapons).
 - **Gyro aiming:** turn a DualSense, DualShock 4, Switch Pro, Joy-Con or any other controller with a gyro to aim, as
   precise as a mouse, always or only while aiming. Calibration is automatic.
-- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.22 --> 2.23): Yes
+- **Updates:** when a newer Sunset Overdrive Reborn is on GitHub, the game asks once on the main menu (2.23 --> 2.24): Yes
   downloads it, puts it in place and restarts the game; No asks again next time; Never Show Again turns the notices off
   (Options > Gameplay > Update Notices turns them back on).
 - **Display:** borderless fullscreen (instant Alt+Tab), or a framed window that matches the resolution, on the
@@ -552,7 +552,7 @@ until **Stop Tracking**, or they leave.
 | Choice | How it works |
 | --- | --- |
 | **Internet** (default) | A listen server: the host's game is the server, and friends connect straight to it. The mod asks the host's router to open TCP port 39750 (UPnP); if the router will not, friends still get in through P2P, with nothing to set up |
-| **P2P** | Players connect through both routers (hole punching), or through a relay when a firewall is strict. No port to open |
+| **P2P** | Players connect through both routers (hole punching), or through a relay when a firewall is strict. No port to open. When a player can't reach the host's PC, the host's PC connects to the player instead |
 | **Your own network** | Only players on the same network (LAN), found by themselves in the list |
 
 A VPN (Tailscale, ZeroTier, Radmin VPN) still works with any of them, but is never required.
@@ -564,6 +564,7 @@ the world list** to let anyone find it; otherwise friends join with the code. Fr
 **To join:** title screen, **MULTIPLAYER**. The list shows games on your network and public games on the internet,
 with their player count and kind of game: press **Join** next to one (**Refresh the world list** looks again). Or type the host's
 invite code, or an address (`192.168.1.20`, `203.0.113.7:39750`), and press **Join**. The game loads the host's world.
+When it does not work, the screen says why and what to do; the host sees who tried and why it failed.
 
 Under the hood: the game's network code only ever spoke to addresses on one network, and it drops any packet that
 does not come from the exact address and port a player announced. So the game never talks to the real network: every
@@ -727,6 +728,28 @@ Sunset Overdrive Reborn is released under the MIT License. See `LICENSE` and `TH
 
 Changelog
 -------
+
+**2.24**
+- Fixed: a player could find a friend's game but not get into it ("timed out"), while that friend could join them (issue
+  #59). That happens when only one of the two routers lets the other PC in and the relay that helps out otherwise does
+  not work. A player who does not get through now leaves a call, and the host's PC connects to them.
+- Fixed: a PC clock that is a few minutes off no longer matters. A slow clock on the host's PC made their game impossible
+  to find for everyone, while they could join others (the mod said "on the list" all the same). Online play now goes by
+  the time of internet time servers; the PC's clock is left alone.
+- New: when a join does not work out, the screen says why and what to do: another version of the mod (and which one each
+  of you has), a private game, a wrong code, a full game, a story mission, no such code, list servers or the host's PC
+  out of reach, a missing file of the mod. The host sees who tried to join and why it did not work.
+- New: while you join, a note says what is going on: finding the game, connecting, loading your character, waiting for
+  the host. **B** / **Esc** or **Stop Joining** ends it.
+- New: the host is told when friends can't find their game on the internet, and why.
+- Fixed: "Could not join" showed for a moment on joins that took longer than 2.5 seconds, also when they worked.
+- Fixed: a player whose host stopped while they were still joining was sent to the title screen from their own city.
+- Fixed: a player whose connection broke could be turned away for 20 seconds when they came back ("the player's address
+  is already taken").
+- Fixed: a game hosted after an earlier one in the same run went to port 39751 instead of 39750.
+- Changed: the game list and invite codes use seven servers that answer (of the six before, one is gone and three did
+  not answer on some PCs). Games of other versions of the mod (2.24 and later) are listed with their version.
+- Changed: everyone needs 2.24 to play together.
 
 **2.23**
 - Fixed: some effects in cutscenes were missing for friends (issue #59: Fizzco's wall and the explosions when the glider

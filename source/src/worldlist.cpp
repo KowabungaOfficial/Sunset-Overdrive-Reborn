@@ -54,7 +54,7 @@ static DWORD WINAPI Announce(void*) {
         char name[64]; snprintf(name, sizeof name, "%s", PlayerDisplayName());
         for (char* p = name; *p; p++) if (*p == '|') *p = ' ';
         extern const char* MmGroup();
-        char msg[260]; int n = snprintf(msg, sizeof msg, "SORGAME2|%s|%d|%d|%s|%d|%s|%d|%d|%d|%s|%s", name, (int)s_players, s_inWorld ? 1 : 0, SOR_VERSION, (int)s_port, s_code, (int)s_max, (int)s_mm, (int)s_mmState, cfg.playerId, MmGroup());
+        char msg[260]; int n = snprintf(msg, sizeof msg, "SORGAME2|%s|%d|%d|%s|%d|%s|%d|%d|%d|%s|%s", name, (int)s_players, s_inWorld ? 1 : 0, SOR_SAYS_VERSION, (int)s_port, s_code, (int)s_max, (int)s_mm, (int)s_mmState, cfg.playerId, MmGroup());
         sockaddr_in a = {}; a.sin_family = AF_INET; a.sin_port = htons(kPort);
         a.sin_addr.s_addr = INADDR_BROADCAST; sendto(s_send, msg, n, 0, (sockaddr*)&a, sizeof a);
         // each network card's own broadcast address too (VPN adapters do not always pass 255.255.255.255)

@@ -271,7 +271,11 @@ So the mod keeps the game off the real network (`source/src/link.cpp`):
 - The link reaches the host directly (your own network, Internet with the port open by UPnP or by hand) or through a
   P2P tunnel: `SunsetOverdriveReborn\p2p\sor_p2p.exe` (32-bit) runs Iron Brigade Reborn's `ibr_net.dll` (iroh for the
   connection, Nostr relays for the world list and invite codes) and talks JSON lines to the mod
-  (`source/src/p2p.cpp`). The lists are namespaced by `sunset-overdrive-reborn/<version>`.
+  (`source/src/p2p.cpp`). The lists are namespaced by `sunset-overdrive-reborn/games-1` (up to 2.23 by
+  version, so a game of another version was "no such game"). A player who gets no way to the host in 4 seconds puts a
+  "call" there under `CALL<the host's network id>`; a host looks for calls every 7 seconds and connects to the player
+  (`P2pReach`, `OnCall`), and the link runs over that connection. The helper asks internet time servers for the time and
+  gives that to the library.
 
 Tested: 4 copies on one PC in the host's world (each sees 4 heroes); P2P between two copies (relay, then direct).
 

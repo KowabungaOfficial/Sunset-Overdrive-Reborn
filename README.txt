@@ -1,4 +1,4 @@
-Sunset Overdrive Reborn 2.23
+Sunset Overdrive Reborn 2.24
 ============================
 
 A mod for the Steam release of Sunset Overdrive (2018).
@@ -78,7 +78,7 @@ Playing together (experimental)
   The host keeps every cutscene and their own progress; friends tag along as their own character
   (see below), and a friend's world never overwrites your own saves. A friend who falls more than 75 m behind the host is brought next to them ("Follow the host"
   in F10 > Multiplayer). The pause menu's map shows every player live, with their names.
-  Everyone needs this mod (2.23) and the same Steam version of the game. No VPN needed.
+  Everyone needs this mod (2.24) and the same Steam version of the game. No VPN needed.
   Teleport requests: choose a player in the pause menu's MULTIPLAYER tab (or the Multiplayer
   screen's PLAYERS) > Request to Teleport. They get a panel ("Joe wants to teleport to your location.
   Allow?") while the game goes on: F6 opens it (arrows or a click, ENTER, Y / N, ESC), Back + A
@@ -212,6 +212,19 @@ Files
 
 Licence: MIT. Third-party licences are in THIRD-PARTY-NOTICES.txt.
 Sunset Overdrive belongs to Insomniac Games and Microsoft; this project is not affiliated with them.
+
+New in 2.24
+  - Fixed (issue #59): a player could find a friend's game but not get into it ("timed out"), while the
+    friend could join them. The host's PC now connects to a player who can't get through.
+  - Fixed: a PC clock that is a few minutes off no longer makes a game impossible to find.
+  - New: when a join does not work out, the screen says why and what to do; the host sees who tried to
+    join and why it failed, and is told when friends can't find their game.
+  - New: a note says what is going on while you join. B / Esc or Stop Joining ends it.
+  - Fixed: "Could not join" showed for a moment on joins that worked; a player was sent to the title
+    screen when the host stopped while they were still joining; a player who came back after a broken
+    connection was turned away for 20 seconds; a second game in the same run used port 39751.
+  - Changed: the game list and invite codes use servers that answer.
+  - Everyone needs 2.24 to play together.
 
 New in 2.23
   - Fixed (issue #59), in a friend's game: effects missing in cutscenes (Fizzco's wall and the explosions
