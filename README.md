@@ -10,7 +10,7 @@ Sunset Overdrive is back on PC, fixed up and playable together again. Now with V
 </p>
 
 > [!WARNING]
-> Claude Opus 5.5 was used to do a lot of this work.
+> Claude was used to do a lot of this work.
 >
 > I just provide files and give it the vision.
 
